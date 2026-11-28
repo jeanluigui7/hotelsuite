@@ -13,6 +13,7 @@ import { BarcodeScannerComponent } from '../../../shared/barcode-scanner/barcode
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
 import type { InventoryCategory } from '../../settings/catalogs/catalog.models';
+import { AuthService } from '../../../core/auth/auth.service';
 import { printPdf } from '../../../core/utils/export';
 import { BuscadorArticuloComponent } from '../../../shared/search/buscador-articulo.component';
 import { type BuscadorItem, matchesQuery } from '../../../shared/search/articulo-search';
@@ -105,6 +106,9 @@ const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde',
       <div class="ops">
         <button class="op2 in" [disabled]="selectedIds().size !== 1" (click)="openIngresar()"><i class="pi pi-plus"></i> Ingresar</button>
         <button class="op2 tr" [disabled]="selectedIds().size === 0" (click)="openTransfer()"><i class="pi pi-arrow-right-arrow-left"></i> Transferencia @if (selectedIds().size) { <span class="cnt">{{ selectedIds().size }}</span> }</button>
+        @if (isAdmin()) {
+          <button class="op2 set" [disabled]="selectedIds().size === 0 || busy()" (click)="setear()" title="Nuevo trazado: consolida todo a Disponible (= Base) y pone el resto de columnas en 0"><i class="pi pi-refresh"></i> Setear @if (selectedIds().size) { <span class="cnt">{{ selectedIds().size }}</span> }</button>
+        }
         <span class="sp"></span>
         <button class="op2 ghost" (click)="print()"><i class="pi pi-print"></i> Imprimir</button>
         <button class="op2 ghost" [class.on]="lowOnly" (click)="lowOnly = !lowOnly"><i class="pi pi-exclamation-triangle"></i> Bajo Stock</button>
@@ -392,7 +396,7 @@ const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde',
       .pg-cur { font-weight: 700; color: #e2e8f0; }
       .pg-size { background: #0e1626; border: 1px solid #26364f; border-radius: 8px; color: #e2e8f0; padding: 0.3rem; }
       .op2 { display: inline-flex; align-items: center; gap: 0.4rem; border: 1px solid #274468; border-radius: 8px; padding: 0.5rem 0.9rem; font-weight: 700; font-size: 0.8rem; cursor: pointer; background: transparent; color: #cbd5e1; }
-      .op2.in { background: #22c55e; color: #04130d; border: 0; } .op2.tr { background: #6366f1; color: #fff; border: 0; } .op2:disabled { opacity: 0.5; cursor: not-allowed; }
+      .op2.in { background: #22c55e; color: #04130d; border: 0; } .op2.tr { background: #6366f1; color: #fff; border: 0; } .op2.set { background: #0e1626; border: 1px solid #b45309; color: #fbbf24; } .op2.set:hover:not(:disabled) { background: #78350f; } .op2:disabled { opacity: 0.5; cursor: not-allowed; }
       .op2.ghost.on { background: #78350f; color: #fbbf24; }
       .tbl-wrap { max-height: 68vh; overflow: auto; border: 1px solid #1c2c44; border-radius: 12px; }
       .tbl { width: 100%; border-collapse: collapse; }
@@ -457,7 +461,11 @@ export class AlmacenRopaComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly toast = inject(MessageService);
   private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
   private readonly api = environment.apiUrl;
+
+  /** Seteo = ajuste directo del inventario: solo nivel administrativo (Gerente / SuperAdmin). */
+  isAdmin(): boolean { return (this.auth.user()?.isSuperAdmin ?? false) || this.auth.can('settings', 'edit'); }
 
   readonly rows = signal<Row[]>([]);
   readonly loading = signal(false);
@@ -718,6 +726,25 @@ export class AlmacenRopaComponent implements OnInit {
   }
 
   goEnviar(): void { void this.router.navigateByUrl('/operations/transferencia-ropa'); }
+
+  // ── Setear (nuevo trazado): Disponible = Base, el resto de columnas a 0 ──
+  setear(): void {
+    const ids = [...this.selectedIds()];
+    if (!ids.length) return;
+    const names = this.rows().filter((r) => ids.includes(r.linenItemId)).map((r) => r.name);
+    const label = names.length <= 3 ? names.join(', ') : `${names.length} prendas`;
+    if (!confirm(`¿Setear ${label}?\n\nIniciará un NUEVO TRAZADO: el Stock Disponible pasará a igualar el Stock Base y las columnas Transferidas, En uso, Lavandería y Perdidos se pondrán en 0. El Stock Base NO cambia y no se borra el historial del Kardex.`)) return;
+    this.busy.set(true);
+    this.http.post<ApiResponse<{ count: number }>>(`${this.api}/admin/linen/setear`, { linenItemIds: ids }).subscribe({
+      next: (r) => {
+        this.busy.set(false);
+        this.selectedIds.set(new Set());
+        this.toast.add({ severity: 'success', summary: 'Seteo aplicado', detail: `${r.data?.count ?? ids.length} prenda(s) reiniciadas a nuevo trazado.` });
+        this.reload();
+      },
+      error: (e: HttpErrorResponse) => { this.busy.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo setear.' }); },
+    });
+  }
 
   // ── Recepcionar ropa limpia (Lavandería → Disponible, parcial, sin alterar Base) ──
   recvVisible = false;

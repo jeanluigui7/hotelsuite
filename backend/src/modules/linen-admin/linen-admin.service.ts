@@ -167,6 +167,13 @@ export const receiveCleanSchema = z.object({
 });
 export type ReceiveCleanDto = z.infer<typeof receiveCleanSchema>;
 
+/** Seteo de inventario (nuevo trazado): consolida todo a Disponible (= Base) y pone el resto
+ *  de columnas en 0. No cambia el Base ni borra el histórico de movimientos (Kardex). */
+export const seteoSchema = z.object({
+  linenItemIds: z.array(z.string().min(1)).min(1).max(500),
+});
+export type SeteoDto = z.infer<typeof seteoSchema>;
+
 /**
  * Baja masiva de ropa desde el REM de uno o varios pisos. Un solo motivo por operación,
  * varias referencias/cantidades. RETORNO devuelve al almacén central; DANADO/ROBADO
@@ -456,13 +463,14 @@ export const linenAdminService = {
       else e.atFloors += s.rem + s.sum;
       st.set(s.linenItemId, e);
     }
-    // Lavandería (neto con signo de LAUNDRY) + Perdidos (|THEFT|).
+    // Lavandería y Perdidos = neto con signo (robo −, compensación de seteo +): así el Seteo
+    // puede reiniciarlos a 0 sin borrar el histórico de movimientos.
     const lavMov = new Map<string, number>();
     const theft = new Map<string, number>();
     for (const m of movs) {
       const q = m._sum.quantity ?? 0;
       if (m.type === 'LAUNDRY') lavMov.set(m.linenItemId, (lavMov.get(m.linenItemId) ?? 0) + q);
-      else theft.set(m.linenItemId, (theft.get(m.linenItemId) ?? 0) + Math.abs(q));
+      else theft.set(m.linenItemId, (theft.get(m.linenItemId) ?? 0) + q);
     }
     const roomQ = new Map(rooms.filter((r) => r.linenItemId).map((r) => [r.linenItemId as string, r._sum.quantity ?? 0]));
     const locQ = new Map(locs.filter((r) => r.linenItemId).map((r) => [r.linenItemId as string, r._sum.quantity ?? 0]));
@@ -477,7 +485,7 @@ export const linenAdminService = {
       const transferido = s.atFloors;                                         // SOLO almacenes de piso
       const enUso = roomQ.get(it.id) ?? 0;                                    // dentro de las habitaciones
       const lavanderia = Math.max(0, -(lavMov.get(it.id) ?? 0)) + (locQ.get(it.id) ?? 0); // sucia + enviada
-      const perdidos = theft.get(it.id) ?? 0;                                 // histórico (NO suma al base)
+      const perdidos = Math.max(0, -(theft.get(it.id) ?? 0));                 // robos vigentes (NO suma al base)
       const base = disponible + transferido + enUso + lavanderia;
       const n = (seq[it.type] = (seq[it.type] ?? 0) + 1);
       return {
@@ -557,11 +565,57 @@ export const linenAdminService = {
     return { ok: true, received: dto.quantity };
   },
 
+  /**
+   * Seteo de inventario de una o varias prendas = empezar un nuevo trazado:
+   * - Disponible (central) = Base (todo se consolida como disponible en el almacén).
+   * - Transferidas (pisos), En uso (habitaciones) y Lavandería (ubicaciones) → 0.
+   * - Lavandería y Perdidos (netos de movimientos) se neutralizan con un movimiento
+   *   compensatorio (NO se borran los movimientos históricos; el Kardex queda intacto).
+   * El Stock Base NO cambia: lo que estaba repartido pasa a estar disponible.
+   */
+  async setear(scope: RequestScope, dto: SeteoDto) {
+    const branchId = requireActiveBranch(scope);
+    const items = await prisma.linenItem.findMany({ where: { id: { in: dto.linenItemIds }, branchId }, select: { id: true, name: true } });
+    let count = 0;
+    for (const it of items) {
+      const linenItemId = it.id;
+      await prisma.$transaction(async (tx) => {
+        // 1) Base actual (lo que hay repartido en todos los cajones).
+        const base = await computeBaseTx(tx, branchId, linenItemId);
+        // 2) Netos actuales de Lavandería y Perdidos (para compensarlos a 0).
+        const [lavAgg, theftAgg] = await Promise.all([
+          tx.linenMovement.aggregate({ where: { branchId, linenItemId, type: 'LAUNDRY' }, _sum: { quantity: true } }),
+          tx.linenMovement.aggregate({ where: { branchId, linenItemId, type: 'THEFT' }, _sum: { quantity: true } }),
+        ]);
+        const pendingLav = Math.max(0, -(lavAgg._sum.quantity ?? 0));
+        const pendingTheft = Math.max(0, -(theftAgg._sum.quantity ?? 0));
+        // 3) Pone a 0 las tablas de estado: pisos, habitaciones y ubicaciones de lavandería.
+        await tx.linenStock.updateMany({ where: { branchId, linenItemId, floor: { not: LINEN_CENTRAL } }, data: { rem: 0, sum: 0 } });
+        await tx.roomInventory.deleteMany({ where: { branchId, linenItemId, articleKind: 'LINEN_REUSABLE' } });
+        await tx.linenLocationStock.updateMany({ where: { branchId, linenItemId }, data: { quantity: 0 } });
+        // 4) Disponible del central = Base.
+        await tx.linenStock.upsert({
+          where: { linenItemId_floor: { linenItemId, floor: LINEN_CENTRAL } },
+          update: { rem: base, sum: 0 },
+          create: { branchId, linenItemId, floor: LINEN_CENTRAL, rem: base, sum: 0 },
+        });
+        // 5) Neutraliza los netos (sin borrar histórico): compensación positiva → neto 0.
+        if (pendingLav > 0) await tx.linenMovement.create({ data: { branchId, linenItemId, type: 'LAUNDRY', quantity: pendingLav, floor: LINEN_CENTRAL, reference: 'Seteo de inventario (nuevo trazado)', createdByUserId: scope.userId } });
+        if (pendingTheft > 0) await tx.linenMovement.create({ data: { branchId, linenItemId, type: 'THEFT', quantity: pendingTheft, floor: LINEN_CENTRAL, reference: 'Seteo de inventario (nuevo trazado)', createdByUserId: scope.userId } });
+        // 6) Marca de auditoría del seteo.
+        await tx.linenMovement.create({ data: { branchId, linenItemId, type: 'ADJUST', quantity: 0, floor: LINEN_CENTRAL, areaTo: 'Almacén de Ropa', reference: `Seteo de inventario: Disponible=${base}, demás columnas a 0`, createdByUserId: scope.userId } });
+        count += 1;
+      });
+    }
+    return { ok: true, count };
+  },
+
   /** Detalle de PERDIDOS (ropa robada): histórico de movimientos THEFT con habitación/usuario. */
   async losses(scope: RequestScope, linenItemId?: string) {
     const branchId = requireActiveBranch(scope);
     const movs = await prisma.linenMovement.findMany({
-      where: { branchId, type: 'THEFT', ...(linenItemId ? { linenItemId } : {}) },
+      // Solo robos reales (cantidad negativa); las compensaciones de Seteo son positivas.
+      where: { branchId, type: 'THEFT', quantity: { lt: 0 }, ...(linenItemId ? { linenItemId } : {}) },
       orderBy: { createdAt: 'desc' },
       take: 500,
     });

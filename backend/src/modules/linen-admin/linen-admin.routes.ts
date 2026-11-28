@@ -15,6 +15,8 @@ linenAdminRouter.get('/admin/linen/warehouse', requireAnyPermission(['inventory'
 linenAdminRouter.get('/admin/linen/laundry-pending', requireAnyPermission(['inventory', 'view'], ['operations', 'view']), asyncHandler(linenAdminController.laundryPending));
 linenAdminRouter.post('/admin/linen/receive-clean', requireAnyPermission(['operations', 'edit'], ['inventory', 'edit']), asyncHandler(linenAdminController.receiveClean));
 linenAdminRouter.get('/admin/linen/losses', requireAnyPermission(['inventory', 'view'], ['operations', 'view']), asyncHandler(linenAdminController.losses));
+// Seteo (nuevo trazado): ajuste directo del inventario → solo nivel administrativo (Gerente/SuperAdmin).
+linenAdminRouter.post('/admin/linen/setear', requirePermission('settings', 'edit'), asyncHandler(linenAdminController.setear));
 linenAdminRouter.post('/admin/linen/requests/:id/fulfill', requirePermission('inventory', 'edit'), asyncHandler(linenAdminController.fulfill));
 linenAdminRouter.post('/admin/linen/requests/:id/reject', requireAnyPermission(['operations', 'edit'], ['inventory', 'edit']), asyncHandler(linenAdminController.reject));
 linenAdminRouter.post('/admin/linen/transfer', requirePermission('inventory', 'edit'), asyncHandler(linenAdminController.transfer));
