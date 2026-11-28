@@ -1,5 +1,5 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgClass } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, type HttpErrorResponse } from '@angular/common/http';
 import { ButtonModule } from 'primeng/button';
@@ -23,6 +23,8 @@ interface SupplyGroup { roomId: string; room: string; floor?: string | null; roo
 interface WriteoffRow { id: string; createdAt: string; user: string; floor: string; source: string; article: string; type: string; motivo: string; quantity: number; remBefore: number; remAfter: number; baseBefore: number; baseAfter: number; notes: string | null; }
 /** Artículo seleccionado para transferir, con su disponible por columna (REM/SUM). */
 interface TransferSelItem { linenItemId: string; name: string; type: string; color?: string | null; rem: number; sum: number; avail: number; }
+/** Línea del pedido de "Solicitar ropa" (prenda del catálogo + cantidad acumulada). */
+interface ReqOrderItem { linenItemId: string; name: string; type: string; cat: 'TOALLA' | 'SABANA' | 'EDREDON'; qty: number; }
 
 // Colores conocidos por tipo (los ítems de ropa llevan como `type` el NOMBRE de su
 // categoría, que varía por sucursal). Se normaliza a mayúsculas para el match.
@@ -37,7 +39,7 @@ const TYPE_PALETTE = ['#f97316', '#d946ef', '#eab308', '#22d3ee', '#a78bfa', '#3
 @Component({
   selector: 'app-inventario-limpieza-rizzos',
   standalone: true,
-  imports: [DatePipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, SelectModule, BuscadorArticuloComponent],
+  imports: [DatePipe, NgClass, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, SelectModule, BuscadorArticuloComponent],
   template: `
     <section class="il">
       <header class="top">
@@ -122,8 +124,8 @@ const TYPE_PALETTE = ['#f97316', '#d946ef', '#eab308', '#22d3ee', '#a78bfa', '#3
               </div>
             } @else if (regFloor() === null) {
               <div class="fbtns">
-                <button class="solicitar" [disabled]="floorSel(f.floor).length === 0" (click)="openRequest(f.floor)">
-                  <i class="pi pi-send"></i> Solicitar ropa ({{ floorSelUnique(f.floor).length }})
+                <button class="solicitar" (click)="openRequest(f.floor)" title="Pide al administrador cualquier prenda registrada en la sucursal">
+                  <i class="pi pi-send"></i> Solicitar ropa
                 </button>
                 @if (canRegularize(f.floor)) {
                   <button class="regbtn" (click)="startReg(f.floor)"><i class="pi pi-plus-circle"></i> Regularizar stock</button>
@@ -187,17 +189,57 @@ const TYPE_PALETTE = ['#f97316', '#d946ef', '#eab308', '#22d3ee', '#a78bfa', '#3
       </ng-template>
     </p-dialog>
 
-    <!-- Solicitar ropa -->
-    <p-dialog [(visible)]="reqVisible" [modal]="true" [header]="'Solicitar ropa · ' + reqFloor" [style]="{ width: '30rem' }" styleClass="dk-dialog">
+    <!-- Solicitar ropa — pide cualquier prenda del catálogo de la sucursal (no limitado al piso/stock) -->
+    <p-dialog [(visible)]="reqVisible" [modal]="true" [header]="'Solicitar ropa · ' + reqFloor" [style]="{ width: '34rem', maxWidth: '95vw' }" styleClass="dk-dialog">
       <div class="form">
-        @for (s of floorSelUnique(reqFloor); track s.linenItemId) {
-          <div class="qrow"><span>{{ s.name }}</span><p-inputNumber [(ngModel)]="qty[reqFloor + '|' + s.linenItemId]" [min]="1" [showButtons]="true" buttonLayout="horizontal" /></div>
-        }
-        <p class="hint"><i class="pi pi-whatsapp"></i> Se enviará un aviso al administrador para que provea la ropa.</p>
+        <p class="req-sub">Selecciona el tipo de prenda y la ropa que necesitas.</p>
+
+        <div class="req-cats">
+          @for (c of reqCats; track c.key) {
+            <button class="req-cat" type="button" [class.on]="reqCat === c.key" [style.--cc]="c.color" (click)="selectReqCat(c.key)">
+              <i class="pi" [ngClass]="c.icon"></i> {{ c.label }}
+            </button>
+          }
+        </div>
+
+        <label>Ropa (color / modelo)</label>
+        <p-select [options]="catItems(reqCat)" optionLabel="name" optionValue="id" [(ngModel)]="reqPickId" [filter]="true" filterBy="name"
+          placeholder="Selecciona la prenda…" appendTo="body" styleClass="w" emptyMessage="Sin prendas registradas en esta categoría" emptyFilterMessage="Sin coincidencias" />
+
+        <label>Cantidad</label>
+        <div class="req-add">
+          <div class="tf-step">
+            <button class="tfb" type="button" (click)="reqPickDec()" [disabled]="reqPickQty <= 1">−</button>
+            <span class="tfq">{{ reqPickQty }}</span>
+            <button class="tfb" type="button" (click)="reqPickInc()">+</button>
+          </div>
+          <button class="req-addbtn" type="button" [disabled]="!reqPickId" (click)="addToOrder()"><i class="pi pi-plus-circle"></i> Agregar al pedido</button>
+        </div>
+
+        <div class="req-order">
+          <div class="req-order-h">
+            <span>Ropa solicitada <b>({{ reqOrder.length }})</b></span>
+            @if (reqOrder.length) { <button class="req-clear" type="button" (click)="clearOrder()"><i class="pi pi-trash"></i> Vaciar pedido</button> }
+          </div>
+          @for (g of reqGroups(); track g.key) {
+            <div class="req-grp" [style.color]="g.color">{{ g.label }}</div>
+            @for (o of g.items; track o.linenItemId) {
+              <div class="req-line">
+                <span class="req-dot" [style.background]="g.color"></span>
+                <span class="req-nm">{{ o.name }}</span>
+                <span class="req-qt">{{ o.qty }}</span>
+                <button class="req-del" type="button" (click)="removeOrder(o.linenItemId)" title="Quitar"><i class="pi pi-trash"></i></button>
+              </div>
+            }
+          } @empty { <p class="req-empty">Aún no agregaste prendas al pedido.</p> }
+          @if (reqOrder.length) { <div class="req-total">Total: <b>{{ reqTotal() }}</b> unidad(es)</div> }
+        </div>
+
+        <p class="hint"><i class="pi pi-info-circle"></i> Se enviará un aviso al administrador para que provea la ropa. No descuenta stock hasta que se suministre.</p>
       </div>
       <ng-template pTemplate="footer">
         <p-button label="Cancelar" [text]="true" (onClick)="reqVisible = false" />
-        <p-button label="Enviar solicitud" icon="pi pi-send" [loading]="busy()" (onClick)="sendRequest()" />
+        <p-button label="Enviar solicitud" icon="pi pi-send" [loading]="busy()" [disabled]="reqOrder.length === 0" (onClick)="sendRequest()" />
       </ng-template>
     </p-dialog>
 
@@ -455,6 +497,26 @@ const TYPE_PALETTE = ['#f97316', '#d946ef', '#eab308', '#22d3ee', '#a78bfa', '#3
       :host ::ng-deep .form input { width: 100%; }
       .qrow { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
       .hint { color: #9fe7c4; font-size: 0.82rem; display: flex; align-items: center; gap: 0.4rem; margin-top: 0.4rem; }
+
+      /* Solicitar ropa (catálogo) */
+      .req-sub { margin: 0 0 0.3rem; color: #9fb0c3; font-size: 0.86rem; }
+      .req-cats { display: flex; gap: 0.5rem; }
+      .req-cat { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; border: 2px solid var(--cc); background: transparent; color: #e6efe9; border-radius: 10px; padding: 0.7rem 0.4rem; font-weight: 800; font-size: 0.85rem; cursor: pointer; transition: background 0.12s, color 0.12s; } .req-cat .pi { color: var(--cc); }
+      .req-cat.on { background: var(--cc); color: #fff; } .req-cat.on .pi { color: #fff; } .req-cat:hover:not(.on) { background: color-mix(in srgb, var(--cc) 18%, transparent); }
+      .req-add { display: flex; align-items: center; gap: 0.7rem; }
+      .req-addbtn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; background: linear-gradient(180deg, #10b981, #059669); border: 0; color: #04130d; font-weight: 800; border-radius: 10px; padding: 0.8rem; font-size: 0.86rem; cursor: pointer; } .req-addbtn:hover:not(:disabled) { filter: brightness(1.08); } .req-addbtn:disabled { opacity: 0.45; cursor: not-allowed; }
+      .req-order { margin-top: 0.8rem; background: #0b1410; border: 1px solid #1f3a2c; border-radius: 12px; padding: 0.7rem 0.8rem; }
+      .req-order-h { display: flex; align-items: center; justify-content: space-between; color: #cdd8e6; font-size: 0.9rem; font-weight: 700; } .req-order-h b { color: #34d399; }
+      .req-clear { display: inline-flex; align-items: center; gap: 0.3rem; background: transparent; border: 1px solid #5b2330; color: #f0a9b4; border-radius: 8px; padding: 0.28rem 0.55rem; font-size: 0.74rem; font-weight: 700; cursor: pointer; } .req-clear:hover { background: rgba(240,0,24,0.12); }
+      .req-grp { margin: 0.6rem 0 0.25rem; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.05em; }
+      .req-line { display: flex; align-items: center; gap: 0.6rem; background: #0f1e28; border: 1px solid #24455a; border-radius: 9px; padding: 0.5rem 0.65rem; margin-top: 0.35rem; }
+      .req-dot { width: 0.7rem; height: 0.7rem; border-radius: 3px; flex: 0 0 auto; }
+      .req-nm { flex: 1; color: #eaf2ec; font-size: 0.9rem; font-weight: 600; }
+      .req-qt { color: #fff; font-weight: 800; font-size: 1rem; font-variant-numeric: tabular-nums; min-width: 1.6rem; text-align: right; }
+      .req-del { background: transparent; border: 0; color: #f87171; cursor: pointer; padding: 0.25rem 0.35rem; border-radius: 6px; } .req-del:hover { background: rgba(248,113,113,0.15); }
+      .req-empty { color: #8aa499; font-size: 0.82rem; margin: 0.6rem 0 0.2rem; }
+      .req-total { margin-top: 0.7rem; text-align: right; color: #cdd8e6; font-size: 0.86rem; } .req-total b { color: #34d399; font-size: 1.05rem; }
+
       :host ::ng-deep .dk-dialog .p-dialog-content, :host ::ng-deep .dk-dialog .p-dialog-header, :host ::ng-deep .dk-dialog .p-dialog-footer { background: #0e1a14; color: #e6efe9; }
     `,
   ],
@@ -500,7 +562,6 @@ export class InventarioLimpiezaRizzosComponent implements OnInit {
   private readonly isAdmin = (this.auth.user()?.isSuperAdmin ?? false) || this.auth.can('settings', 'edit');
   readonly linenWriteoffAllowed = signal(false);
   canWriteoffLinen(): boolean { return this.isAdmin || this.linenWriteoffAllowed(); }
-  qty: Record<string, number> = {};
   lndQty: Record<string, number> = {};
   lndReason = '';
   reqVisible = false;
@@ -508,6 +569,17 @@ export class InventarioLimpiezaRizzosComponent implements OnInit {
   reqFloor = '';
   delVisible = false;
   delGroup: SupplyGroup | null = null;
+
+  // ── Solicitar ropa (catálogo de la sucursal, no limitado al piso/stock) ──
+  readonly reqCats: { key: 'TOALLA' | 'SABANA' | 'EDREDON'; label: string; color: string; icon: string }[] = [
+    { key: 'TOALLA', label: 'Toallas', color: '#2463F6', icon: 'pi-bookmark' },
+    { key: 'SABANA', label: 'Sábanas', color: '#B000F0', icon: 'pi-moon' },
+    { key: 'EDREDON', label: 'Edredones', color: '#FFB800', icon: 'pi-inbox' },
+  ];
+  reqCat: 'TOALLA' | 'SABANA' | 'EDREDON' = 'TOALLA';
+  reqPickId: string | null = null;
+  reqPickQty = 1;
+  reqOrder: ReqOrderItem[] = [];
 
   // Dar de baja masiva
   readonly motivos = [
@@ -806,15 +878,57 @@ export class InventarioLimpiezaRizzosComponent implements OnInit {
 
   openRequest(floor: string): void {
     this.reqFloor = floor;
-    for (const s of this.floorSelUnique(floor)) this.qty[floor + '|' + s.linenItemId] = this.qty[floor + '|' + s.linenItemId] || 1;
+    this.reqCat = 'TOALLA';
+    this.reqPickId = null;
+    this.reqPickQty = 1;
+    this.reqOrder = [];
+    this.loadLinenCatalog();
     this.reqVisible = true;
   }
 
+  /** Carga (una vez) el catálogo de ropa de la sucursal usado por los desplegables por categoría. */
+  private loadLinenCatalog(): void {
+    if (this.regItems().length) return;
+    this.http.get<ApiResponse<{ id: string; name: string; type: string; color?: string | null }[]>>(`${this.api}/cleaning/linen/regularization/items`)
+      .subscribe((r) => this.regItems.set(r.data ?? []));
+  }
+  selectReqCat(cat: 'TOALLA' | 'SABANA' | 'EDREDON'): void { this.reqCat = cat; this.reqPickId = null; }
+  reqPickInc(): void { this.reqPickQty = this.reqPickQty + 1; }
+  reqPickDec(): void { this.reqPickQty = Math.max(1, this.reqPickQty - 1); }
+
+  /** Agrega la prenda seleccionada al pedido (acumula si ya estaba) y limpia los campos. */
+  addToOrder(): void {
+    if (!this.reqPickId) { this.toast.add({ severity: 'warn', summary: 'Elige una prenda', detail: 'Selecciona el color / modelo antes de agregar.' }); return; }
+    const item = this.regItems().find((i) => i.id === this.reqPickId);
+    if (!item) return;
+    const qty = Math.max(1, Number(this.reqPickQty) || 1);
+    const ex = this.reqOrder.find((o) => o.linenItemId === this.reqPickId);
+    if (ex) ex.qty += qty;
+    else this.reqOrder.push({ linenItemId: item.id, name: item.name, type: item.type, cat: this.reqCat, qty });
+    this.reqPickId = null;
+    this.reqPickQty = 1;
+  }
+  removeOrder(id: string): void { this.reqOrder = this.reqOrder.filter((o) => o.linenItemId !== id); }
+  clearOrder(): void { this.reqOrder = []; }
+  reqTotal(): number { return this.reqOrder.reduce((n, o) => n + o.qty, 0); }
+  /** Pedido agrupado por categoría (solo las que tienen ítems), para el resumen "Ropa solicitada". */
+  reqGroups(): { key: string; label: string; color: string; items: ReqOrderItem[] }[] {
+    const out: { key: string; label: string; color: string; items: ReqOrderItem[] }[] = [];
+    for (const c of this.reqCats) {
+      const items = this.reqOrder.filter((o) => o.cat === c.key);
+      if (items.length) out.push({ key: c.key, label: c.label.toUpperCase(), color: c.color, items });
+    }
+    return out;
+  }
+
   sendRequest(): void {
+    // Advierte si quedó una prenda seleccionada sin agregar (para no perderla).
+    if (this.reqPickId && !confirm('Tienes una prenda seleccionada que aún no agregaste al pedido. ¿Enviar la solicitud sin incluirla?')) return;
+    if (!this.reqOrder.length) { this.toast.add({ severity: 'warn', summary: 'Pedido vacío', detail: 'Agrega al menos una prenda al pedido.' }); return; }
     this.busy.set(true);
-    const items = this.floorSelUnique(this.reqFloor).map((s) => ({ linenItemId: s.linenItemId, floor: this.reqFloor, quantity: this.qty[this.reqFloor + '|' + s.linenItemId] || 1 }));
+    const items = this.reqOrder.map((o) => ({ linenItemId: o.linenItemId, floor: this.reqFloor, quantity: o.qty }));
     this.http.post<ApiResponse<unknown>>(`${this.api}/cleaning/linen/request`, { items }).subscribe({
-      next: () => { this.busy.set(false); this.reqVisible = false; this.clearFloor(this.reqFloor); this.toast.add({ severity: 'success', summary: 'Solicitud enviada', detail: 'Se avisó al administrador.' }); },
+      next: () => { this.busy.set(false); this.reqVisible = false; this.reqOrder = []; this.toast.add({ severity: 'success', summary: 'Solicitud enviada', detail: 'Se avisó al administrador.' }); },
       error: (e: HttpErrorResponse) => { this.busy.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'Error.' }); },
     });
   }
