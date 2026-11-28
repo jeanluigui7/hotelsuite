@@ -69,6 +69,21 @@ export async function consumeFloorTx(tx: LinenTx, linenItemId: string, floor: st
   return { fromSum, fromRem };
 }
 
+/**
+ * Descuenta de UNA columna específica del piso (REM o SUM), respetando la procedencia
+ * exacta que eligió el usuario (chip REM vs SUM). Valida contra esa columna, no contra el
+ * total. Mismo criterio que la baja masiva. Si no se indica `source`, usar consumeFloorTx.
+ */
+export async function consumeFloorSourceTx(tx: LinenTx, linenItemId: string, floor: string, quantity: number, source: 'REM' | 'SUM') {
+  const stock = await tx.linenStock.findUnique({ where: { linenItemId_floor: { linenItemId, floor } } });
+  const pool = source === 'SUM' ? stock?.sum ?? 0 : stock?.rem ?? 0;
+  if (!stock || pool < quantity) throw new ValidationError(`Cantidad insuficiente en ${source} del piso ${floor} (disponible ${pool}, solicitado ${quantity}).`);
+  await tx.linenStock.update({
+    where: { linenItemId_floor: { linenItemId, floor } },
+    data: source === 'SUM' ? { sum: { decrement: quantity } } : { rem: { decrement: quantity } },
+  });
+}
+
 async function supplyToFloor(branchId: string, linenItemId: string, floor: string, quantity: number, userId: string, type: string, reference: string) {
   await prisma.$transaction((tx) => supplyToFloorTx(tx, branchId, linenItemId, floor, quantity, userId, type, reference));
 }
@@ -131,7 +146,7 @@ export const transferBetweenFloorsSchema = z
     fromFloor: z.string().min(1),
     toFloor: z.string().min(1),
     rows: z
-      .array(z.object({ linenItemId: z.string().min(1), quantity: z.coerce.number().int().min(1) }))
+      .array(z.object({ linenItemId: z.string().min(1), quantity: z.coerce.number().int().min(1), source: z.enum(['REM', 'SUM']).optional() }))
       .min(1)
       .max(500),
   })
@@ -273,8 +288,10 @@ export const linenAdminService = {
     let moved = 0;
     await prisma.$transaction(async (tx) => {
       for (const r of dto.rows) {
-        // Origen: valida y descuenta del disponible del piso (REM primero, luego SUM).
-        await consumeFloorTx(tx, r.linenItemId, dto.fromFloor, r.quantity);
+        // Origen: valida y descuenta del disponible del piso. Con `source` respeta la
+        // procedencia exacta (chip REM o SUM); sin él, usa la regla REM-primero.
+        if (r.source) await consumeFloorSourceTx(tx, r.linenItemId, dto.fromFloor, r.quantity, r.source);
+        else await consumeFloorTx(tx, r.linenItemId, dto.fromFloor, r.quantity);
         // Destino: acredita al SUM del piso (como un suministro del turno). Total disponible = REM + SUM.
         await tx.linenStock.upsert({
           where: { linenItemId_floor: { linenItemId: r.linenItemId, floor: dto.toFloor } },

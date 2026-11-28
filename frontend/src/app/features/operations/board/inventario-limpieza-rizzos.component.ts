@@ -21,6 +21,8 @@ interface Floor { floor: string; rows: Row[]; }
 interface Supply { id: string; roomId: string; room: string; floor?: string | null; roomType?: string; description: string; category?: string; quantity: number; status: string; createdAt: string; }
 interface SupplyGroup { roomId: string; room: string; floor?: string | null; roomType?: string; items: Supply[]; }
 interface WriteoffRow { id: string; createdAt: string; user: string; floor: string; source: string; article: string; type: string; motivo: string; quantity: number; remBefore: number; remAfter: number; baseBefore: number; baseAfter: number; notes: string | null; }
+/** Artículo seleccionado para transferir, con su disponible por columna (REM/SUM). */
+interface TransferSelItem { linenItemId: string; name: string; type: string; color?: string | null; rem: number; sum: number; avail: number; }
 
 // Colores conocidos por tipo (los ítems de ropa llevan como `type` el NOMBRE de su
 // categoría, que varía por sucursal). Se normaliza a mayúsculas para el match.
@@ -48,7 +50,7 @@ const TYPE_PALETTE = ['#f97316', '#d946ef', '#eab308', '#22d3ee', '#a78bfa', '#3
             <button [class.on]="mode() === 'real'" (click)="mode.set('real')">Tiempo Real</button>
             <button [class.on]="mode() === 'turno'" (click)="mode.set('turno')">Por Turnos</button>
           </div>
-          <button class="transfer" (click)="openTransfer()" [disabled]="busy()" title="Mover ropa de un piso a otro (sin esperar al administrador)"><i class="pi pi-arrow-right-arrow-left"></i> Transferir</button>
+          <button class="transfer" (click)="openTransfer()" [disabled]="busy() || !transferReady()" [title]="transferBtnTitle()"><i class="pi pi-arrow-right-arrow-left"></i> Transferir@if (transferCount() > 0) { <span class="tcount">({{ transferCount() }})</span> }</button>
           <button class="cerrar" (click)="closeShift()" [disabled]="busy()" title="Pasa lo suministrado (SUM) al remanente (REM) y reinicia SUM a 0"><i class="pi pi-flag"></i> Cerrar Turno</button>
           <button class="icon" (click)="openHistory()" title="Historial de bajas"><i class="pi pi-history"></i></button>
           <button class="icon" (click)="print()" title="Imprimir"><i class="pi pi-print"></i></button>
@@ -297,23 +299,43 @@ const TYPE_PALETTE = ['#f97316', '#d946ef', '#eab308', '#22d3ee', '#a78bfa', '#3
       </div>
     </p-dialog>
 
-    <!-- Transferencia de ropa entre pisos (limpieza, sin aprobación del administrador) -->
+    <!-- Transferencia de ropa entre pisos (limpieza, sin aprobación del administrador).
+         Dirigida por los checkbox de la matriz: origen fijo + solo los ítems marcados. -->
     <p-dialog [(visible)]="transferVisible" [modal]="true" header="Transferir ropa entre pisos" [style]="{ width: '34rem', maxWidth: '95vw' }" styleClass="dk-dialog">
       <div class="form">
         <div class="tf-floors">
-          <div class="tf-col"><label>Desde piso</label><p-select [options]="floorOpts()" optionLabel="label" optionValue="value" [(ngModel)]="transferFrom" (onChange)="onTransferFromChange()" appendTo="body" styleClass="w" /></div>
+          <div class="tf-col">
+            <label>Desde (origen)</label>
+            <div class="tf-fixed"><i class="pi pi-building"></i> <b>{{ transferFrom }}</b> <span class="tf-lock"><i class="pi pi-lock"></i> Fijo</span></div>
+          </div>
           <i class="pi pi-arrow-right tf-arrow"></i>
-          <div class="tf-col"><label>Hacia piso</label><p-select [options]="transferToOpts()" optionLabel="label" optionValue="value" [(ngModel)]="transferTo" appendTo="body" styleClass="w" /></div>
+          <div class="tf-col">
+            <label>Hacia (destino)</label>
+            <p-select [options]="transferToOpts()" optionLabel="label" optionValue="value" [(ngModel)]="transferTo" placeholder="Seleccionar piso" appendTo="body" styleClass="w" />
+          </div>
         </div>
-        <h4 class="tf-h">Artículos disponibles en {{ transferFrom || '—' }}</h4>
-        @for (r of transferItems(); track r.linenItemId) {
-          <div class="qrow"><span>{{ r.name }} <small class="muted">(disp. {{ r.avail }})</small></span><p-inputNumber [(ngModel)]="transferQty[r.linenItemId]" [min]="0" [max]="r.avail" [showButtons]="true" buttonLayout="horizontal" /></div>
-        } @empty { <p class="muted">Este piso no tiene ropa disponible para transferir.</p> }
+
+        <div class="tf-count">Artículos seleccionados <b>({{ transferSel.length }})</b></div>
+
+        @for (g of transferGroups(); track g.type) {
+          <div class="tf-cat" [style.background]="g.color">{{ g.label }}</div>
+          @for (it of g.items; track it.linenItemId) {
+            <div class="tf-item">
+              <div class="tf-name"><b>{{ it.name }}</b><small>Disponible: {{ it.avail }} unidades</small></div>
+              <div class="tf-step">
+                <button class="tfb" type="button" (click)="tfDec(it.linenItemId)" [disabled]="(transferQty[it.linenItemId] || 1) <= 1">−</button>
+                <span class="tfq">{{ transferQty[it.linenItemId] || 1 }}</span>
+                <button class="tfb" type="button" (click)="tfInc(it.linenItemId, it.avail)" [disabled]="(transferQty[it.linenItemId] || 1) >= it.avail">+</button>
+              </div>
+            </div>
+          }
+        } @empty { <p class="muted">No hay artículos seleccionados.</p> }
+
         <p class="hint"><i class="pi pi-info-circle"></i> La ropa se descuenta del piso de origen y se acredita al de destino. Queda registrada en el kardex de ropa.</p>
       </div>
       <ng-template pTemplate="footer">
         <p-button label="Cancelar" [text]="true" (onClick)="transferVisible = false" />
-        <p-button label="Transferir" icon="pi pi-arrow-right-arrow-left" [loading]="busy()" (onClick)="sendTransfer()" />
+        <p-button label="Transferir" icon="pi pi-arrow-right-arrow-left" [loading]="busy()" [disabled]="!transferTo || transferSel.length === 0" (onClick)="sendTransfer()" />
       </ng-template>
     </p-dialog>
   `,
@@ -329,11 +351,20 @@ const TYPE_PALETTE = ['#f97316', '#d946ef', '#eab308', '#22d3ee', '#a78bfa', '#3
       .seg button.on { background: #7c3aed; color: #fff; }
       .icon { background: #0e241c; border: 1px solid #1f3a2c; color: #b9f0d6; border-radius: 8px; padding: 0.45rem 0.6rem; cursor: pointer; }
       .cerrar { background: #047857; border: 0; color: #fff; border-radius: 8px; padding: 0.45rem 0.85rem; cursor: pointer; font-weight: 700; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 0.4rem; } .cerrar:hover { background: #059669; } .cerrar:disabled { opacity: 0.5; cursor: not-allowed; }
-      .transfer { background: #1d4ed8; border: 0; color: #fff; border-radius: 8px; padding: 0.45rem 0.85rem; cursor: pointer; font-weight: 700; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 0.4rem; } .transfer:hover { background: #2563eb; } .transfer:disabled { opacity: 0.5; cursor: not-allowed; }
+      .transfer { background: #1d4ed8; border: 0; color: #fff; border-radius: 8px; padding: 0.45rem 0.85rem; cursor: pointer; font-weight: 700; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 0.4rem; } .transfer:hover:not(:disabled) { background: #2563eb; } .transfer:disabled { opacity: 0.5; cursor: not-allowed; }
+      .transfer .tcount { font-weight: 800; }
       .tf-floors { display: flex; align-items: flex-end; gap: 0.7rem; }
       .tf-col { flex: 1; display: flex; flex-direction: column; gap: 0.3rem; } .tf-col label { font-size: 0.78rem; color: #9fb0c3; }
-      .tf-arrow { color: #5fd0a3; padding-bottom: 0.6rem; }
-      .tf-h { margin: 0.9rem 0 0.2rem; color: #cdd8e6; font-size: 0.88rem; }
+      .tf-arrow { color: #5fd0a3; padding-bottom: 0.7rem; }
+      .tf-fixed { display: flex; align-items: center; gap: 0.4rem; background: #0e241c; border: 1px solid #1f3a2c; border-radius: 9px; padding: 0.62rem 0.7rem; color: #e6efe9; font-size: 0.92rem; } .tf-fixed .pi-building { color: #5fd0a3; } .tf-fixed b { color: #fff; }
+      .tf-lock { margin-left: auto; display: inline-flex; align-items: center; gap: 0.25rem; background: #17213F; border: 1px solid #2f4f6b; color: #9fb0c3; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.04em; border-radius: 999px; padding: 0.12rem 0.5rem; } .tf-lock .pi { font-size: 0.62rem; }
+      .tf-count { margin: 1rem 0 0.1rem; color: #cdd8e6; font-size: 0.86rem; font-weight: 700; } .tf-count b { color: #34d399; }
+      .tf-cat { color: #fff; font-weight: 800; font-size: 0.74rem; letter-spacing: 0.05em; padding: 0.45rem 0.7rem; border-radius: 8px; margin-top: 0.6rem; text-shadow: 0 1px 2px rgba(0,0,0,0.45); }
+      .tf-item { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; background: #0f1e28; border: 1px solid #24455a; border-radius: 10px; padding: 0.6rem 0.75rem; margin-top: 0.4rem; }
+      .tf-name { display: flex; flex-direction: column; gap: 0.1rem; } .tf-name b { color: #fff; font-size: 0.92rem; } .tf-name small { color: #8aa499; font-size: 0.76rem; }
+      .tf-step { display: inline-flex; align-items: center; gap: 0.1rem; background: #0b1410; border: 1px solid #2f4f6b; border-radius: 10px; padding: 0.15rem; }
+      .tfb { width: 2.6rem; height: 2.6rem; border: 0; background: #16324a; color: #eaf2ec; border-radius: 8px; cursor: pointer; font-weight: 800; font-size: 1.35rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; } .tfb:hover:not(:disabled) { background: #1E3474; } .tfb:disabled { opacity: 0.35; cursor: not-allowed; }
+      .tfq { min-width: 2.4rem; text-align: center; color: #fff; font-weight: 800; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
       .muted { color: #8aa499; }
 
       .floors { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px,1fr)); gap: 1.1rem; }
@@ -494,10 +525,15 @@ export class InventarioLimpiezaRizzosComponent implements OnInit {
   readonly history = signal<WriteoffRow[]>([]);
 
   // ── Transferencia de ropa entre pisos (limpieza, sin aprobación admin) ──
+  // Dirigida por los checkbox de la matriz: el origen se autodetecta de la selección y
+  // queda FIJO; en el modal solo se elige el destino y la cantidad por artículo.
   transferVisible = false;
   transferFrom = '';
   transferTo = '';
   transferQty: Record<string, number> = {};
+  /** Artículos seleccionados del piso origen, agregados por artículo con su disponible REM/SUM. */
+  transferSel: TransferSelItem[] = [];
+
   /** Pisos reales (excluye el almacén central, que no participa en transferencias entre pisos). */
   floorOpts(): { label: string; value: string }[] {
     return this.floors().filter((f) => f.floor !== 'ALMACEN').map((f) => ({ label: f.floor, value: f.floor }));
@@ -505,41 +541,90 @@ export class InventarioLimpiezaRizzosComponent implements OnInit {
   transferToOpts(): { label: string; value: string }[] {
     return this.floorOpts().filter((o) => o.value !== this.transferFrom);
   }
-  /** Ítems del piso origen con disponible (REM + SUM) > 0, deduplicados por artículo. */
-  transferItems(): (Row & { avail: number })[] {
-    const f = this.floors().find((x) => x.floor === this.transferFrom);
-    if (!f) return [];
-    const map = new Map<string, Row & { avail: number }>();
-    for (const r of f.rows) {
-      const a = (r.rem || 0) + (r.sum || 0);
-      if (a <= 0) continue;
-      const ex = map.get(r.linenItemId);
-      if (ex) ex.avail += a;
-      else map.set(r.linenItemId, { ...r, avail: a });
-    }
-    return [...map.values()].sort((x, y) => (x.type || '').localeCompare(y.type || '', 'es') || x.name.localeCompare(y.name, 'es'));
+
+  /** Pisos (reales) que tienen al menos un chip seleccionado en la matriz. */
+  transferFloors(): string[] {
+    return this.floors().filter((f) => f.floor !== 'ALMACEN' && this.floorSel(f.floor).length > 0).map((f) => f.floor);
   }
+  /** Total de chips seleccionados (en los pisos reales). Alimenta el contador del botón. */
+  transferCount(): number {
+    return this.transferFloors().reduce((n, fl) => n + this.floorSel(fl).length, 0);
+  }
+  /** Transferible solo si hay selección y está contenida en UN solo piso. */
+  transferReady(): boolean {
+    return this.transferFloors().length === 1 && this.transferCount() > 0;
+  }
+  transferBtnTitle(): string {
+    if (this.transferCount() === 0) return 'Selecciona artículos con los checkbox para transferir a otro piso';
+    if (!this.transferReady()) return 'Solo puedes transferir artículos de un mismo piso a la vez';
+    return 'Transferir los artículos seleccionados a otro piso';
+  }
+
+  /** Agrega los chips seleccionados del piso por artículo, guardando el disponible por columna (REM/SUM). */
+  private buildTransferSel(floor: string): TransferSelItem[] {
+    const map = new Map<string, TransferSelItem>();
+    for (const e of this.floorSel(floor)) {
+      let m = map.get(e.linenItemId);
+      if (!m) { m = { linenItemId: e.linenItemId, name: e.name, type: e.type, color: e.color, rem: 0, sum: 0, avail: 0 }; map.set(e.linenItemId, m); }
+      if (e.source === 'rem') m.rem += e.avail; else m.sum += e.avail;
+      m.avail += e.avail;
+    }
+    return [...map.values()];
+  }
+  /** Artículos seleccionados agrupados por categoría (solo las categorías con selección). */
+  transferGroups(): { type: string; label: string; color: string; items: TransferSelItem[] }[] {
+    const out: { type: string; label: string; color: string; items: TransferSelItem[] }[] = [];
+    for (const c of this.cols()) {
+      const items = this.transferSel.filter((it) => (it.type || '').toUpperCase() === c.type.toUpperCase());
+      if (items.length) out.push({ type: c.type, label: c.label, color: c.color, items });
+    }
+    return out;
+  }
+  tfInc(id: string, max: number): void { this.transferQty[id] = Math.min(max, (this.transferQty[id] || 1) + 1); }
+  tfDec(id: string): void { this.transferQty[id] = Math.max(1, (this.transferQty[id] || 1) - 1); }
+
   openTransfer(): void {
-    const opts = this.floorOpts();
-    this.transferFrom = opts[0]?.value ?? '';
-    this.transferTo = opts.find((o) => o.value !== this.transferFrom)?.value ?? '';
+    const floors = this.transferFloors();
+    if (floors.length !== 1) {
+      this.toast.add({
+        severity: 'warn',
+        summary: floors.length === 0 ? 'Sin selección' : 'Varios pisos',
+        detail: floors.length === 0 ? 'Selecciona artículos con los checkbox del piso que quieres transferir.' : 'Solo puedes transferir artículos de un mismo piso a la vez.',
+      });
+      return;
+    }
+    this.transferFrom = floors[0];
+    this.transferTo = '';
+    this.transferSel = this.buildTransferSel(this.transferFrom);
     this.transferQty = {};
+    for (const it of this.transferSel) this.transferQty[it.linenItemId] = 1;
     this.transferVisible = true;
   }
-  onTransferFromChange(): void {
-    this.transferQty = {};
-    if (this.transferTo === this.transferFrom) this.transferTo = this.transferToOpts()[0]?.value ?? '';
-  }
+
   sendTransfer(): void {
-    if (!this.transferFrom || !this.transferTo) { this.toast.add({ severity: 'warn', summary: 'Faltan pisos', detail: 'Elige el piso de origen y el de destino.' }); return; }
+    if (!this.transferFrom || !this.transferTo) { this.toast.add({ severity: 'warn', summary: 'Falta destino', detail: 'Elige el piso de destino.' }); return; }
     if (this.transferFrom === this.transferTo) { this.toast.add({ severity: 'warn', summary: 'Pisos iguales', detail: 'El origen y el destino no pueden ser el mismo piso.' }); return; }
-    const rows = this.transferItems()
-      .map((r) => ({ linenItemId: r.linenItemId, quantity: Math.min(Number(this.transferQty[r.linenItemId]) || 0, r.avail) }))
-      .filter((r) => r.quantity > 0);
+    // Una línea por procedencia (REM/SUM): respeta la columna que marcó el usuario. Al
+    // repartir una cantidad se consume REM primero y luego SUM (misma regla del inventario).
+    const rows: { linenItemId: string; quantity: number; source: 'REM' | 'SUM' }[] = [];
+    for (const it of this.transferSel) {
+      const qty = Math.min(Number(this.transferQty[it.linenItemId]) || 0, it.avail);
+      if (qty <= 0) continue;
+      const fromRem = Math.min(it.rem, qty);
+      if (fromRem > 0) rows.push({ linenItemId: it.linenItemId, quantity: fromRem, source: 'REM' });
+      const fromSum = qty - fromRem;
+      if (fromSum > 0) rows.push({ linenItemId: it.linenItemId, quantity: fromSum, source: 'SUM' });
+    }
     if (!rows.length) { this.toast.add({ severity: 'warn', summary: 'Nada que transferir', detail: 'Indica al menos un artículo con cantidad.' }); return; }
     this.busy.set(true);
     this.http.post<ApiResponse<{ moved: number; rows: number }>>(`${this.api}/admin/linen/transfer-floors`, { fromFloor: this.transferFrom, toFloor: this.transferTo, rows }).subscribe({
-      next: (r) => { this.busy.set(false); this.transferVisible = false; this.toast.add({ severity: 'success', summary: 'Transferencia realizada', detail: `${r.data?.moved ?? 0} prenda(s) movida(s) de ${this.transferFrom} a ${this.transferTo}.` }); this.reload(); },
+      next: (r) => {
+        this.busy.set(false);
+        this.transferVisible = false;
+        this.clearFloor(this.transferFrom);
+        this.toast.add({ severity: 'success', summary: 'Transferencia realizada', detail: `${r.data?.moved ?? 0} prenda(s) movida(s) de ${this.transferFrom} a ${this.transferTo}.` });
+        this.reload();
+      },
       error: (e: HttpErrorResponse) => { this.busy.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo transferir.' }); },
     });
   }
