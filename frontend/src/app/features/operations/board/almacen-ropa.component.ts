@@ -74,6 +74,9 @@ interface Reg {
   canApprove: boolean;
 }
 
+interface RecvRow { linenItemId: string; name: string; type: string; pending: number; move: number; }
+interface LossRow { id: string; createdAt: string; linenItemId: string; article: string; type: string; quantity: number; room: string; user: string; reference: string; }
+
 const TYPE_LABEL: Record<string, string> = { TOALLA: 'Toallas', SABANA: 'Sabanas', EDREDON: 'Edredones', AMENITY: 'Amenities' };
 const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde', NOCHE: 'Noche' };
 
@@ -94,7 +97,7 @@ const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde',
         }
         <span class="sp"></span>
         <button class="op regs" (click)="openRegList()"><i class="pi pi-verified"></i> Regularizaciones @if (regCount() > 0) { <span class="rbadge">{{ regCount() }}</span> }</button>
-        <button class="op reponer" (click)="goRecepcionar()"><i class="pi pi-arrow-right-arrow-left"></i> Recepcionar Ropa Limpia</button>
+        <button class="op reponer" (click)="openRecepcionar()"><i class="pi pi-arrow-right-arrow-left"></i> Recepcionar Ropa Limpia</button>
         <button class="op enviar" (click)="goEnviar()"><i class="pi pi-arrow-right-arrow-left"></i> Enviar Ropa Solicitada</button>
         <button class="op nuevo" (click)="openNew()"><i class="pi pi-plus"></i> Nuevo Artículo</button>
       </div>
@@ -129,7 +132,10 @@ const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde',
                   <td class="n lav">{{ r.lavanderia }}</td>
                   <td class="n">{{ r.enProceso }}</td>
                   <td class="n muted">{{ r.recibidas ?? '—' }}</td>
-                  <td class="n">{{ r.perdidos }}</td>
+                  <td class="n">
+                    @if (r.perdidos > 0) { <button class="perd" (click)="openLosses(r)" title="Ver detalle de pérdidas (robos)">{{ r.perdidos }} <i class="pi pi-search"></i></button> }
+                    @else { 0 }
+                  </td>
                   <td class="c acc">
                     <button class="ic" title="Ingresar" (click)="openIngresar(r.linenItemId)"><i class="pi pi-plus"></i></button>
                     <button class="ic" title="Transferir" (click)="openTransfer(r.linenItemId)"><i class="pi pi-arrow-right-arrow-left"></i></button>
@@ -308,6 +314,63 @@ const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde',
         <p-button label="Aprobar" icon="pi pi-check-circle" severity="success" [loading]="busy()" [disabled]="!regSel()?.canApprove" (onClick)="approveReg()" />
       </ng-template>
     </p-dialog>
+
+    <!-- Recepcionar ropa limpia: baja Lavandería y sube Disponible (no altera el Base). Parcial. -->
+    <p-dialog [(visible)]="recvVisible" [modal]="true" header="Recepcionar Ropa Limpia" [style]="{ width: '40rem', maxWidth: '96vw' }" styleClass="dk-dialog">
+      <p class="muted">Confirma la ropa que vuelve físicamente de lavandería al almacén central. Sube el <b>Disponible</b> y baja la <b>Lavandería</b>; el <b>Stock Base</b> no cambia. Puedes recibir parcialmente.</p>
+      @if (recvLoading()) { <p class="muted">Cargando…</p> }
+      @else if (recvRows().length === 0) { <p class="empty"><i class="pi pi-check-circle"></i> No hay ropa pendiente en lavandería.</p> }
+      @else {
+        <div class="recv-wrap">
+          <table class="recv">
+            <thead><tr><th class="it">Artículo</th><th>Tipo</th><th class="n">En lavandería</th><th class="n">Recibir</th></tr></thead>
+            <tbody>
+              @for (r of recvRows(); track r.linenItemId) {
+                <tr>
+                  <td class="it">{{ r.name }}</td>
+                  <td class="muted">{{ typeLabel(r.type) }}</td>
+                  <td class="n"><b>{{ r.pending }}</b></td>
+                  <td class="n"><p-inputNumber [(ngModel)]="r.move" [min]="0" [max]="r.pending" [showButtons]="true" buttonLayout="horizontal" inputStyleClass="cellq" /></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+      <ng-template pTemplate="footer">
+        <p-button label="Cancelar" [text]="true" (onClick)="recvVisible = false" />
+        <p-button label="Recepcionar" icon="pi pi-check" [loading]="busy()" [disabled]="!recvReady()" (onClick)="doReceive()" />
+      </ng-template>
+    </p-dialog>
+
+    <!-- Detalle de Perdidos (robos): histórico, no stock vigente -->
+    <p-dialog [(visible)]="lossVisible" [modal]="true" [header]="'Perdidos (robos)' + (lossItemName ? ' · ' + lossItemName : '')" [style]="{ width: '56rem', maxWidth: '96vw' }" styleClass="dk-dialog">
+      <p class="muted">Registro histórico de prendas robadas. Ya fueron descontadas del Stock Base; esta columna no suma al inventario vigente.</p>
+      @if (lossLoading()) { <p class="muted">Cargando…</p> }
+      @else if (lossRows().length === 0) { <p class="empty">Sin pérdidas registradas.</p> }
+      @else {
+        <div class="recv-wrap">
+          <table class="recv">
+            <thead><tr><th>Fecha/Hora</th><th class="it">Artículo</th><th>Habitación</th><th>Reportado por</th><th class="n">Cant.</th><th>Referencia</th></tr></thead>
+            <tbody>
+              @for (l of lossRows(); track l.id) {
+                <tr>
+                  <td>{{ l.createdAt | date: 'dd/MM/yy HH:mm' }}</td>
+                  <td class="it"><b>{{ l.article }}</b><small class="muted"> · {{ typeLabel(l.type) }}</small></td>
+                  <td>{{ l.room }}</td>
+                  <td>{{ l.user }}</td>
+                  <td class="n lost">{{ l.quantity }}</td>
+                  <td class="muted">{{ l.reference || '—' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+      <ng-template pTemplate="footer">
+        <p-button label="Cerrar" [text]="true" (onClick)="lossVisible = false" />
+      </ng-template>
+    </p-dialog>
   `,
   styles: [
     `
@@ -341,6 +404,12 @@ const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde',
       .art { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; } .art .ico { background: #16233a; padding: 0.3rem; border-radius: 6px; color: #8aa0bd; }
       .disp { color: #fbbf24; font-weight: 800; } .disp.zero { color: #f87171; }
       .tf { color: #93c5fd; font-weight: 700; } .eu { color: #a78bfa; font-weight: 700; } .lav { color: #c084fc; font-weight: 700; }
+      .perd { background: transparent; border: 0; color: #f87171; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.1rem 0.35rem; border-radius: 6px; } .perd:hover { background: rgba(248,113,113,0.14); } .perd .pi { font-size: 0.72rem; }
+      .recv-wrap { overflow-x: auto; border: 1px solid #1c2c44; border-radius: 10px; margin-top: 0.6rem; }
+      .recv { border-collapse: collapse; width: 100%; }
+      .recv th, .recv td { padding: 0.55rem 0.7rem; border-bottom: 1px solid #16233a; font-size: 0.82rem; white-space: nowrap; }
+      .recv th { color: #8aa0bd; font-weight: 600; font-size: 0.72rem; background: #101a2c; text-align: right; } .recv th.it { text-align: left; }
+      .recv .n { text-align: right; } .recv td.it { font-weight: 600; } .recv td.lost { color: #f87171; font-weight: 800; }
       .acc .ic { background: transparent; border: 0; color: #8aa0bd; cursor: pointer; padding: 0.2rem 0.35rem; } .acc .ic:hover { color: #34d399; }
       .fld { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.6rem; } .fld label { font-size: 0.8rem; color: #8aa0bd; }
       .fld input { width: 100%; }
@@ -648,8 +717,56 @@ export class AlmacenRopaComponent implements OnInit {
     });
   }
 
-  goRecepcionar(): void { void this.router.navigateByUrl('/operations/lavanderia-ropa'); }
   goEnviar(): void { void this.router.navigateByUrl('/operations/transferencia-ropa'); }
+
+  // ── Recepcionar ropa limpia (Lavandería → Disponible, parcial, sin alterar Base) ──
+  recvVisible = false;
+  readonly recvLoading = signal(false);
+  readonly recvRows = signal<RecvRow[]>([]);
+  openRecepcionar(): void {
+    this.recvVisible = true;
+    this.recvLoading.set(true);
+    this.http.get<ApiResponse<Omit<RecvRow, 'move'>[]>>(`${this.api}/admin/linen/laundry-pending`).subscribe({
+      next: (r) => { this.recvRows.set((r.data ?? []).map((x) => ({ ...x, move: x.pending }))); this.recvLoading.set(false); },
+      error: (e: HttpErrorResponse) => { this.recvLoading.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo cargar.' }); },
+    });
+  }
+  recvReady(): boolean { return this.recvRows().some((r) => (Number(r.move) || 0) > 0); }
+  doReceive(): void {
+    const rows = this.recvRows().filter((r) => (Number(r.move) || 0) > 0);
+    if (!rows.length) return;
+    this.busy.set(true);
+    const run = (i: number): void => {
+      if (i >= rows.length) {
+        this.busy.set(false); this.recvVisible = false;
+        this.toast.add({ severity: 'success', summary: 'Recepción registrada', detail: `${rows.length} artículo(s) recibidos al almacén.` });
+        this.reload();
+        return;
+      }
+      const r = rows[i];
+      this.http.post<ApiResponse<unknown>>(`${this.api}/admin/linen/receive-clean`, { linenItemId: r.linenItemId, quantity: Math.min(Number(r.move) || 0, r.pending) }).subscribe({
+        next: () => run(i + 1),
+        error: (e: HttpErrorResponse) => { this.busy.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo recibir.' }); },
+      });
+    };
+    run(0);
+  }
+
+  // ── Detalle de Perdidos (robos) ──
+  lossVisible = false;
+  lossItemName = '';
+  readonly lossLoading = signal(false);
+  readonly lossRows = signal<LossRow[]>([]);
+  openLosses(r?: Row): void {
+    this.lossItemName = r?.name ?? '';
+    this.lossVisible = true;
+    this.lossLoading.set(true);
+    const params = r ? { params: { linenItemId: r.linenItemId } } : {};
+    this.http.get<ApiResponse<LossRow[]>>(`${this.api}/admin/linen/losses`, params).subscribe({
+      next: (res) => { this.lossRows.set(res.data ?? []); this.lossLoading.set(false); },
+      error: (e: HttpErrorResponse) => { this.lossLoading.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo cargar.' }); },
+    });
+  }
 
   print(): void {
     const body = `<table><thead><tr><th>Código</th><th>Artículo</th><th>Tipo</th><th class="num">Base</th><th class="num">Disp</th><th class="num">Transf</th><th class="num">En uso</th><th class="num">Lavand.</th></tr></thead><tbody>${

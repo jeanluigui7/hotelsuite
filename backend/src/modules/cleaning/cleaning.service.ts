@@ -253,12 +253,9 @@ export const cleaningService = {
       const dotBase = new Map<string, number>();
       for (const d of dot) dotBase.set(`${d.name.toUpperCase()}|${(d.size ?? '').toUpperCase()}`, d.baseQty);
 
-      // RETIROS: una unidad por inspección pickup (BASE o ADICIONAL), agrupadas por NOMBRE físico.
-      const removeByName = new Map<string, number>();
-      for (const i of pickedLinen) {
-        const name = lm.get(i.linenItemId as string)?.name ?? i.description;
-        removeByName.set(name, (removeByName.get(name) ?? 0) + 1);
-      }
+      // RETIROS: se procesan por inspección DENTRO de la transacción (ver bloque 1), para
+      // atar cada unidad retirada a su procedencia (En uso) y su estado (OK/DETERIORADA → lavandería,
+      // ROBADA → perdidos), respetando el tope físico del inventario de la habitación.
       // REPOSICIÓN: solo lo que viene en `repo` (BASE), con la variante elegida y topado por dotación.
       const addByChosen = new Map<string, number>();          // chosenLinenItemId → unidades a reponer
       const catAdded = new Map<string, number>();             // categoría|tamaño → repuesto acumulado
@@ -278,17 +275,48 @@ export const cleaningService = {
         if (!floor) throw new ValidationError('La habitación no tiene un subalmacén asignado para reponer.');
       }
       await prisma.$transaction(async (tx) => {
-        // 1) Quita las unidades retiradas del inventario ACTUAL (por nombre) → lavandería.
-        for (const [name, qty] of removeByName) {
+        // 1) Quita del inventario ACTUAL de la habitación (En uso) las unidades retiradas,
+        //    UNA POR INSPECCIÓN, topado por lo que físicamente queda, y las contabiliza por
+        //    estado: OK/DETERIORADA → Lavandería (movimiento LAUNDRY, Base se conserva), y
+        //    ROBADA → Perdidos (movimiento THEFT, baja el Base en 1). Así cada unidad queda en
+        //    un solo cajón y el Stock Base no se pierde al recoger.
+        const origByName = new Map<string, number>();     // cantidad física inicial por nombre
+        const remainByName = new Map<string, number>();   // cantidad física restante (se va descontando)
+        const removedByName = new Map<string, number>();  // total retirado por nombre
+        const toLaundry = new Map<string, number>();       // linenItemId → unidades a lavandería
+        const toTheft = new Map<string, number>();         // linenItemId → unidades robadas (perdidos)
+        for (const insp of pickedLinen) {
+          const lid = insp.linenItemId as string;
+          const name = lm.get(lid)?.name ?? insp.description;
+          if (!origByName.has(name)) {
+            const ex = await tx.roomInventory.findUnique({ where: { roomId_articleKind_name: { roomId, articleKind: 'LINEN_REUSABLE', name } } });
+            const q = ex?.quantity ?? 0;
+            origByName.set(name, q);
+            remainByName.set(name, q);
+          }
+          const rem = remainByName.get(name) ?? 0;
+          if (rem <= 0) continue; // ya no está físicamente → nada que retirar
+          remainByName.set(name, rem - 1);
+          removedByName.set(name, (removedByName.get(name) ?? 0) + 1);
+          if (insp.state === 'ROBADA') toTheft.set(lid, (toTheft.get(lid) ?? 0) + 1);
+          else toLaundry.set(lid, (toLaundry.get(lid) ?? 0) + 1); // OK + DETERIORADA
+        }
+        // Aplica el descuento físico en la habitación (RoomInventory) + kardex de la habitación.
+        for (const [name, removed] of removedByName) {
+          if (removed <= 0) continue;
           const keyR = { roomId_articleKind_name: { roomId, articleKind: 'LINEN_REUSABLE', name } };
-          const exR = await tx.roomInventory.findUnique({ where: keyR });
-          const cur = exR?.quantity ?? 0;
-          if (cur <= 0) continue; // ya no está físicamente → nada que quitar
-          const remove = Math.min(cur, qty);
-          const left = cur - remove;
-          if (left === 0) await tx.roomInventory.delete({ where: keyR });
+          const left = (origByName.get(name) ?? 0) - removed;
+          if (left <= 0) await tx.roomInventory.delete({ where: keyR });
           else await tx.roomInventory.update({ where: keyR, data: { quantity: left } });
-          await tx.roomInventoryMovement.create({ data: { branchId, roomId, type: 'RECOJO', articleKind: 'LINEN_REUSABLE', name, quantity: -remove, fromLocation: `Habitación ${room.number}`, toLocation: 'Recogido (lavandería)', reference: 'Recojo de limpieza', createdByUserId: scope.userId } });
+          await tx.roomInventoryMovement.create({ data: { branchId, roomId, type: 'RECOJO', articleKind: 'LINEN_REUSABLE', name, quantity: -removed, fromLocation: `Habitación ${room.number}`, toLocation: 'Recogido (lavandería)', reference: 'Recojo de limpieza', createdByUserId: scope.userId } });
+        }
+        // Lavandería: En uso → Lavandería (el Base NO cambia).
+        for (const [lid, qty] of toLaundry) {
+          if (qty > 0) await tx.linenMovement.create({ data: { branchId, linenItemId: lid, type: 'LAUNDRY', quantity: -qty, roomId, areaFrom: `Hab. ${room.number}`, areaTo: 'Lavandería', reference: 'Recojo de limpieza', createdByUserId: scope.userId } });
+        }
+        // Robadas: En uso → Perdidos (baja el Base; NO entra a lavandería).
+        for (const [lid, qty] of toTheft) {
+          if (qty > 0) await tx.linenMovement.create({ data: { branchId, linenItemId: lid, type: 'THEFT', quantity: -qty, roomId, areaFrom: `Hab. ${room.number}`, areaTo: 'Perdidos (robo)', reference: 'Robo reportado en recojo', createdByUserId: scope.userId } });
         }
         // 2) Repone las unidades elegidas (por artículo) descontando del subalmacén.
         for (const [chosenId, qty] of addByChosen) {

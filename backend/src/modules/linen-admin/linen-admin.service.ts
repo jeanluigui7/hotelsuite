@@ -101,16 +101,15 @@ async function computeBaseTx(tx: LinenTx, branchId: string, linenItemId: string)
     if (s.floor === LINEN_CENTRAL) central += s.rem;
     else atFloors += s.rem + s.sum;
   }
-  const movs = await tx.linenMovement.groupBy({ by: ['type'], where: { branchId, linenItemId, type: { in: ['LAUNDRY', 'PICKUP'] } }, _sum: { quantity: true } });
-  let sent = 0;
-  let back = 0;
-  for (const m of movs) {
-    const q = Math.abs(m._sum.quantity ?? 0);
-    if (m.type === 'LAUNDRY') sent += q;
-    else back += q;
-  }
-  const inLaundry = Math.max(0, sent - back);
-  return central + atFloors + inLaundry;
+  const [lavAgg, rooms, locs] = await Promise.all([
+    tx.linenMovement.aggregate({ where: { branchId, linenItemId, type: 'LAUNDRY' }, _sum: { quantity: true } }),
+    tx.roomInventory.aggregate({ where: { branchId, linenItemId, articleKind: 'LINEN_REUSABLE' }, _sum: { quantity: true } }),
+    tx.linenLocationStock.aggregate({ where: { branchId, linenItemId, location: { in: ['DIRTY', 'LAUNDRY'] } }, _sum: { quantity: true } }),
+  ]);
+  // Base = Disponible + Transferidas + En uso (habitaciones) + Lavandería (sucia + enviada).
+  const lavanderia = Math.max(0, -(lavAgg._sum.quantity ?? 0)) + (locs._sum.quantity ?? 0);
+  const enUso = rooms._sum.quantity ?? 0;
+  return central + atFloors + enUso + lavanderia;
 }
 
 /**
@@ -159,6 +158,14 @@ export const replenishSchema = z.object({
   quantity: z.coerce.number().int().min(1),
 });
 export type ReplenishDto = z.infer<typeof replenishSchema>;
+
+/** Recepción provisional de ropa limpia: cierra el ciclo bajando Lavandería y subiendo
+ *  Disponible (sin alterar el Base). Parcial permitido; no se puede recibir más de lo pendiente. */
+export const receiveCleanSchema = z.object({
+  linenItemId: z.string().min(1),
+  quantity: z.coerce.number().int().min(1),
+});
+export type ReceiveCleanDto = z.infer<typeof receiveCleanSchema>;
 
 /**
  * Baja masiva de ropa desde el REM de uno o varios pisos. Un solo motivo por operación,
@@ -432,12 +439,16 @@ export const linenAdminService = {
     const branchId = requireActiveBranch(scope);
     const items = await prisma.linenItem.findMany({ where: { branchId, status: 'active' }, orderBy: [{ type: 'asc' }, { name: 'asc' }] });
     const ids = items.map((i) => i.id);
-    const [stocks, movs] = await Promise.all([
+    const [stocks, movs, rooms, locs] = await Promise.all([
       prisma.linenStock.findMany({ where: { branchId, linenItemId: { in: ids } } }),
-      prisma.linenMovement.groupBy({ by: ['linenItemId', 'type'], where: { branchId, type: { in: ['LAUNDRY', 'PICKUP'] } }, _sum: { quantity: true } }),
+      // LAUNDRY con signo (envíos −, recepciones +) → lavandería System A; THEFT → perdidos.
+      prisma.linenMovement.groupBy({ by: ['linenItemId', 'type'], where: { branchId, linenItemId: { in: ids }, type: { in: ['LAUNDRY', 'THEFT'] } }, _sum: { quantity: true } }),
+      // EN USO = ropa física dentro de las habitaciones (RoomInventory).
+      prisma.roomInventory.groupBy({ by: ['linenItemId'], where: { branchId, articleKind: 'LINEN_REUSABLE', linenItemId: { in: ids } }, _sum: { quantity: true } }),
+      // Lavandería System B = ciclo por ubicaciones (sucia pendiente + en lavandería).
+      prisma.linenLocationStock.groupBy({ by: ['linenItemId'], where: { branchId, location: { in: ['DIRTY', 'LAUNDRY'] }, linenItemId: { in: ids } }, _sum: { quantity: true } }),
     ]);
-    // Físico real: central = REM del almacén; pisos = REM + SUM (remanente + suministrado
-    // en el turno). Antes se usaba solo SUM, lo que duplicaba lo transferido.
+    // DISPONIBLE = REM del almacén central; TRANSFERIDAS = REM + SUM de los subalmacenes de piso.
     const st = new Map<string, { central: number; atFloors: number }>();
     for (const s of stocks) {
       const e = st.get(s.linenItemId) ?? { central: 0, atFloors: 0 };
@@ -445,27 +456,29 @@ export const linenAdminService = {
       else e.atFloors += s.rem + s.sum;
       st.set(s.linenItemId, e);
     }
-    const lav = new Map<string, { sent: number; back: number }>();
+    // Lavandería (neto con signo de LAUNDRY) + Perdidos (|THEFT|).
+    const lavMov = new Map<string, number>();
+    const theft = new Map<string, number>();
     for (const m of movs) {
-      const q = Math.abs(m._sum.quantity ?? 0);
-      const e = lav.get(m.linenItemId) ?? { sent: 0, back: 0 };
-      if (m.type === 'LAUNDRY') e.sent += q; else e.back += q;
-      lav.set(m.linenItemId, e);
+      const q = m._sum.quantity ?? 0;
+      if (m.type === 'LAUNDRY') lavMov.set(m.linenItemId, (lavMov.get(m.linenItemId) ?? 0) + q);
+      else theft.set(m.linenItemId, (theft.get(m.linenItemId) ?? 0) + Math.abs(q));
     }
+    const roomQ = new Map(rooms.filter((r) => r.linenItemId).map((r) => [r.linenItemId as string, r._sum.quantity ?? 0]));
+    const locQ = new Map(locs.filter((r) => r.linenItemId).map((r) => [r.linenItemId as string, r._sum.quantity ?? 0]));
     const cats = await prisma.inventoryCategory.findMany({ where: { branchId }, select: { id: true, name: true } });
     const catName = new Map(cats.map((c) => [c.id, c.name]));
     const PREFIX: Record<string, string> = { TOALLA: 'TOA', SABANA: 'SAB', EDREDON: 'EDR', AMENITY: 'AME' };
     const seq: Record<string, number> = {};
     return items.map((it) => {
       const s = st.get(it.id) ?? { central: 0, atFloors: 0 };
-      const disponible = s.central;
-      const l = lav.get(it.id) ?? { sent: 0, back: 0 };
-      const inLaundry = Math.max(0, l.sent - l.back);
-      // Transferido = lo que está fuera del central (en pisos + en lavandería).
-      const transferido = s.atFloors + inLaundry;
-      const lavanderia = inLaundry;
-      const enUso = s.atFloors;
-      const base = disponible + transferido;
+      // Cada unidad en UN solo cajón: Base = Disponible + Transferidas + En uso + Lavandería.
+      const disponible = s.central;                                           // almacén central
+      const transferido = s.atFloors;                                         // SOLO almacenes de piso
+      const enUso = roomQ.get(it.id) ?? 0;                                    // dentro de las habitaciones
+      const lavanderia = Math.max(0, -(lavMov.get(it.id) ?? 0)) + (locQ.get(it.id) ?? 0); // sucia + enviada
+      const perdidos = theft.get(it.id) ?? 0;                                 // histórico (NO suma al base)
+      const base = disponible + transferido + enUso + lavanderia;
       const n = (seq[it.type] = (seq[it.type] ?? 0) + 1);
       return {
         linenItemId: it.id,
@@ -482,7 +495,7 @@ export const linenAdminService = {
         lavanderia,
         enProceso: 0,
         recibidas: null as number | null,
-        perdidos: 0,
+        perdidos,
         min: it.reorderPoint,
         belowStock: disponible <= it.reorderPoint,
         // Campos para el modal de edición (tipo producto).
@@ -503,6 +516,77 @@ export const linenAdminService = {
         status: it.status,
       };
     });
+  },
+
+  /** Prendas con ropa pendiente en lavandería (manchada/recojo), para recibirlas al central. */
+  async laundryPending(scope: RequestScope) {
+    const branchId = requireActiveBranch(scope);
+    const agg = await prisma.linenMovement.groupBy({ by: ['linenItemId'], where: { branchId, type: 'LAUNDRY' }, _sum: { quantity: true } });
+    const pend = agg
+      .map((a) => ({ linenItemId: a.linenItemId, pending: Math.max(0, -(a._sum.quantity ?? 0)) }))
+      .filter((x) => x.pending > 0);
+    const ids = pend.map((p) => p.linenItemId);
+    if (!ids.length) return [];
+    const items = await prisma.linenItem.findMany({ where: { id: { in: ids }, branchId, status: 'active' }, select: { id: true, name: true, type: true } });
+    const im = new Map(items.map((i) => [i.id, i]));
+    return pend
+      .filter((p) => im.has(p.linenItemId))
+      .map((p) => ({ linenItemId: p.linenItemId, name: im.get(p.linenItemId)?.name ?? '—', type: im.get(p.linenItemId)?.type ?? '', pending: p.pending }))
+      .sort((a, b) => (a.type || '').localeCompare(b.type || '', 'es') || a.name.localeCompare(b.name, 'es'));
+  },
+
+  /** Recibe ropa limpia al almacén central: Lavandería → Disponible (Base intacto). */
+  async receiveClean(scope: RequestScope, dto: ReceiveCleanDto) {
+    const branchId = requireActiveBranch(scope);
+    const item = await prisma.linenItem.findFirst({ where: { id: dto.linenItemId, branchId }, select: { id: true, name: true } });
+    if (!item) throw new ValidationError('Ropa no encontrada');
+    const agg = await prisma.linenMovement.aggregate({ where: { branchId, linenItemId: dto.linenItemId, type: 'LAUNDRY' }, _sum: { quantity: true } });
+    const pending = Math.max(0, -(agg._sum.quantity ?? 0));
+    if (pending <= 0) throw new ValidationError(`"${item.name}" no tiene ropa pendiente en lavandería.`);
+    if (dto.quantity > pending) throw new ValidationError(`Solo hay ${pending} unidad(es) de "${item.name}" pendiente(s) en lavandería; no se puede recibir ${dto.quantity}.`);
+    await prisma.$transaction(async (tx) => {
+      // Sube el Disponible del central.
+      await tx.linenStock.upsert({
+        where: { linenItemId_floor: { linenItemId: dto.linenItemId, floor: LINEN_CENTRAL } },
+        update: { rem: { increment: dto.quantity } },
+        create: { branchId, linenItemId: dto.linenItemId, floor: LINEN_CENTRAL, rem: dto.quantity, sum: 0 },
+      });
+      // Baja la Lavandería (LAUNDRY con signo +): neto = envíos − recepciones.
+      await tx.linenMovement.create({ data: { branchId, linenItemId: dto.linenItemId, type: 'LAUNDRY', quantity: dto.quantity, floor: LINEN_CENTRAL, areaFrom: 'Lavandería', areaTo: 'Almacén de Ropa', reference: 'Recepción de ropa limpia', createdByUserId: scope.userId } });
+    });
+    return { ok: true, received: dto.quantity };
+  },
+
+  /** Detalle de PERDIDOS (ropa robada): histórico de movimientos THEFT con habitación/usuario. */
+  async losses(scope: RequestScope, linenItemId?: string) {
+    const branchId = requireActiveBranch(scope);
+    const movs = await prisma.linenMovement.findMany({
+      where: { branchId, type: 'THEFT', ...(linenItemId ? { linenItemId } : {}) },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+    const ids = [...new Set(movs.map((m) => m.linenItemId))];
+    const roomIds = [...new Set(movs.map((m) => m.roomId).filter((x): x is string => !!x))];
+    const userIds = [...new Set(movs.map((m) => m.createdByUserId).filter((x): x is string => !!x))];
+    const [items, rooms, users] = await Promise.all([
+      prisma.linenItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, type: true } }),
+      roomIds.length ? prisma.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, number: true } }) : Promise.resolve([]),
+      userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : Promise.resolve([]),
+    ]);
+    const im = new Map(items.map((i) => [i.id, i]));
+    const rm = new Map(rooms.map((r) => [r.id, r.number]));
+    const um = new Map(users.map((u) => [u.id, u.name]));
+    return movs.map((m) => ({
+      id: m.id,
+      createdAt: m.createdAt,
+      linenItemId: m.linenItemId,
+      article: im.get(m.linenItemId)?.name ?? '—',
+      type: im.get(m.linenItemId)?.type ?? '',
+      quantity: Math.abs(m.quantity),
+      room: m.roomId ? rm.get(m.roomId) ?? '—' : '—',
+      user: m.createdByUserId ? um.get(m.createdByUserId) ?? '—' : '—',
+      reference: m.reference ?? '',
+    }));
   },
 
   /** Stock disponible en el almacén central de ropa (por ítem). */

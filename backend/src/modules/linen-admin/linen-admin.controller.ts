@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { ok } from '../../shared/response';
 import { UnauthorizedError } from '../../shared/errors';
-import { linenAdminService, transferSchema, transferBulkSchema, transferBetweenFloorsSchema, replenishSchema, writeoffSchema, createItemSchema, updateItemSchema } from './linen-admin.service';
+import { linenAdminService, transferSchema, transferBulkSchema, transferBetweenFloorsSchema, replenishSchema, writeoffSchema, createItemSchema, updateItemSchema, receiveCleanSchema } from './linen-admin.service';
 
 export const linenAdminController = {
   async requests(req: Request, res: Response): Promise<void> {
@@ -34,6 +34,20 @@ export const linenAdminController = {
   async central(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
     res.status(200).json(ok(await linenAdminService.central(req.scope)));
+  },
+  async laundryPending(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await linenAdminService.laundryPending(req.scope)));
+  },
+  async receiveClean(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = receiveCleanSchema.parse(req.body);
+    res.status(201).json(ok(await linenAdminService.receiveClean(req.scope, dto)));
+  },
+  async losses(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const linenItemId = typeof req.query.linenItemId === 'string' ? req.query.linenItemId : undefined;
+    res.status(200).json(ok(await linenAdminService.losses(req.scope, linenItemId)));
   },
   async warehouse(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
