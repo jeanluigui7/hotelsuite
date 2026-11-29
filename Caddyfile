@@ -6,5 +6,12 @@ www.rizzoshospedaje.com {
 
 rizzoshospedaje.com {
 	encode zstd gzip
+
+	# El protocolo ADMS/iclock del huellero va DIRECTO al backend (sin pasar por nginx):
+	# así el encabezado `Date` corregido que emite el backend (UTC-13, para que el equipo
+	# ZKTeco en UTC+8 muestre la hora local de Perú) NO lo regenera nginx con su propio reloj.
+	@iclock path /api/iclock/*
+	reverse_proxy @iclock backend:3000
+
 	reverse_proxy frontend:80
 }
