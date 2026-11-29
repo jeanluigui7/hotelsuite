@@ -35,6 +35,13 @@ export const ADMS_SERVER_ADDRESS = 'rizzoshospedaje.com/api';
 // Zona horaria del equipo (Perú UTC-5): el huellero envía hora local; se convierte al instante correcto.
 const DEVICE_TZ_OFFSET = '-05:00';
 
+// Zona horaria que se le FUERZA al huellero en el handshake ADMS. Los ZKTeco vienen de fábrica en
+// UTC+8 y al conectar fijan su reloj con la hora del servidor (GMT) + su zona → en Perú quedan +13 h
+// adelantados ("1 día después, 13 h"). Enviándole TimeZone=-5 el equipo adopta UTC-5 y muestra la hora
+// local correcta (y las marcas llegan en hora de Perú, consistentes con DEVICE_TZ_OFFSET). El valor es
+// configurable por si un firmware espera minutos (-300) en vez de horas: BIOMETRIC_DEVICE_TIMEZONE.
+const DEVICE_TIMEZONE = (process.env.BIOMETRIC_DEVICE_TIMEZONE ?? '-5').trim();
+
 // Último SN visto sin vincular (en memoria): el admin lo "reclama" desde el panel. Efímero a propósito;
 // el equipo re-anuncia su SN en segundos tras un reinicio del backend.
 let lastUnclaimed: { serial: string; at: string } | null = null;
@@ -69,7 +76,8 @@ function parseDeviceTime(s: string): Date {
 }
 
 /** Bloque de opciones del handshake (texto plano, una por línea). Realtime=1 → empuje en vivo.
- *  No enviamos TimeZone para NO alterar el reloj del equipo (la hora se interpreta al recibir). */
+ *  Enviamos TimeZone para forzar la zona horaria de Perú (UTC-5) y que el equipo no quede en su
+ *  UTC+8 de fábrica. Va en el CUERPO, así que nginx no lo altera (a diferencia del header Date). */
 function handshakeBody(sn: string): string {
   return [
     `GET OPTION FROM: ${sn}`,
@@ -80,6 +88,7 @@ function handshakeBody(sn: string): string {
     'TransFlag=TransData AttLog OpLog',
     'Realtime=1',
     'Encrypt=0',
+    `TimeZone=${DEVICE_TIMEZONE}`,
   ].join('\n') + '\n';
 }
 

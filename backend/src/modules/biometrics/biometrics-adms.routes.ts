@@ -9,22 +9,6 @@ import { biometricsAdmsService } from './biometrics-adms.service';
  */
 export const biometricsAdmsRouter = Router();
 
-/**
- * Corrección del reloj del huellero (ZKTeco). De fábrica el equipo está en UTC+8 y, según su
- * firmware, fija su hora con el encabezado HTTP `Date` (GMT) sumándole su zona (+8), ignorando
- * el menú → en Perú (UTC-5) queda +13 h adelantado ("1 día después, 13 h"). Enviamos un `Date`
- * desfasado para que, al sumar su zona, el equipo muestre la hora local de Perú. Esto también
- * alinea las marcas de asistencia (que se interpretan como hora local de Perú al recibirlas).
- * Ajustable por entorno: si el equipo queda corrido H horas, se corrige este número y se redeploya.
- */
-const CLOCK_OFFSET_HOURS = Number.isFinite(Number(process.env.BIOMETRIC_CLOCK_OFFSET_HOURS))
-  ? Number(process.env.BIOMETRIC_CLOCK_OFFSET_HOURS)
-  : -13;
-biometricsAdmsRouter.use('/iclock', (_req: Request, res: Response, next) => {
-  res.setHeader('Date', new Date(Date.now() + CLOCK_OFFSET_HOURS * 3_600_000).toUTCString());
-  next();
-});
-
 // El huellero envía el cuerpo como texto (o sin content-type). Lo capturamos crudo como string.
 biometricsAdmsRouter.use('/iclock', express.text({ type: () => true, limit: '4mb' }));
 
