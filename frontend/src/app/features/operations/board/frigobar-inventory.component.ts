@@ -112,12 +112,13 @@ interface TLine { productId: string; name: string; available: number; eligibleRe
         @else {
           <div class="fi-hwrap">
             <table class="fi-htbl">
-              <thead><tr><th>Fecha/Hora</th><th>Usuario</th><th>Producto</th><th class="c">Cant.</th><th>Origen</th><th>Destino</th><th>Tipo</th><th class="c">Antes→Después</th></tr></thead>
+              <thead><tr><th>Fecha/Hora</th><th>Usuario</th><th>Turno</th><th>Producto</th><th class="c">Cant.</th><th>Origen</th><th>Destino</th><th>Tipo</th><th class="c">Antes→Después</th></tr></thead>
               <tbody>
                 @for (h of hist(); track h.id) {
                   <tr>
                     <td>{{ h.createdAt | date: 'dd/MM/yy HH:mm' }}</td>
                     <td>{{ h.user }}</td>
+                    <td>{{ turnoOf(h.createdAt) }}</td>
                     <td>{{ h.product }}</td>
                     <td class="c" [class.neg]="h.quantity < 0" [class.pos]="h.quantity > 0">{{ h.quantity > 0 ? '+' : '' }}{{ h.quantity }}</td>
                     <td>{{ h.from }}</td>
@@ -225,6 +226,8 @@ export class FrigobarInventoryComponent {
 
   readonly userName = computed(() => this.auth.user()?.name ?? '—');
   readonly turno = computed(() => `${dayOf(this.now)} - ${shiftOf(this.now)}`);
+  /** Turno de un movimiento del historial, derivado de su fecha/hora. */
+  turnoOf(ts: string): string { return `${dayOf(ts)} - ${shiftOf(ts)}`; }
   readonly destinoLabel = computed(() => (this.destino === 'LIMPIEZA' ? (this.stock()?.warehouses?.limpieza?.name ?? 'ALMACÉN LIMPIEZA') : (this.stock()?.warehouses?.recepcion?.name ?? 'ALMACÉN RECEPCIÓN')).toUpperCase());
   readonly toTransfer = computed(() => this.tlines().filter((l) => l.qty > 0 && this.eligible(l)));
   selCount(): number { return this.selected().size; }
