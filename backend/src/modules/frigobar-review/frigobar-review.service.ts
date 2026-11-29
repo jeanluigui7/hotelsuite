@@ -16,6 +16,15 @@ export const submitReviewSchema = z.object({
 });
 export type SubmitReviewDto = z.infer<typeof submitReviewSchema>;
 
+/** Transferencia interna: saca producto del frigobar de la habitación hacia un almacén. */
+export const frigoTransferSchema = z.object({
+  destino: z.enum(['RECEPCION', 'LIMPIEZA']),
+  // Token idempotente del cliente: evita que una reimpresión genere una transferencia duplicada.
+  opToken: z.string().min(6).max(100),
+  lines: z.array(z.object({ productId: z.string().min(1), quantity: z.coerce.number().int().min(1) })).min(1).max(100),
+});
+export type FrigoTransferDto = z.infer<typeof frigoTransferSchema>;
+
 // Reposición parcial: se repone desde UN almacén (Recepción o Limpieza) lo que haya disponible.
 // Lo que no se logra reponer queda pendiente por línea; la habitación NO se bloquea.
 export const repositionSchema = z.object({
@@ -68,9 +77,12 @@ export const frigobarReviewService = {
     if (!room) throw new ValidationError('Habitación no encontrada');
     const inv = await prisma.roomInventory.findMany({ where: { roomId: room.id, articleKind: 'FRIGOBAR' }, select: { productId: true, name: true, quantity: true } });
     const pids = inv.map((i) => i.productId).filter((x): x is string => !!x);
-    const [prods, dot] = await Promise.all([
-      pids.length ? prisma.product.findMany({ where: { id: { in: pids }, branchId }, select: { id: true, name: true, salePrice: true, imageUrl: true, sku: true } }) : Promise.resolve([]),
+    const [prods, dot, occupied, whRecepcion, whsProducts] = await Promise.all([
+      pids.length ? prisma.product.findMany({ where: { id: { in: pids }, branchId }, select: { id: true, name: true, salePrice: true, imageUrl: true, sku: true, receptionEnabled: true, frigobarEnabled: true } }) : Promise.resolve([]),
       prisma.roomTypeDotacion.findMany({ where: { branchId, roomTypeId: room.roomTypeId, articleKind: 'FRIGOBAR', status: 'active', productId: { not: null } }, select: { productId: true, size: true } }),
+      prisma.stay.findFirst({ where: { branchId, roomId: room.id, status: 'OPEN' }, select: { id: true } }),
+      prisma.warehouse.findFirst({ where: { branchId, type: 'RECEPTION' }, select: { id: true, name: true } }),
+      productWarehouses(branchId),
     ]);
     const pmap = new Map(prods.map((p) => [p.id, p]));
     const locByProd = new Map(dot.map((d) => [d.productId as string, (d.size || 'FRIGOBAR').toUpperCase() === 'BANDEJA' ? 'BANDEJA' : 'FRIGOBAR']));
@@ -82,10 +94,121 @@ export const frigobarReviewService = {
       location: (i.productId ? locByProd.get(i.productId) : null) ?? 'FRIGOBAR',
       quantity: i.quantity,
       unitPrice: Number(pmap.get(i.productId as string)?.salePrice ?? 0),
+      // Elegibilidad del producto para cada almacén destino (para la transferencia interna).
+      receptionEnabled: !!pmap.get(i.productId as string)?.receptionEnabled,
+      frigobarEnabled: !!pmap.get(i.productId as string)?.frigobarEnabled,
     }));
     items.sort((a, b) => (a.location === b.location ? a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }) : a.location === 'BANDEJA' ? -1 : 1));
     const totalUnits = items.reduce((s, i) => s + i.quantity, 0);
-    return { room: { id: room.id, number: room.number, frigobarEnabled: room.frigobarEnabled }, items, totalUnits };
+    return {
+      room: { id: room.id, number: room.number, frigobarEnabled: room.frigobarEnabled },
+      items,
+      totalUnits,
+      occupied: !!occupied, // habitación ocupada → no se permite transferir hacia afuera
+      warehouses: {
+        recepcion: whRecepcion ? { id: whRecepcion.id, name: whRecepcion.name } : null,
+        limpieza: whsProducts.limpieza ? { id: whsProducts.limpieza.id, name: whsProducts.limpieza.name } : null,
+      },
+    };
+  },
+
+  /**
+   * TRANSFERENCIA INTERNA: saca producto del frigobar de una habitación y lo acredita a un
+   * almacén (Productos Recepción o Productos Limpieza). NO es consumo ni venta: baja el
+   * RoomInventory FRIGOBAR, sube el Stock del almacén y deja kardex + log de habitación.
+   * El faltante de reposición queda implícito (Dotación Base − stock actual) y lo restaura
+   * cualquier reposición. Idempotente por `opToken` (una reimpresión no duplica).
+   */
+  async transferOut(scope: RequestScope, roomId: string, dto: FrigoTransferDto) {
+    const branchId = requireActiveBranch(scope);
+    const room = await prisma.room.findFirst({ where: { id: roomId, branchId }, select: { id: true, number: true, frigobarEnabled: true } });
+    if (!room) throw new ValidationError('Habitación no encontrada');
+    if (!room.frigobarEnabled) throw new ValidationError('La habitación no tiene frigobar habilitado.');
+    // No transferir desde una habitación ocupada (hay huésped con el frigobar en uso).
+    const occupied = await prisma.stay.findFirst({ where: { branchId, roomId, status: 'OPEN' }, select: { id: true } });
+    if (occupied) throw new ValidationError('No se puede transferir desde el frigobar de una habitación ocupada.');
+    // Almacén destino.
+    const wh = await this.originWarehouse(branchId, dto.destino);
+    if (!wh) throw new ValidationError(`No existe el almacén de destino (${dto.destino === 'RECEPCION' ? 'Productos Recepción' : 'Productos Limpieza'}).`);
+    // Idempotencia: si ya se registró esta operación (mismo opToken), no la repite.
+    const already = await prisma.roomInventoryMovement.findFirst({ where: { branchId, roomId, note: dto.opToken } , select: { id: true } });
+    if (already) return { ok: true, duplicated: true, moved: 0, lines: [] as { name: string; qty: number }[], warehouse: wh.name };
+    const pids = dto.lines.map((l) => l.productId);
+    const prods = await prisma.product.findMany({ where: { id: { in: pids }, branchId }, select: { id: true, name: true, receptionEnabled: true, frigobarEnabled: true } });
+    const pmap = new Map(prods.map((p) => [p.id, p]));
+    const moved: { name: string; qty: number }[] = [];
+    await prisma.$transaction(async (tx) => {
+      for (const l of dto.lines) {
+        const p = pmap.get(l.productId);
+        if (!p) throw new ValidationError('Producto no encontrado.');
+        // Validar que el producto esté habilitado para el almacén de destino.
+        if (dto.destino === 'RECEPCION' && !p.receptionEnabled) throw new ValidationError(`"${p.name}" no está habilitado para el almacén de Recepción.`);
+        if (dto.destino === 'LIMPIEZA' && !p.frigobarEnabled) throw new ValidationError(`"${p.name}" no está habilitado para el almacén de Limpieza.`);
+        // Origen: frigobar de la habitación (clave única por NOMBRE).
+        const key = { roomId_articleKind_name: { roomId, articleKind: 'FRIGOBAR', name: p.name } };
+        const ex = await tx.roomInventory.findUnique({ where: key });
+        const cur = ex?.quantity ?? 0;
+        if (cur < l.quantity) throw new ValidationError(`Stock insuficiente de "${p.name}" en el frigobar (disponible ${cur}).`);
+        const left = cur - l.quantity;
+        if (left === 0) await tx.roomInventory.delete({ where: key });
+        else await tx.roomInventory.update({ where: key, data: { quantity: left } });
+        // Destino: sube el stock del almacén + kardex de productos (ingreso por transferencia).
+        await tx.stock.upsert({
+          where: { productId_warehouseId: { productId: l.productId, warehouseId: wh.id } },
+          update: { quantity: { increment: l.quantity } },
+          create: { productId: l.productId, warehouseId: wh.id, quantity: l.quantity },
+        });
+        await tx.inventoryMovement.create({ data: { branchId, productId: l.productId, warehouseId: wh.id, type: 'IN', adjustType: 'TRANSFER', quantity: l.quantity, roomId, reference: `Transferencia interna Frigobar Hab. ${room.number} → ${wh.name}`, createdByUserId: scope.userId } });
+        // Log de la habitación (saldo corrido se calcula al listar el historial). note = opToken (idempotencia).
+        await tx.roomInventoryMovement.create({ data: { branchId, roomId, type: 'TRANSFER', articleKind: 'FRIGOBAR', name: p.name, quantity: -l.quantity, fromLocation: `Habitación ${room.number}`, toLocation: wh.name, reference: 'Transferencia interna', note: dto.opToken, createdByUserId: scope.userId } });
+        moved.push({ name: p.name, qty: l.quantity });
+      }
+    });
+    await prisma.printJob.create({ data: { branchId, type: 'TRANSFERENCIA', title: `Transferencia interna frigobar Hab. ${room.number} → ${wh.name}`, payload: JSON.stringify({ room: room.number, destino: wh.name, items: moved }), status: 'PENDING' } });
+    void recordActivity(scope, {
+      activity: 'FRIGOBAR', area: 'INVENTARIO', roomId, reference: `Hab. ${room.number} → ${wh.name}`,
+      detail: `Transferencia interna de frigobar · ${moved.map((m) => `${m.qty} ${m.name}`).join(', ')}`,
+      meta: { frigobarTransfer: true, destino: dto.destino, warehouse: wh.name, items: moved },
+    });
+    return { ok: true, duplicated: false, moved: moved.reduce((s, m) => s + m.qty, 0), lines: moved, warehouse: wh.name };
+  },
+
+  /** Historial de movimientos del frigobar de una habitación (con saldo corrido por producto). */
+  async roomHistory(scope: RequestScope, roomId: string) {
+    const branchId = requireActiveBranch(scope);
+    const room = await prisma.room.findFirst({ where: { id: roomId, branchId }, select: { id: true, number: true } });
+    if (!room) throw new ValidationError('Habitación no encontrada');
+    const movs = await prisma.roomInventoryMovement.findMany({
+      where: { branchId, roomId, articleKind: 'FRIGOBAR' },
+      orderBy: { createdAt: 'asc' },
+      take: 1000,
+    });
+    const uids = [...new Set(movs.map((m) => m.createdByUserId).filter((x): x is string => !!x))];
+    const users = uids.length ? await prisma.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } }) : [];
+    const um = new Map(users.map((u) => [u.id, u.name]));
+    // Saldo corrido por nombre de producto (ascendente), luego se devuelve descendente.
+    const running = new Map<string, number>();
+    const TYPE_LABEL: Record<string, string> = { ROOM_LOAD: 'Dotación', REPOSICION: 'Reposición', CONSUMO: 'Consumo', TRANSFER: 'Transferencia', ADJUST_POS: 'Ajuste +', ADJUST_NEG: 'Ajuste −' };
+    const rows = movs.map((m) => {
+      const before = running.get(m.name) ?? 0;
+      const after = before + m.quantity;
+      running.set(m.name, after);
+      return {
+        id: m.id,
+        createdAt: m.createdAt,
+        user: m.createdByUserId ? um.get(m.createdByUserId) ?? '—' : '—',
+        product: m.name,
+        quantity: m.quantity,
+        from: m.fromLocation ?? '—',
+        to: m.toLocation ?? '—',
+        type: m.type,
+        typeLabel: TYPE_LABEL[m.type] ?? m.type,
+        stockBefore: before,
+        stockAfter: after,
+      };
+    });
+    rows.reverse(); // más reciente primero
+    return { room: { id: room.id, number: room.number }, movements: rows };
   },
 
   /** Registra la revisión: lo faltante (dotación − contado) = consumido → descuenta el frigobar de la

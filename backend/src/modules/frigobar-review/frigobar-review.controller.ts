@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { ok } from '../../shared/response';
 import { UnauthorizedError } from '../../shared/errors';
-import { frigobarReviewService, submitReviewSchema, repositionSchema } from './frigobar-review.service';
+import { frigobarReviewService, submitReviewSchema, repositionSchema, frigoTransferSchema } from './frigobar-review.service';
 
 export const frigobarReviewController = {
   async start(req: Request, res: Response): Promise<void> {
@@ -12,6 +12,14 @@ export const frigobarReviewController = {
   async roomStock(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
     res.status(200).json(ok(await frigobarReviewService.roomStock(req.scope, req.params.roomId)));
+  },
+  async transferOut(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(201).json(ok(await frigobarReviewService.transferOut(req.scope, req.params.roomId, frigoTransferSchema.parse(req.body))));
+  },
+  async roomHistory(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await frigobarReviewService.roomHistory(req.scope, req.params.roomId)));
   },
   async submit(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();

@@ -11,6 +11,9 @@ frigobarReviewRouter.use(authenticate(), tenant());
 
 // Stock actual del frigobar de una habitación (solo lectura; visible para todos los usuarios operativos).
 frigobarReviewRouter.get('/frigobar/room/:roomId/stock', requireAnyPermission(['operations', 'view'], ['settings', 'view']), asyncHandler(frigobarReviewController.roomStock));
+// Transferencia interna del frigobar hacia un almacén (Recepción/Limpieza) + historial.
+frigobarReviewRouter.post('/frigobar/room/:roomId/transfer', requirePermission('operations', 'edit'), asyncHandler(frigobarReviewController.transferOut));
+frigobarReviewRouter.get('/frigobar/room/:roomId/history', requireAnyPermission(['operations', 'view'], ['settings', 'view']), asyncHandler(frigobarReviewController.roomHistory));
 
 // Revisar frigobar: housekeeping o recepción pueden revisar y registrar el consumo (operations).
 frigobarReviewRouter.get('/frigobar/review/:stayId/start', requirePermission('operations', 'view'), asyncHandler(frigobarReviewController.start));

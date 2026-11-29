@@ -27,6 +27,7 @@ import { VentaProductosComponent } from './venta-productos.component';
 import { ServiciosPenalidadesComponent } from './servicios-penalidades.component';
 import { FolioEstanciaComponent } from './folio-estancia.component';
 import { FrigobarRepositionComponent } from './frigobar-reposition.component';
+import { FrigobarInventoryComponent } from './frigobar-inventory.component';
 import { FrigobarInspectionComponent } from './frigobar-inspection.component';
 import { roomState } from './room-states';
 
@@ -48,7 +49,7 @@ interface FaultLineUI {
   // OnPush: evita que eventos ajenos (polls/HTTP/overlays de otras partes) re-rendericen este
   // tablero enorme. El reloj interno (nowTick, 1 s, señal) garantiza refresco ≤1 s de todo el estado.
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, FormsModule, ButtonModule, SelectModule, InputTextModule, InputNumberModule, DatePickerModule, TooltipModule, DialogModule, CheckInDialogComponent, VentaProductosComponent, ServiciosPenalidadesComponent, FolioEstanciaComponent, FrigobarRepositionComponent, FrigobarInspectionComponent],
+  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, FormsModule, ButtonModule, SelectModule, InputTextModule, InputNumberModule, DatePickerModule, TooltipModule, DialogModule, CheckInDialogComponent, VentaProductosComponent, ServiciosPenalidadesComponent, FolioEstanciaComponent, FrigobarRepositionComponent, FrigobarInspectionComponent, FrigobarInventoryComponent],
   template: `
     <section class="board">
       <header class="top">
@@ -808,36 +809,7 @@ interface FaultLineUI {
     <app-folio-estancia [(visible)]="folioVisible" [stayId]="folioStayId" (changed)="reload()" />
 
     <!-- Stock actual del frigobar (solo lectura; todos los usuarios) -->
-    <p-dialog [(visible)]="frigoStockVisible" [modal]="true" [header]="'❄️ Frigobar · Hab. ' + (frigoStockRoom?.number || '')" [style]="{ width: '30rem', maxWidth: '95vw' }" styleClass="dk-dialog">
-      @if (frigoStockLoading()) {
-        <p class="fg-empty"><i class="pi pi-spin pi-spinner"></i> Cargando stock…</p>
-      } @else if (frigoStock()) {
-        @let fg = frigoStock()!;
-        @if (fg.items.length === 0) {
-          <p class="fg-empty">Sin productos en el frigobar de esta habitación.</p>
-        } @else {
-          <table class="fg-tbl">
-            <thead><tr><th>Producto</th><th class="c">Ubicación</th><th class="c">Cantidad</th></tr></thead>
-            <tbody>
-              @for (it of fg.items; track it.name) {
-                <tr>
-                  <td>{{ it.name }}@if (it.code) { <small class="fg-sku"> · {{ it.code }}</small> }</td>
-                  <td class="c"><span class="fg-loc" [class.bandeja]="it.location === 'BANDEJA'">{{ it.location === 'BANDEJA' ? 'Bandeja' : 'Frigobar' }}</span></td>
-                  <td class="c"><b>{{ it.quantity }}</b></td>
-                </tr>
-              }
-            </tbody>
-            <tfoot><tr><td colspan="2" class="r"><b>Total de unidades</b></td><td class="c"><b>{{ fg.totalUnits }}</b></td></tr></tfoot>
-          </table>
-          <p class="fg-note"><i class="pi pi-info-circle"></i> Stock actual (dotación en la habitación). El consumo se registra en la revisión del frigobar.</p>
-        }
-      } @else {
-        <p class="fg-empty">No se pudo cargar el stock del frigobar.</p>
-      }
-      <ng-template pTemplate="footer">
-        <p-button label="Cerrar" [text]="true" (onClick)="frigoStockVisible = false" />
-      </ng-template>
-    </p-dialog>
+    <app-frigobar-inventory [(visible)]="frigoStockVisible" [roomId]="frigoStockRoom?.id || ''" [roomNumber]="frigoStockRoom?.number || ''" (transferred)="reload()" />
   `,
   styles: [
     `
@@ -1268,18 +1240,10 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   // Frigobar: stock actual (solo lectura, desde la card)
   frigoStockVisible = false;
   frigoStockRoom: { id: string; number: string } | null = null;
-  readonly frigoStockLoading = signal(false);
-  readonly frigoStock = signal<{ room: { id: string; number: string; frigobarEnabled: boolean }; items: { productId: string | null; name: string; code: string; location: string; quantity: number; unitPrice: number }[]; totalUnits: number } | null>(null);
 
   openFrigoStock(r: { id: string; number: string }): void {
     this.frigoStockRoom = { id: r.id, number: r.number };
-    this.frigoStock.set(null);
-    this.frigoStockLoading.set(true);
     this.frigoStockVisible = true;
-    this.http.get<ApiResponse<{ room: { id: string; number: string; frigobarEnabled: boolean }; items: { productId: string | null; name: string; code: string; location: string; quantity: number; unitPrice: number }[]; totalUnits: number }>>(`${this.apiUrl}/frigobar/room/${r.id}/stock`).subscribe({
-      next: (res) => { this.frigoStock.set(res.data ?? null); this.frigoStockLoading.set(false); },
-      error: () => { this.frigoStock.set(null); this.frigoStockLoading.set(false); },
-    });
   }
 
   // Nueva habitación (admin)
