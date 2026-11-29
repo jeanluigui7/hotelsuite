@@ -42,6 +42,10 @@ const DEVICE_TZ_OFFSET = '-05:00';
 // configurable por si un firmware espera minutos (-300) en vez de horas: BIOMETRIC_DEVICE_TIMEZONE.
 const DEVICE_TIMEZONE = (process.env.BIOMETRIC_DEVICE_TIMEZONE ?? '-5').trim();
 
+// Tolerancia del reloj del equipo antes de usar la hora del servidor. Las marcas llegan en vivo
+// (Realtime=1); si el equipo está desfasado más que esto, la marca se sella con la hora del servidor.
+const MAX_DEVICE_DRIFT_MS = (Number(process.env.BIOMETRIC_MAX_DRIFT_HOURS) || 2) * 3_600_000;
+
 // Último SN visto sin vincular (en memoria): el admin lo "reclama" desde el panel. Efímero a propósito;
 // el equipo re-anuncia su SN en segundos tras un reinicio del backend.
 let lastUnclaimed: { serial: string; at: string } | null = null;
@@ -120,7 +124,17 @@ export const biometricsAdmsService = {
       const when = (cols[1] ?? '').trim();
       if (!pin || !when) continue;
       const stateRaw = (cols[2] ?? '').trim();
-      const at = parseDeviceTime(when);
+      // Hora de la asistencia: las marcas llegan EN VIVO (Realtime=1), así que la hora correcta es
+      // la del servidor. Si el reloj del equipo está muy desfasado (> MAX_DRIFT), se usa la hora del
+      // servidor; si está razonablemente en hora, se respeta la del equipo (marcas offline recientes).
+      // La hora cruda del equipo se guarda en `note` (auditoría + dedupe de reintentos de la misma marca).
+      const deviceAt = parseDeviceTime(when);
+      const serverNow = new Date();
+      const driftMs = Math.abs(deviceAt.getTime() - serverNow.getTime());
+      const skewed = driftMs > MAX_DEVICE_DRIFT_MS;
+      const at = skewed ? serverNow : deviceAt;
+      const note = `huellero@${when}`;
+      if (skewed) logger.warn(`ADMS: reloj del equipo ${device.id} desfasado ${(driftMs / 3600000).toFixed(1)}h (equipo="${when}"); se usa la hora del servidor.`);
       const enrollment = await biometricsRepository.findEnrollment(device.id, pin);
       if (!enrollment) { logger.warn(`ADMS: PIN ${pin} sin enrolar en device ${device.id}`); continue; }
 
@@ -133,7 +147,8 @@ export const biometricsAdmsService = {
         continue;
       }
 
-      const dup = await prisma.attendance.findFirst({ where: { branchId: device.branchId, userId: enrollment.userId, deviceId: device.id, at } });
+      // Dedupe por la marca FÍSICA del equipo (misma hora cruda en reintentos), no por `at` del servidor.
+      const dup = await prisma.attendance.findFirst({ where: { branchId: device.branchId, userId: enrollment.userId, deviceId: device.id, note } });
       if (dup) continue;
       // Tipo: si el equipo envía la tecla ENTRADA/SALIDA (col 3) y está habilitado, se respeta; si no, se
       // alterna respecto a la última marca. El estado crudo se registra siempre para poder verificarlo.
@@ -145,7 +160,7 @@ export const biometricsAdmsService = {
         type = last?.type === 'IN' ? 'OUT' : 'IN';
       }
       logger.info(`ADMS: asistencia pin=${pin} estado="${stateRaw}" → ${type}${useState ? ' (por tecla)' : ' (alternado)'}`);
-      await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type, source: 'BIOMETRIC', deviceId: device.id, at });
+      await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type, source: 'BIOMETRIC', deviceId: device.id, at, note });
       recorded++;
     }
     logger.info(`ADMS: ${device.id} subió ${lines.length} línea(s) ATTLOG, ${recorded} asistencia(s), ${authConsumed} autenticación(es).`);
