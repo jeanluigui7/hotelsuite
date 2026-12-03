@@ -197,6 +197,8 @@ export class RecepcionSummaryComponent implements OnInit {
   }
 
   endTurno(): void {
+    // Roles con huella: finalizar turno + salida + cierre de sesión se hace con la huella (modo SALIDA).
+    if (this.auth.requiresFingerprint()) { this.auth.requestFingerprintLogout(); return; }
     this.busy.set(true);
     this.http.post<ApiResponse<unknown>>(`${environment.apiUrl}/work-shifts/end`, {}).subscribe({
       next: () => { this.busy.set(false); this.toast.add({ severity: 'success', summary: 'Turno finalizado', detail: 'Ya puedes cerrar sesión.' }); this.loadTurno(); },

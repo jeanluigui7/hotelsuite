@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Observable, tap } from 'rxjs';
+import { Observable, Subject, tap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import type { ApiResponse } from '../models/api-response.model';
 import type {
@@ -68,6 +68,12 @@ export class AuthService {
   requiresFingerprint(): boolean {
     return !!this.user()?.requiresFingerprint;
   }
+
+  /** Evento para pedir el logout por huella (fin de turno) desde cualquier pantalla (p. ej. el botón
+   *  «Finalizar turno»). El topbar —dueño del modal biométrico— lo escucha y abre el modal. Subject
+   *  (no replay) → no se re-dispara al remontar tras un login. */
+  readonly fingerprintLogout$ = new Subject<void>();
+  requestFingerprintLogout(): void { this.fingerprintLogout$.next(); }
 
   // ── Ingreso/salida por huella ──
   /** (Pre-sesión) ¿Este correo ingresa con contraseña o con huella? */

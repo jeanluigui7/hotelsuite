@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonModule } from 'primeng/button';
 import { TooltipModule } from 'primeng/tooltip';
 import { MessageService } from 'primeng/api';
@@ -88,8 +88,8 @@ const SEGMENT_LABELS: Record<string, string> = {
           </span>
         </span>
 
-        <button type="button" class="icon-btn" (click)="logout()" pTooltip="Cerrar sesión" tooltipPosition="bottom">
-          <i class="pi pi-sign-out"></i>
+        <button type="button" class="icon-btn" (click)="logout()" [pTooltip]="auth.requiresFingerprint() ? 'Finalizar turno (huella)' : 'Cerrar sesión'" tooltipPosition="bottom">
+          <i class="pi" [class.pi-stop-circle]="auth.requiresFingerprint()" [class.pi-sign-out]="!auth.requiresFingerprint()"></i>
         </button>
       </div>
 
@@ -189,6 +189,11 @@ export class TopbarComponent {
 
   readonly themeOpen = signal(false);
   readonly fpOpen = signal(false);
+
+  // «Finalizar turno» (desde el dashboard) pide el logout por huella → abrimos el modal biométrico.
+  private readonly _fpLogoutSub = this.auth.fingerprintLogout$
+    .pipe(takeUntilDestroyed())
+    .subscribe(() => this.fpOpen.set(true));
 
   private readonly navUrl = toSignal(
     this.router.events.pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd)),

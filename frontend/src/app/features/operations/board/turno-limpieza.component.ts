@@ -9,6 +9,7 @@ import QRCode from 'qrcode';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
 import { printPdf } from '../../../core/utils/export';
+import { AuthService } from '../../../core/auth/auth.service';
 
 interface Article { name: string; cat: string; estandar: number; manchada: number; extras: number; robperd: number; total: number; }
 interface Category { key: string; label: string; base: number; extras: number; manchada: number; robada: number; total: number; }
@@ -234,6 +235,7 @@ export class TurnoLimpiezaComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly api = environment.apiUrl;
   private readonly toast = inject(MessageService);
+  private readonly auth = inject(AuthService);
 
   readonly reports = signal<ShiftReport[]>([]);
   readonly info = signal<ShiftInfo | null>(null);
@@ -313,6 +315,8 @@ export class TurnoLimpiezaComponent implements OnInit {
   }
 
   closeShift(): void {
+    // Roles con huella: finalizar turno + salida + cierre de sesión se hace con la huella (modo SALIDA).
+    if (this.auth.requiresFingerprint()) { this.auth.requestFingerprintLogout(); return; }
     this.busy.set(true);
     this.http.post<ApiResponse<unknown>>(`${this.api}/cleaning/shift/close`, {}).subscribe({
       next: () => { this.busy.set(false); this.toast.add({ severity: 'success', summary: 'Turno finalizado', detail: 'Ya puedes iniciar un nuevo turno desde Inicio.' }); this.reload(); },

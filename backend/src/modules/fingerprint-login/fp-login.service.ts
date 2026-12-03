@@ -99,8 +99,19 @@ export const fpLoginService = {
     if (r.status === 'pending') return { status: 'pending', remainingMs: Math.max(0, r.expiresAt - Date.now()) };
     if (r.status === 'authenticated') {
       fpAuthStore.markConsumed(requestId);
-      const ws = await workShiftsService.hasActiveByUser(scope.userId);
-      if (ws) await workShiftsService.end(scope); // lanza 409 si la caja sigue abierta
+      // Cierra el turno del titular con la MISMA huella: Limpieza = CleaningShift, el resto = WorkShift.
+      // Las validaciones (ropa enviada / sin limpiezas en curso / caja cerrada) ya las exige el botón
+      // «Finalizar turno»; aquí se re-validan en los propios close/end (lanzan si falta algo).
+      if (/limpieza/i.test(scope.roleName)) {
+        const cs = await prisma.cleaningShift.findFirst({ where: { branchId: scope.activeBranchId ?? undefined, userId: scope.userId, status: 'OPEN' }, select: { id: true } });
+        if (cs) {
+          const { cleaningService } = await import('../cleaning/cleaning.service');
+          await cleaningService.closeShift(scope);
+        }
+      } else {
+        const ws = await workShiftsService.hasActiveByUser(scope.userId);
+        if (ws) await workShiftsService.end(scope); // lanza 409 si la caja sigue abierta
+      }
       const reason = await workShiftsService.logoutBlockReasonForFingerprint(scope.userId);
       if (reason) throw new ConflictError(reason);
       return { status: 'authenticated' };

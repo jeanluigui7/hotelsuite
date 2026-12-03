@@ -31,7 +31,7 @@ type ModalState = 'starting' | 'waiting' | 'success' | 'timeout' | 'error';
         @switch (state()) {
           @case ('starting') { <p class="fp-msg">Preparando…</p> }
           @case ('waiting') {
-            <p class="fp-msg">Coloque su dedo en el huellero</p>
+            <p class="fp-msg">{{ mode === 'logout' ? 'Coloca el huellero en modo SALIDA y marca tu huella' : 'Coloque su dedo en el huellero' }}</p>
             <div class="fp-count"><span>{{ seconds() }}</span><small>segundos</small></div>
             <div class="fp-bar"><div class="fp-bar-fill" [style.width.%]="pct()"></div></div>
           }
