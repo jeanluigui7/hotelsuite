@@ -160,6 +160,16 @@ export const biometricsAdmsService = {
             recorded++;
             logger.info(`ADMS: ingreso del día registrado al loguear por huella (user ${enrollment.userId}).`);
           }
+        } else if (consumed.result === 'auth' && consumed.op === 'LOGOUT') {
+          // El logout por huella TAMBIÉN marca la SALIDA del día: si el usuario está actualmente
+          // DENTRO (su última marca de hoy es un ingreso), se registra la salida con esta misma marca.
+          // Basado en el logout (no en qué tecla toquen), así se evita marcar una salida equivocada.
+          const lastToday = await prisma.attendance.findFirst({ where: { branchId: device.branchId, userId: enrollment.userId, at: { gte: peruDayStart(at) } }, orderBy: { at: 'desc' }, select: { type: true } });
+          if (lastToday?.type === 'IN') {
+            await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type: 'OUT', source: 'BIOMETRIC', deviceId: device.id, at, note: `${note} (salida por logout)` });
+            recorded++;
+            logger.info(`ADMS: salida del día registrada al cerrar sesión por huella (user ${enrollment.userId}).`);
+          }
         }
         continue;
       }
