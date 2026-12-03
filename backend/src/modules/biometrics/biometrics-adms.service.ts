@@ -79,10 +79,14 @@ function parseDeviceTime(s: string): Date {
   return Number.isNaN(d.getTime()) ? new Date() : d;
 }
 
-/** Inicio del día de Perú (UTC-5) del instante dado, expresado en UTC. Para "¿ya marcó hoy?". */
-function peruDayStart(d: Date): Date {
-  const peru = new Date(d.getTime() - 5 * 3_600_000);
-  return new Date(Date.UTC(peru.getUTCFullYear(), peru.getUTCMonth(), peru.getUTCDate(), 5, 0, 0));
+/** Ventana para considerar que un ingreso sigue "abierto" (jornada nocturna < 16h; evita arrastrar
+ *  un olvido de salida de días anteriores como si el trabajador siguiera dentro). */
+const OPEN_IN_MAX_MS = 16 * 3_600_000;
+
+/** ¿El usuario está actualmente DENTRO? = su última marca es un INGRESO reciente (dentro de la ventana). */
+async function isCheckedIn(branchId: string, userId: string): Promise<boolean> {
+  const last = await prisma.attendance.findFirst({ where: { branchId, userId }, orderBy: { at: 'desc' }, select: { type: true, at: true } });
+  return !!last && last.type === 'IN' && Date.now() - last.at.getTime() < OPEN_IN_MAX_MS;
 }
 
 /** Bloque de opciones del handshake (texto plano, una por línea). Realtime=1 → empuje en vivo.
@@ -144,49 +148,50 @@ export const biometricsAdmsService = {
       const enrollment = await biometricsRepository.findEnrollment(device.id, pin);
       if (!enrollment) { logger.warn(`ADMS: PIN ${pin} sin enrolar en device ${device.id}`); continue; }
 
-      // ¿Esta marca responde a una solicitud de AUTENTICACIÓN por huella (login/logout)? Si es así, NO
-      // genera asistencia: la huella se usó para autenticar la operación del PMS (flujo de 4 huellas).
-      const consumed = fpAuthStore.consumeForMark(enrollment.userId, device.id);
+      // Modo de la marca según la tecla ENTRADA/SALIDA del equipo (col 3 ATTLOG), si está habilitada.
+      const mode: 'ENTRADA' | 'SALIDA' | null = useState ? (stateRaw === '0' ? 'ENTRADA' : stateRaw === '1' ? 'SALIDA' : null) : null;
+      // ¿El usuario ya está DENTRO? (para no duplicar la llegada y para validar la salida).
+      const checkedIn = await isCheckedIn(device.branchId, enrollment.userId);
+
+      // ¿La marca autentica un login/logout del PMS? Gating por modo: LOGIN←ENTRADA, LOGOUT←SALIDA.
+      // Una huella en modo SALIDA NUNCA autoriza un login (y viceversa): la solicitud queda pendiente y expira.
+      const consumed = fpAuthStore.consumeForMark(enrollment.userId, device.id, mode);
       if (consumed) {
         authConsumed++;
-        logger.info(`ADMS: marca de usuario ${enrollment.userId} usada como AUTENTICACIÓN (${consumed.result}/${consumed.op}); sin asistencia.`);
-        // El login por huella TAMBIÉN marca el INGRESO del día: si el usuario aún no tiene NINGUNA
-        // asistencia hoy (día de Perú), se registra su ingreso con esta misma marca. Logins siguientes
-        // del día no duplican (ya hay asistencia hoy). El logout no genera asistencia.
-        if (consumed.result === 'auth' && consumed.op === 'LOGIN') {
-          const anyToday = await prisma.attendance.findFirst({ where: { branchId: device.branchId, userId: enrollment.userId, at: { gte: peruDayStart(at) } }, select: { id: true } });
-          if (!anyToday) {
-            await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type: 'IN', source: 'BIOMETRIC', deviceId: device.id, at, note: `${note} (ingreso por login)` });
-            recorded++;
-            logger.info(`ADMS: ingreso del día registrado al loguear por huella (user ${enrollment.userId}).`);
-          }
-        } else if (consumed.result === 'auth' && consumed.op === 'LOGOUT') {
-          // El logout por huella TAMBIÉN marca la SALIDA del día: si el usuario está actualmente
-          // DENTRO (su última marca de hoy es un ingreso), se registra la salida con esta misma marca.
-          // Basado en el logout (no en qué tecla toquen), así se evita marcar una salida equivocada.
-          const lastToday = await prisma.attendance.findFirst({ where: { branchId: device.branchId, userId: enrollment.userId, at: { gte: peruDayStart(at) } }, orderBy: { at: 'desc' }, select: { type: true } });
-          if (lastToday?.type === 'IN') {
-            await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type: 'OUT', source: 'BIOMETRIC', deviceId: device.id, at, note: `${note} (salida por logout)` });
-            recorded++;
-            logger.info(`ADMS: salida del día registrada al cerrar sesión por huella (user ${enrollment.userId}).`);
-          }
+        logger.info(`ADMS: marca de usuario ${enrollment.userId} usada como AUTENTICACIÓN (${consumed.result}/${consumed.op}, modo=${mode ?? '-'}).`);
+        // Login (ENTRADA) → registra la LLEGADA si aún no está dentro. Logout/fin de turno (SALIDA) →
+        // registra la SALIDA si estaba dentro. No duplican. El inicio de turno es MANUAL (lo decide el usuario).
+        if (consumed.result === 'auth' && consumed.op === 'LOGIN' && !checkedIn) {
+          await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type: 'IN', source: 'BIOMETRIC', deviceId: device.id, at, note: `${note} (ingreso por login)` });
+          recorded++;
+          logger.info(`ADMS: INGRESO registrado al loguear por huella (user ${enrollment.userId}).`);
+        } else if (consumed.result === 'auth' && consumed.op === 'LOGOUT' && checkedIn) {
+          await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type: 'OUT', source: 'BIOMETRIC', deviceId: device.id, at, note: `${note} (salida por fin de turno)` });
+          recorded++;
+          logger.info(`ADMS: SALIDA registrada al cerrar turno por huella (user ${enrollment.userId}).`);
         }
         continue;
       }
 
+      // Marca NO consumida (no autenticó login/logout).
+      // Regla 4 + prueba obligatoria: una huella en modo SALIDA sin cierre de turno pendiente NO marca nada.
+      if (mode === 'SALIDA') {
+        logger.info(`ADMS: marca SALIDA sin cierre de turno pendiente → ignorada (sin asistencia). user=${enrollment.userId}`);
+        continue;
+      }
       // Dedupe por la marca FÍSICA del equipo (misma hora cruda en reintentos), no por `at` del servidor.
       const dup = await prisma.attendance.findFirst({ where: { branchId: device.branchId, userId: enrollment.userId, deviceId: device.id, note } });
       if (dup) continue;
-      // Tipo: si el equipo envía la tecla ENTRADA/SALIDA (col 3) y está habilitado, se respeta; si no, se
-      // alterna respecto a la última marca. El estado crudo se registra siempre para poder verificarlo.
+      // ENTRADA (o legacy sin tecla): registra la LLEGADA sólo si no está ya dentro (Regla 1: no duplica,
+      // no reemplaza la hora, no se reinicia a medianoche). Con la tecla apagada se alterna como fallback.
       let type: 'IN' | 'OUT';
-      if (useState && (stateRaw === '0' || stateRaw === '1')) {
-        type = stateRaw === '0' ? 'IN' : 'OUT';
+      if (mode === 'ENTRADA') {
+        if (checkedIn) { logger.info(`ADMS: ENTRADA pero el usuario ya tiene ingreso abierto → no duplica. user=${enrollment.userId}`); continue; }
+        type = 'IN';
       } else {
-        const last = await prisma.attendance.findFirst({ where: { branchId: device.branchId, userId: enrollment.userId }, orderBy: { at: 'desc' } });
-        type = last?.type === 'IN' ? 'OUT' : 'IN';
+        type = checkedIn ? 'OUT' : 'IN'; // legacy (tecla apagada): alterna respecto a la última marca
       }
-      logger.info(`ADMS: asistencia pin=${pin} estado="${stateRaw}" → ${type}${useState ? ' (por tecla)' : ' (alternado)'}`);
+      logger.info(`ADMS: asistencia pin=${pin} modo=${mode ?? 'legacy'} → ${type}`);
       await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type, source: 'BIOMETRIC', deviceId: device.id, at, note });
       recorded++;
     }

@@ -101,7 +101,7 @@ export const fpAuthStore = {
     }
   },
 
-  consumeForMark(userId: string, deviceId: string | null): { result: 'auth' | 'swallow'; op: FpOp } | null {
+  consumeForMark(userId: string, deviceId: string | null, mode: 'ENTRADA' | 'SALIDA' | null = null): { result: 'auth' | 'swallow'; op: FpOp } | null {
     const t = now();
     let pending: FpRequest | null = null;
     let recent: FpRequest | null = null;
@@ -109,6 +109,10 @@ export const fpAuthStore = {
       if (r.userId !== userId) continue;
       if (r.deviceId && deviceId && r.deviceId !== deviceId) continue;
       expireStale(r);
+      // Gating por modo (tecla del equipo): una solicitud de LOGIN solo la autentica una marca ENTRADA,
+      // y una de LOGOUT solo una marca SALIDA. Sin modo (tecla apagada/estado ausente) = legacy (cualquiera).
+      // Así una huella en modo SALIDA NUNCA autoriza un login (y viceversa).
+      if (mode !== null && ((r.op === 'LOGIN' && mode !== 'ENTRADA') || (r.op === 'LOGOUT' && mode !== 'SALIDA'))) continue;
       if (r.status === 'pending') pending = r;
       else if (r.resolvedAt && t - r.resolvedAt <= SWALLOW_GRACE_MS) recent = r;
     }

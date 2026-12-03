@@ -13,20 +13,6 @@ const ADMS_SERIAL_PREFIX = 'biometrics.adms.serial.';
 type LoginMode = { mode: 'password' } | { mode: 'fingerprint'; name: string };
 type PollStatus = 'pending' | 'authenticated' | 'expired' | 'cancelled';
 
-function scopeFromUser(user: AuthUser, branchId: string): RequestScope {
-  return {
-    userId: user.userId,
-    roleId: user.roleId,
-    roleName: user.roleName,
-    isSuperAdmin: user.isSuperAdmin,
-    permissions: user.permissions,
-    branchIds: user.branchIds,
-    activeBranchId: branchId,
-  };
-}
-
-const isCleaningRole = (roleName: string): boolean => /limpieza/i.test(roleName);
-
 /** Resuelve el huellero del usuario: un equipo en alguna de sus sucursales, prefiriendo el vinculado por ADMS. */
 async function resolveDeviceForUser(branchIds: string[]): Promise<{ deviceId: string; branchId: string } | null> {
   if (branchIds.length === 0) return null;
@@ -80,16 +66,9 @@ export const fpLoginService = {
     if (r.status === 'authenticated') {
       fpAuthStore.markConsumed(requestId);
       const result = await authService.loginByUserId(r.userId, userAgent, 'huella');
-      let shiftStarted = false;
-      if (!isCleaningRole(result.user.roleName)) {
-        try {
-          await workShiftsService.start(scopeFromUser(result.user, r.branchId));
-          shiftStarted = true;
-        } catch {
-          /* inicio de turno best-effort: no bloquea el login */
-        }
-      }
-      return { status: 'authenticated', user: result.user, accessToken: result.accessToken, refreshToken: result.refreshToken, shiftStarted };
+      // Regla 3 — Inicio de turno MANUAL (Recepción y Limpieza): el login por huella YA NO arranca el
+      // turno automáticamente; el usuario pulsa «Iniciar turno». La hora prevista no fuerza nada.
+      return { status: 'authenticated', user: result.user, accessToken: result.accessToken, refreshToken: result.refreshToken, shiftStarted: false };
     }
     return { status: r.status === 'cancelled' ? 'cancelled' : 'expired' };
   },
