@@ -79,6 +79,12 @@ function parseDeviceTime(s: string): Date {
   return Number.isNaN(d.getTime()) ? new Date() : d;
 }
 
+/** Inicio del día de Perú (UTC-5) del instante dado, expresado en UTC. Para "¿ya marcó hoy?". */
+function peruDayStart(d: Date): Date {
+  const peru = new Date(d.getTime() - 5 * 3_600_000);
+  return new Date(Date.UTC(peru.getUTCFullYear(), peru.getUTCMonth(), peru.getUTCDate(), 5, 0, 0));
+}
+
 /** Bloque de opciones del handshake (texto plano, una por línea). Realtime=1 → empuje en vivo.
  *  Enviamos TimeZone para forzar la zona horaria de Perú (UTC-5) y que el equipo no quede en su
  *  UTC+8 de fábrica. Va en el CUERPO, así que nginx no lo altera (a diferencia del header Date). */
@@ -143,7 +149,18 @@ export const biometricsAdmsService = {
       const consumed = fpAuthStore.consumeForMark(enrollment.userId, device.id);
       if (consumed) {
         authConsumed++;
-        logger.info(`ADMS: marca de usuario ${enrollment.userId} usada como AUTENTICACIÓN (${consumed}); sin asistencia.`);
+        logger.info(`ADMS: marca de usuario ${enrollment.userId} usada como AUTENTICACIÓN (${consumed.result}/${consumed.op}); sin asistencia.`);
+        // El login por huella TAMBIÉN marca el INGRESO del día: si el usuario aún no tiene NINGUNA
+        // asistencia hoy (día de Perú), se registra su ingreso con esta misma marca. Logins siguientes
+        // del día no duplican (ya hay asistencia hoy). El logout no genera asistencia.
+        if (consumed.result === 'auth' && consumed.op === 'LOGIN') {
+          const anyToday = await prisma.attendance.findFirst({ where: { branchId: device.branchId, userId: enrollment.userId, at: { gte: peruDayStart(at) } }, select: { id: true } });
+          if (!anyToday) {
+            await recordAttendance({ branchId: device.branchId, userId: enrollment.userId, type: 'IN', source: 'BIOMETRIC', deviceId: device.id, at, note: `${note} (ingreso por login)` });
+            recorded++;
+            logger.info(`ADMS: ingreso del día registrado al loguear por huella (user ${enrollment.userId}).`);
+          }
+        }
         continue;
       }
 

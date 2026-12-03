@@ -101,7 +101,7 @@ export const fpAuthStore = {
     }
   },
 
-  consumeForMark(userId: string, deviceId: string | null): 'auth' | 'swallow' | null {
+  consumeForMark(userId: string, deviceId: string | null): { result: 'auth' | 'swallow'; op: FpOp } | null {
     const t = now();
     let pending: FpRequest | null = null;
     let recent: FpRequest | null = null;
@@ -115,8 +115,8 @@ export const fpAuthStore = {
     if (pending) {
       pending.status = 'authenticated';
       pending.resolvedAt = t;
-      return 'auth';
+      return { result: 'auth', op: pending.op };
     }
-    return recent ? 'swallow' : null;
+    return recent ? { result: 'swallow', op: recent.op } : null;
   },
 };
