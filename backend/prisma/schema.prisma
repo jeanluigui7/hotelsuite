@@ -191,6 +191,13 @@ model RefreshToken {
   revokedAt DateTime?
   createdAt DateTime  @default(now())
 
+  // Metadatos de sesión (para la herramienta administrativa USUARIOS / sesiones activas).
+  // El refresh ROTA el token: `loginAt` se COPIA en cada rotación para conservar el inicio real
+  // de la sesión (createdAt del token vivo = último refresco). deviceType/userAgent = del login.
+  deviceType String? // mobile | tablet | desktop | other (clasificado en el login)
+  userAgent  String?   @db.NVarChar(512)
+  loginAt    DateTime? // inicio real de la sesión (sobrevive a la rotación)
+
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])

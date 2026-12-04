@@ -37,7 +37,14 @@ export const authRepository = {
     return prisma.user.findUnique({ where: { id }, include: userInclude });
   },
 
-  createRefreshToken(data: { userId: string; tokenHash: string; expiresAt: Date }) {
+  createRefreshToken(data: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    deviceType?: string | null;
+    userAgent?: string | null;
+    loginAt?: Date | null;
+  }) {
     return prisma.refreshToken.create({ data });
   },
 

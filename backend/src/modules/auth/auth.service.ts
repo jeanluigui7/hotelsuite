@@ -4,6 +4,7 @@ import { prisma } from '../../config/prisma';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { UnauthorizedError, ForbiddenError, ConflictError, ValidationError } from '../../shared/errors';
 import { verifyPassword, hashPassword } from '../../shared/password';
+import { classifyDevice } from '../../shared/device';
 import { sealSecret } from '../../shared/secret-box';
 import { logger } from '../../config/logger';
 import {
@@ -29,7 +30,14 @@ async function attachFingerprintFlag(user: AuthUser): Promise<AuthUser> {
   return user;
 }
 
-async function issueTokens(user: AuthUser): Promise<{ accessToken: string; refreshToken: string }> {
+/** Metadatos de sesión que se guardan en el RefreshToken (para la herramienta USUARIOS). */
+interface SessionMeta {
+  userAgent?: string | null;
+  deviceType?: string | null;
+  loginAt?: Date | null; // se COPIA en cada rotación para conservar el inicio real de la sesión
+}
+
+async function issueTokens(user: AuthUser, meta?: SessionMeta): Promise<{ accessToken: string; refreshToken: string }> {
   const accessToken = signAccessToken({ sub: user.userId, roleId: user.roleId, email: user.email });
   const refreshToken = generateRefreshToken();
   const expiresAt = new Date(Date.now() + ttlToMs(env.JWT_REFRESH_TTL));
@@ -37,6 +45,9 @@ async function issueTokens(user: AuthUser): Promise<{ accessToken: string; refre
     userId: user.userId,
     tokenHash: hashRefreshToken(refreshToken),
     expiresAt,
+    deviceType: meta?.deviceType ?? null,
+    userAgent: meta?.userAgent ? meta.userAgent.slice(0, 512) : null,
+    loginAt: meta?.loginAt ?? new Date(),
   });
   return { accessToken, refreshToken };
 }
@@ -82,7 +93,7 @@ export const authService = {
       throw new ForbiddenError('No tiene acceso a la sucursal seleccionada');
     }
 
-    const tokens = await issueTokens(user);
+    const tokens = await issueTokens(user, { userAgent, deviceType: classifyDevice(userAgent, deviceHint), loginAt: new Date() });
     await attachFingerprintFlag(user);
     const loginScope: RequestScope = { userId: user.userId, roleId: user.roleId, roleName: user.roleName, isSuperAdmin: user.isSuperAdmin, permissions: user.permissions, branchIds: user.branchIds, activeBranchId: dto.branchId ?? user.branchIds[0] ?? null };
     void recordActivity(loginScope, {
@@ -109,7 +120,7 @@ export const authService = {
     if (user.branchIds.length === 0 && !user.isSuperAdmin) {
       throw new ForbiddenError('El usuario no tiene sucursales asignadas');
     }
-    const tokens = await issueTokens(user);
+    const tokens = await issueTokens(user, { userAgent, deviceType: classifyDevice(userAgent, deviceHint), loginAt: new Date() });
     await attachFingerprintFlag(user);
     const loginScope: RequestScope = { userId: user.userId, roleId: user.roleId, roleName: user.roleName, isSuperAdmin: user.isSuperAdmin, permissions: user.permissions, branchIds: user.branchIds, activeBranchId: user.branchIds[0] ?? null };
     void recordActivity(loginScope, {
@@ -137,7 +148,12 @@ export const authService = {
     }
 
     const user = toAuthUser(record);
-    const tokens = await issueTokens(user);
+    // Carry session metadata across rotation: loginAt sobrevive para no perder el inicio real.
+    const tokens = await issueTokens(user, {
+      userAgent: stored.userAgent,
+      deviceType: stored.deviceType,
+      loginAt: stored.loginAt ?? stored.createdAt,
+    });
     await attachFingerprintFlag(user);
     return { user, ...tokens };
   },

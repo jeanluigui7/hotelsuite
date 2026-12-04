@@ -85,6 +85,7 @@ import { pernoctaRouter } from './modules/pernocta/pernocta.routes';
 import { operationsConfigRouter } from './modules/operations-config/operations-config.routes';
 import { reservationsConfigRouter } from './modules/reservations-config/reservations-config.routes';
 import { deviceAccessRouter } from './modules/device-access/device-access.routes';
+import { sessionsRouter } from './modules/sessions/sessions.routes';
 import { faultTypesRouter } from './modules/fault-types/fault-types.routes';
 import { ticketsConfigRouter } from './modules/tickets-config/tickets-config.routes';
 import { servicesRouter } from './modules/services/services.routes';
@@ -201,6 +202,7 @@ export function createApp(): Application {
   app.use('/api', operationsConfigRouter);
   app.use('/api', reservationsConfigRouter);
   app.use('/api', deviceAccessRouter);
+  app.use('/api', sessionsRouter);
   app.use('/api', faultTypesRouter);
   app.use('/api', ticketsConfigRouter);
   app.use('/api', servicesRouter);

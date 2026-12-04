@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { forkJoin } from 'rxjs';
 import { AuthService } from '../../../core/auth/auth.service';
 import { profileForRole } from '../../../layout/menu';
+import { UsersSessionsComponent } from '../sessions/users-sessions.component';
 import {
   DashboardApiService,
   type LimpiezaSummary,
@@ -21,11 +22,14 @@ interface StatCard {
 @Component({
   selector: 'app-admin-dashboard',
   standalone: true,
-  imports: [DatePipe, DecimalPipe],
+  imports: [DatePipe, DecimalPipe, UsersSessionsComponent],
   template: `
     @if (isAdmin()) {
     <section class="dash">
-      <h1>Dashboard</h1>
+      <div class="dash-head">
+        <h1>Dashboard</h1>
+        <app-users-sessions />
+      </div>
 
       <!-- Navegación por turno (histórico) -->
       @if (tv()?.turno; as t) {
@@ -128,7 +132,8 @@ interface StatCard {
   styles: [
     `
       .dash { color: var(--p-text-color, #e6edf5); }
-      h1 { margin: 0 0 1rem; font-size: 1.7rem; font-weight: 800; }
+      .dash-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 0 1rem; flex-wrap: wrap; }
+      h1 { margin: 0; font-size: 1.7rem; font-weight: 800; }
 
       .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 1.1rem; align-items: start; }
       @media (max-width: 900px) { .panels { grid-template-columns: 1fr; } }
