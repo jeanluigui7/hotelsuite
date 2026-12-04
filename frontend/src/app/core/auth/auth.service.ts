@@ -155,6 +155,13 @@ export class AuthService {
     this.session.set(session);
   }
 
+  /** Logout LOCAL (sin llamar al servidor): limpia el estado de sesión en memoria. Lo usa el interceptor
+   *  cuando el refresh falla —p. ej. porque un administrador cerró la sesión de forma forzada— para
+   *  forzar el regreso a la pantalla de login. */
+  logoutLocal(): void {
+    this.clearSession();
+  }
+
   private clearSession(): void {
     this.session.set(null);
     this._branches.set([]);

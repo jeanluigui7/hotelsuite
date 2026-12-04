@@ -1,5 +1,6 @@
 import { HttpErrorResponse, type HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
+import { Router } from '@angular/router';
 import { catchError, switchMap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from './auth.service';
@@ -35,6 +36,7 @@ const DEVICE_HINT = detectDeviceHint();
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);
+  const router = inject(Router);
   const isApi = req.url.startsWith(environment.apiUrl);
 
   const decorate = (request: typeof req) => {
@@ -67,7 +69,13 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       // Try to refresh once, then retry the original request with the new token.
       return auth.refresh().pipe(
         switchMap(() => next(decorate(req))),
-        catchError(() => throwError(() => err)),
+        catchError(() => {
+          // El refresh falló: la sesión ya no es válida (p. ej. cierre forzado administrativo).
+          // Limpiamos el estado local y mandamos al login para no quedar en una pantalla muerta.
+          auth.logoutLocal();
+          void router.navigateByUrl('/login');
+          return throwError(() => err);
+        }),
       );
     }),
   );

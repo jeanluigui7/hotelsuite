@@ -77,7 +77,7 @@ interface ActiveSessionsResult {
 
           <div class="us-search">
             <i class="pi pi-search"></i>
-            <input type="text" [(ngModel)]="search" placeholder="Buscar usuario por nombre…" />
+            <input type="text" [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Buscar usuario por nombre…" />
           </div>
 
           <div class="us-list">
@@ -122,6 +122,7 @@ interface ActiveSessionsResult {
 
                   <div class="us-card-actions">
                     <button type="button" class="us-link" (click)="verAsistencia(s)">Ver asistencia</button>
+                    <button type="button" class="us-force" (click)="askClose(s)">Forzar cierre</button>
                   </div>
                 </div>
               }
@@ -131,6 +132,69 @@ interface ActiveSessionsResult {
           <footer class="us-foot">
             <span>Actualizado: {{ generatedAt() ? (generatedAt() | date: 'HH:mm:ss') : '—' }}</span>
             <span class="us-note">La tardanza es informativa y no clasifica la sesión como anomalía.</span>
+          </footer>
+        </div>
+      </div>
+    }
+
+    @if (confirmTarget(); as t) {
+      <div class="us-mask us-mask-2" (click)="cancelClose()">
+        <div class="us-confirm" role="dialog" aria-label="Forzar cierre de sesión" (click)="$event.stopPropagation()">
+          <header class="us-head">
+            <h2>FORZAR CIERRE</h2>
+            <button type="button" class="us-x" (click)="cancelClose()" aria-label="Cerrar">✕</button>
+          </header>
+
+          <div class="us-confirm-body">
+            <div class="us-who">
+              <strong>{{ t.name }}</strong>
+              <span>{{ t.roleName }} · {{ t.deviceLabel ?? 'Dispositivo sin registrar' }}</span>
+              <span>Horario: {{ t.horario ?? '—' }} {{ t.shiftLabel ? '(' + t.shiftLabel + ')' : '' }}</span>
+              <span>Turno: {{ t.estadoTurno === 'ACTIVO' ? 'Activo desde ' + (t.inicioTurnoAt | date: 'HH:mm') : 'Sin turno operativo' }}</span>
+              @if (t.anomalias.length > 0) {
+                <span class="us-who-anom">{{ t.anomalias.length }} anomalía(s) detectada(s)</span>
+              }
+            </div>
+
+            <div class="us-mode">
+              <label class="us-mode-opt" [class.sel]="closeMode() === 'SESSION'">
+                <input type="radio" name="closeMode" value="SESSION" [checked]="closeMode() === 'SESSION'" (change)="closeMode.set('SESSION')" />
+                <div>
+                  <strong>Cerrar solo esta sesión</strong>
+                  <small>Invalida este dispositivo. No cierra el turno, la caja, la lavandería ni la asistencia.</small>
+                </div>
+              </label>
+              <label class="us-mode-opt" [class.sel]="closeMode() === 'TURN'">
+                <input type="radio" name="closeMode" value="TURN" [checked]="closeMode() === 'TURN'" (change)="closeMode.set('TURN')" />
+                <div>
+                  <strong>Cerrar sesión y turno operativo</strong>
+                  <small>Cierra el turno del trabajador de forma administrativa e invalida todas sus sesiones. Recepción: caja sin conteo físico (pendiente de verificación). Limpieza: conserva las limpiezas en curso.</small>
+                </div>
+              </label>
+            </div>
+
+            <div class="us-reason">
+              <span class="us-reason-lbl">Motivo del cierre <b>*</b></span>
+              <div class="us-reason-grid">
+                @for (r of REASONS; track r) {
+                  <button type="button" class="us-reason-chip" [class.sel]="reason() === r" (click)="reason.set(r)">{{ r }}</button>
+                }
+              </div>
+              @if (reason() === 'Otro') {
+                <input type="text" class="us-reason-other" [ngModel]="reasonOther()" (ngModelChange)="reasonOther.set($event)" placeholder="Describe el motivo…" maxlength="280" />
+              }
+            </div>
+
+            @if (closeError()) {
+              <p class="us-err">{{ closeError() }}</p>
+            }
+          </div>
+
+          <footer class="us-confirm-foot">
+            <button type="button" class="us-cancel" (click)="cancelClose()" [disabled]="closing()">CANCELAR</button>
+            <button type="button" class="us-do-force" (click)="doClose()" [disabled]="closing() || !canConfirm()">
+              {{ closing() ? 'Cerrando…' : 'FORZAR CIERRE' }}
+            </button>
           </footer>
         </div>
       </div>
@@ -201,9 +265,39 @@ interface ActiveSessionsResult {
       .us-anoms-title { font-size: 0.74rem; font-weight: 800; color: #ffad5b; text-transform: uppercase; letter-spacing: 0.03em; }
       .us-anoms ul { margin: 0.35rem 0 0; padding-left: 1.1rem; } .us-anoms li { color: #ffad5b; font-size: 0.84rem; margin: 0.1rem 0; }
 
-      .us-card-actions { margin-top: 0.7rem; display: flex; gap: 0.5rem; }
+      .us-card-actions { margin-top: 0.7rem; display: flex; gap: 0.5rem; flex-wrap: wrap; }
       .us-link { background: transparent; border: 1px solid #304057; color: #9fb3cf; border-radius: 8px; padding: 0.35rem 0.7rem; font-size: 0.8rem; cursor: pointer; }
       .us-link:hover { color: #fff; border-color: #45607f; }
+      .us-force { margin-left: auto; background: #b83232; border: 1px solid #d14a4a; color: #fff; border-radius: 8px; padding: 0.35rem 0.8rem; font-size: 0.8rem; font-weight: 700; cursor: pointer; }
+      .us-force:hover { filter: brightness(1.1); }
+
+      /* Modal de confirmación de cierre forzado */
+      .us-mask-2 { z-index: 1300; background: rgba(4, 8, 14, 0.72); }
+      .us-confirm { width: 100%; max-width: 560px; max-height: 92vh; display: flex; flex-direction: column; background: #0d1423; border: 1px solid #304057; border-radius: 16px; color: #e6edf5; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); overflow: hidden; }
+      .us-confirm-body { overflow-y: auto; padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 1rem; }
+      .us-who { display: flex; flex-direction: column; gap: 0.15rem; background: #131e30; border: 1px solid #285b49; border-radius: 10px; padding: 0.7rem 0.9rem; }
+      .us-who strong { font-size: 1rem; } .us-who span { font-size: 0.82rem; color: #9fb3cf; }
+      .us-who-anom { color: #ffad5b !important; font-weight: 700; }
+
+      .us-mode { display: flex; flex-direction: column; gap: 0.5rem; }
+      .us-mode-opt { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.6rem 0.75rem; border: 1px solid #243449; border-radius: 10px; cursor: pointer; background: #0a111d; }
+      .us-mode-opt.sel { border-color: #45d5a3; background: #0e1f1b; }
+      .us-mode-opt input { margin-top: 0.2rem; } .us-mode-opt div { display: flex; flex-direction: column; gap: 0.1rem; }
+      .us-mode-opt strong { font-size: 0.9rem; } .us-mode-opt small { font-size: 0.76rem; color: #8aa0bd; line-height: 1.3; }
+
+      .us-reason-lbl { font-size: 0.8rem; font-weight: 700; } .us-reason-lbl b { color: #ff6b6b; }
+      .us-reason-grid { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+      .us-reason-chip { background: #16233a; border: 1px solid #304057; color: #c4d2e4; border-radius: 999px; padding: 0.35rem 0.75rem; font-size: 0.8rem; cursor: pointer; }
+      .us-reason-chip.sel { background: #20523f; border-color: #45d5a3; color: #c9f5e3; }
+      .us-reason-other { margin-top: 0.5rem; width: 100%; background: #0a111d; border: 1px solid #243449; border-radius: 8px; padding: 0.55rem 0.7rem; color: #e6edf5; font-size: 0.9rem; }
+
+      .us-err { color: #ff8585; font-size: 0.85rem; margin: 0; background: rgba(184, 50, 50, 0.14); border: 1px solid #81522c; border-radius: 8px; padding: 0.5rem 0.7rem; }
+
+      .us-confirm-foot { display: flex; justify-content: flex-end; gap: 0.6rem; padding: 0.9rem 1.25rem; border-top: 1px solid #1f2d40; }
+      .us-cancel { background: #16233a; border: 1px solid #304057; color: #c4d2e4; border-radius: 9px; padding: 0.55rem 1.1rem; font-weight: 700; font-size: 0.85rem; cursor: pointer; }
+      .us-do-force { background: #b83232; border: 1px solid #d14a4a; color: #fff; border-radius: 9px; padding: 0.55rem 1.3rem; font-weight: 800; font-size: 0.85rem; cursor: pointer; }
+      .us-do-force:disabled, .us-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
+      .us-do-force:not(:disabled):hover { filter: brightness(1.1); }
 
       .us-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.7rem 1.25rem; border-top: 1px solid #1f2d40; font-size: 0.74rem; color: #8aa0bd; flex-wrap: wrap; }
 
@@ -227,6 +321,23 @@ export class UsersSessionsComponent implements OnInit {
   readonly sessions = signal<ActiveSessionCard[]>([]);
   readonly counts = signal<{ total: number; online: number; anomalies: number }>({ total: 0, online: 0, anomalies: 0 });
   readonly generatedAt = signal<string | null>(null);
+
+  // ── Cierre forzado ──
+  readonly REASONS = [
+    'Falla del sistema',
+    'Falla biométrica',
+    'Corte de energía',
+    'Falla de internet',
+    'Omisión del trabajador',
+    'Dispositivo no autorizado',
+    'Otro',
+  ];
+  readonly confirmTarget = signal<ActiveSessionCard | null>(null);
+  readonly closeMode = signal<'SESSION' | 'TURN'>('SESSION');
+  readonly reason = signal<string>('');
+  readonly reasonOther = signal<string>('');
+  readonly closing = signal(false);
+  readonly closeError = signal<string | null>(null);
 
   readonly visibleSessions = computed<ActiveSessionCard[]>(() => {
     const f = this.filter();
@@ -272,6 +383,46 @@ export class UsersSessionsComponent implements OnInit {
   verAsistencia(s: ActiveSessionCard): void {
     this.close();
     void this.router.navigate(['/hr/asistencias'], { queryParams: { userId: s.userId } });
+  }
+
+  // ── Cierre forzado ──
+  askClose(s: ActiveSessionCard): void {
+    this.confirmTarget.set(s);
+    this.closeMode.set('SESSION');
+    this.reason.set('');
+    this.reasonOther.set('');
+    this.closeError.set(null);
+  }
+  cancelClose(): void {
+    if (this.closing()) return;
+    this.confirmTarget.set(null);
+  }
+  /** El motivo efectivo: el chip elegido, o el texto libre cuando es "Otro". */
+  private effectiveReason(): string {
+    const r = this.reason();
+    if (r === 'Otro') return this.reasonOther().trim();
+    return r;
+  }
+  canConfirm(): boolean {
+    return this.effectiveReason().length >= 3;
+  }
+  doClose(): void {
+    const t = this.confirmTarget();
+    if (!t || !this.canConfirm() || this.closing()) return;
+    this.closing.set(true);
+    this.closeError.set(null);
+    const body = { mode: this.closeMode(), reason: this.effectiveReason() };
+    this.http.post<ApiResponse<unknown>>(`${this.api}/sessions/${t.sessionId}/close`, body).subscribe({
+      next: () => {
+        this.closing.set(false);
+        this.confirmTarget.set(null);
+        this.load(); // Refresca la lista y el contador (la sesión cerrada desaparece).
+      },
+      error: (e: { error?: { error?: { message?: string } } }) => {
+        this.closing.set(false);
+        this.closeError.set(e?.error?.error?.message ?? 'No se pudo cerrar la sesión. Intenta de nuevo.');
+      },
+    });
   }
 
   deviceIcon(type: string | null): string {

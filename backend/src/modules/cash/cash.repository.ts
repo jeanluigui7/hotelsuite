@@ -23,7 +23,7 @@ export const cashRepository = {
 
   close(
     id: string,
-    data: { closingAmount: number; expectedAmount: number; notes: string | null; closedByUserId: string; closingDenominations: string | null; pettyCashLeft: number | null },
+    data: { closingAmount: number | null; expectedAmount: number; notes: string | null; closedByUserId: string; closingDenominations: string | null; pettyCashLeft: number | null },
   ) {
     return prisma.cashSession.update({
       where: { id },

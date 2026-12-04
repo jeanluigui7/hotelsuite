@@ -65,4 +65,12 @@ export const authRepository = {
       data: { revokedAt: new Date() },
     });
   },
+
+  /** Revoca UNA sola sesión por id de fila (cierre administrativo de un dispositivo). */
+  revokeRefreshTokenById(id: string) {
+    return prisma.refreshToken.updateMany({
+      where: { id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  },
 };

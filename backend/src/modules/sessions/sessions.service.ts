@@ -1,9 +1,14 @@
 import type { RequestScope } from '../../shared/context';
 import { prisma } from '../../config/prisma';
 import { requireActiveBranch } from '../../shared/scope';
+import { ForbiddenError, NotFoundError } from '../../shared/errors';
+import { roleRank } from '../../shared/rbac';
 import { DEVICE_LABELS, type DeviceType } from '../../shared/device';
 import { attendanceReportService, type DailyRow, SHIFT_LABEL } from '../attendance/attendance-report.service';
 import { deviceAccessService } from '../device-access/device-access.service';
+import { authRepository } from '../auth/auth.repository';
+import { cashService } from '../cash/cash.service';
+import { recordActivity } from '../activity-log/activity.emitter';
 
 /**
  * Herramienta administrativa USUARIOS — FASE 1 (solo lectura): lista las SESIONES ABIERTAS reales del
@@ -198,4 +203,119 @@ export const sessionsService = {
       sessions,
     };
   },
+
+  /**
+   * CIERRE FORZADO administrativo de una sesión (FASES 2–4). Se ejecuta en el servidor invalidando
+   * credenciales reales (revocación de RefreshToken); el dispositivo conectado quedará sin poder refrescar
+   * y será redirigido a login en cuanto caduque su access token (JWT stateless, TTL ≤ 15 min).
+   *
+   * - mode SESSION (Modo A): invalida SOLO esa sesión/dispositivo. No cierra turno, caja, lavandería ni
+   *   asistencia.
+   * - mode TURN (Modo B): cierra el turno operativo del usuario de forma HONESTA según su rol y luego
+   *   invalida TODAS sus sesiones:
+   *     · Recepción/caja → cierre forzado de caja SIN conteo físico (esperado desde movimientos,
+   *       sin inventar conteo ni diferencia; caja OBSERVADA + huella) y fin del WorkShift.
+   *     · Limpieza → cierra el turno de limpieza SIN finalizar las limpiezas en curso ni resetear
+   *       habitaciones (se preservan); marca el envío de ropa y lo registra; no fabrica movimientos de
+   *       ropa ni simula recepción de lavandería.
+   *     · Otros roles → fin de turno (si lo hay) + invalidación de sesiones.
+   *
+   * Todo queda auditado en el Historial de actividades. Si un paso falla, el error se propaga y NO se
+   * reporta el turno como finalizado.
+   */
+  async close(
+    scope: RequestScope,
+    sessionId: string,
+    input: { mode: 'SESSION' | 'TURN'; reason: string },
+  ): Promise<ForceCloseResult> {
+    const branchId = requireActiveBranch(scope);
+    const reason = input.reason.trim();
+
+    const token = await prisma.refreshToken.findUnique({
+      where: { id: sessionId },
+      select: { id: true, userId: true, revokedAt: true },
+    });
+    if (!token) throw new NotFoundError('La sesión no existe o ya fue cerrada.');
+
+    const target = await prisma.user.findFirst({
+      where: { id: token.userId, branches: { some: { branchId } } },
+      select: { id: true, name: true, role: { select: { name: true } } },
+    });
+    if (!target) throw new NotFoundError('El usuario de la sesión no pertenece a esta sucursal.');
+
+    // Jerarquía: nadie (salvo Super Admin) cierra la sesión de un usuario de rango mayor.
+    if (!scope.isSuperAdmin && roleRank(target.role.name) > roleRank(scope.roleName)) {
+      throw new ForbiddenError('No puedes cerrar la sesión de un usuario con rango mayor al tuyo.');
+    }
+
+    const actor = await prisma.user.findUnique({ where: { id: scope.userId }, select: { name: true } });
+    const actorName = actor?.name ?? null;
+
+    // ── Modo A: solo esta sesión/dispositivo ──
+    if (input.mode === 'SESSION') {
+      await authRepository.revokeRefreshTokenById(sessionId);
+      void recordActivity(scope, {
+        activity: 'SESSION_FORCE_LOGOUT', area: 'SESION', entityId: target.id,
+        reference: `Usuario ${target.name}`,
+        detail: `${actorName ?? 'Un administrador'} forzó el cierre de una sesión de ${target.name}. Motivo: ${reason}`,
+        meta: { targetUserId: target.id, sessionId, reason, mode: 'SESSION' },
+      });
+      return { mode: 'SESSION', target: target.name, cash: null, cleaning: null, workShiftsClosed: 0, sessionsRevoked: 1 };
+    }
+
+    // ── Modo B: turno operativo + todas las sesiones ──
+    // 1) Recepción/caja: cierre forzado SIN conteo (idempotente si el usuario no tiene caja abierta).
+    const cash = await cashService.forceCloseForUser(scope, target.id, { reason, actorName });
+    // 2) Fin del turno personal (WorkShift) si está activo.
+    const endedWork = await prisma.workShift.updateMany({
+      where: { branchId, userId: target.id, status: 'ACTIVE' },
+      data: { status: 'CLOSED', endedAt: new Date() },
+    });
+    // 3) Limpieza: cierra el turno PRESERVANDO las limpiezas en curso (no finaliza, no resetea habitaciones).
+    let cleaning: ForceCloseResult['cleaning'] = null;
+    const cleaningShift = await prisma.cleaningShift.findFirst({
+      where: { branchId, userId: target.id, status: 'OPEN' },
+      select: { id: true },
+    });
+    if (cleaningShift) {
+      const inProgress = await prisma.housekeepingTask.count({
+        where: { branchId, assignedToUserId: target.id, status: 'IN_PROGRESS' },
+      });
+      await prisma.cleaningShift.update({
+        where: { id: cleaningShift.id },
+        data: { status: 'CLOSED', closedAt: new Date(), laundrySent: true },
+      });
+      cleaning = { closed: true, preservedInProgress: inProgress };
+      void recordActivity(scope, {
+        activity: 'CLEANING_FORCE_CLOSE', area: 'LIMPIEZA', entityId: cleaningShift.id,
+        reference: `Turno de limpieza de ${target.name}`,
+        detail:
+          `Cierre forzado del turno de limpieza de ${target.name}. ${inProgress} limpieza(s) en curso PRESERVADA(s) ` +
+          `(no finalizadas, habitaciones sin resetear). ENVÍO AUTOMÁTICO POR CIERRE FORZADO (ropa marcada como enviada). Motivo: ${reason}`,
+        meta: { targetUserId: target.id, inProgress, reason, autoLaundry: true },
+      });
+    }
+    // 4) Invalida TODAS las sesiones del usuario (el turno operativo quedó cerrado).
+    const revoked = await authRepository.revokeAllForUser(target.id);
+    void recordActivity(scope, {
+      activity: 'SESSION_FORCE_CLOSE_TURN', area: 'SESION', entityId: target.id,
+      reference: `Usuario ${target.name}`,
+      detail: `${actorName ?? 'Un administrador'} forzó el cierre de TURNO y todas las sesiones de ${target.name}. Motivo: ${reason}`,
+      meta: { targetUserId: target.id, reason, mode: 'TURN', cash, cleaning, workShiftsClosed: endedWork.count },
+    });
+
+    return {
+      mode: 'TURN', target: target.name, cash, cleaning,
+      workShiftsClosed: endedWork.count, sessionsRevoked: revoked.count,
+    };
+  },
 };
+
+export interface ForceCloseResult {
+  mode: 'SESSION' | 'TURN';
+  target: string;
+  cash: { hadCash: boolean; sessionId?: string; number?: number | null; expectedCash?: number } | null;
+  cleaning: { closed: boolean; preservedInProgress: number } | null;
+  workShiftsClosed: number;
+  sessionsRevoked: number;
+}

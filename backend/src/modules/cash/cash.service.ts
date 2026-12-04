@@ -140,6 +140,61 @@ export const cashService = {
     };
   },
 
+  /**
+   * CIERRE FORZADO ADMINISTRATIVO DE CAJA — SIN CONTEO FÍSICO.
+   * Lo ejecuta un administrador (scope = actor, NO el dueño de la caja) sobre la caja OPEN del usuario
+   * objetivo. Calcula el esperado desde los movimientos reales (sessionSummary) pero NO inventa un
+   * conteo físico ni registra automáticamente una diferencia: `closingAmount` queda en null, la caja se
+   * marca OBSERVADA ("pendiente de verificación") y se deja huella (CashIntervention FORCE_CLOSE).
+   * Conserva TODOS los movimientos y NO genera egresos. Idempotente: si no hay caja abierta del usuario,
+   * no hace nada.
+   */
+  async forceCloseForUser(
+    scope: RequestScope,
+    targetUserId: string,
+    opts: { reason: string; actorName?: string | null },
+  ): Promise<{ hadCash: boolean; sessionId?: string; number?: number | null; expectedCash?: number }> {
+    const branchId = requireActiveBranch(scope);
+    const session = await prisma.cashSession.findFirst({
+      where: { branchId, status: 'OPEN', openedByUserId: targetUserId },
+    });
+    if (!session) return { hadCash: false };
+    const opening = Number(session.openingAmount);
+    const summary = await sessionSummary(session.id, opening);
+    const observation =
+      `CIERRE FORZADO ADMINISTRATIVO SIN CONTEO FÍSICO${opts.actorName ? ` por ${opts.actorName}` : ''}. ` +
+      `Motivo: ${opts.reason}. Esperado calculado de movimientos: S/ ${summary.expectedCash.toFixed(2)} ` +
+      `(no incluye conteo). Diferencia PENDIENTE DE VERIFICACIÓN.`;
+    // Sin conteo físico: closingAmount = null (no se declara efectivo contado). El esperado sí se conserva.
+    await cashRepository.close(session.id, {
+      closingAmount: null,
+      expectedAmount: summary.expectedCash,
+      notes: observation,
+      closedByUserId: scope.userId,
+      closingDenominations: null,
+      pettyCashLeft: null,
+    });
+    await cashRepository.setAuditStatus(session.id, { auditStatus: 'OBSERVADA', auditObservation: observation });
+    await cashRepository.createIntervention({
+      branchId,
+      cashSessionId: session.id,
+      type: 'FORCE_CLOSE',
+      targetKind: 'SESSION',
+      targetId: session.id,
+      beforeJson: JSON.stringify({ status: 'OPEN', opening }),
+      afterJson: JSON.stringify({ status: 'CLOSED', closingAmount: null, expectedCash: summary.expectedCash, forced: true, pendingVerification: true }),
+      reason: opts.reason,
+      createdByUserId: scope.userId,
+    });
+    void recordActivity(scope, {
+      activity: 'CASH_FORCE_CLOSE', area: 'CAJA', entityId: session.id,
+      reference: `Caja #${session.number ?? ''}`.trim(),
+      detail: `Cierre forzado de caja sin conteo · Esperado S/ ${summary.expectedCash.toFixed(2)} · Pendiente de verificación`,
+      meta: { sessionId: session.id, number: session.number, expected: summary.expectedCash, forced: true, reason: opts.reason, targetUserId },
+    });
+    return { hadCash: true, sessionId: session.id, number: session.number, expectedCash: summary.expectedCash };
+  },
+
   async addMovement(scope: RequestScope, dto: MovementDto) {
     const branchId = requireActiveBranch(scope);
     const session = await cashRepository.findOpen(branchId);

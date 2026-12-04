@@ -24,3 +24,4 @@ function requireSessionsManager(req: Request, _res: Response, next: NextFunction
 }
 
 sessionsRouter.get('/sessions/active', requireSessionsManager, asyncHandler(sessionsController.active));
+sessionsRouter.post('/sessions/:id/close', requireSessionsManager, asyncHandler(sessionsController.close));
