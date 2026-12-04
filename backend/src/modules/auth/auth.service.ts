@@ -42,7 +42,7 @@ async function issueTokens(user: AuthUser): Promise<{ accessToken: string; refre
 }
 
 export const authService = {
-  async login(dto: LoginDto, userAgent?: string): Promise<AuthResult> {
+  async login(dto: LoginDto, userAgent?: string, deviceHint?: string | null): Promise<AuthResult> {
     const record = await authRepository.findUserByEmail(dto.email);
     if (!record || record.status !== 'active') {
       throw new UnauthorizedError('Credenciales inválidas');
@@ -71,6 +71,7 @@ export const authService = {
     await deviceAccessService.assertAllowed(
       { roleId: user.roleId, roleName: user.roleName, isSuperAdmin: user.isSuperAdmin },
       userAgent,
+      deviceHint,
     );
 
     if (user.branchIds.length === 0 && !user.isSuperAdmin) {
@@ -96,13 +97,14 @@ export const authService = {
    * Emite sesión para un usuario SIN contraseña (lo usa el login por huella, ya autenticado por el equipo).
    * Reusa los mismos controles del login normal: acceso por dispositivo, sucursales y emisión de tokens.
    */
-  async loginByUserId(userId: string, userAgent?: string, via = 'huella'): Promise<AuthResult> {
+  async loginByUserId(userId: string, userAgent?: string, via = 'huella', deviceHint?: string | null): Promise<AuthResult> {
     const record = await authRepository.findUserById(userId);
     if (!record || record.status !== 'active') throw new UnauthorizedError('Usuario no válido');
     const user = toAuthUser(record);
     await deviceAccessService.assertAllowed(
       { roleId: user.roleId, roleName: user.roleName, isSuperAdmin: user.isSuperAdmin },
       userAgent,
+      deviceHint,
     );
     if (user.branchIds.length === 0 && !user.isSuperAdmin) {
       throw new ForbiddenError('El usuario no tiene sucursales asignadas');

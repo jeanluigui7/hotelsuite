@@ -11,6 +11,25 @@ function isAuthEndpoint(url: string): boolean {
 }
 
 /**
+ * Pista de dispositivo para el control de acceso por perfil. El iPad/iPadOS con Safari manda un
+ * User-Agent de "Macintosh" (se hace pasar por escritorio); aquí lo reconocemos por capacidad táctil
+ * para que el backend lo trate como Tablet. Se calcula una sola vez por carga.
+ */
+function detectDeviceHint(): string {
+  try {
+    const ua = navigator.userAgent || '';
+    const touch = (navigator.maxTouchPoints ?? 0) > 1;
+    if (/iPad/.test(ua) || (/Macintosh/.test(ua) && touch)) return 'tablet';
+    if (/iPhone|iPod/.test(ua) || (/Android/.test(ua) && /Mobile/.test(ua))) return 'mobile';
+    if (/Android|Tablet|PlayBook|Silk/.test(ua)) return 'tablet';
+    return 'desktop';
+  } catch {
+    return 'desktop';
+  }
+}
+const DEVICE_HINT = detectDeviceHint();
+
+/**
  * Attaches the access token + active branch to API requests, and transparently
  * refreshes the session once on a 401 before retrying the original request.
  */
@@ -22,7 +41,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     if (!isApi) return request;
     const token = auth.accessToken;
     const branchId = auth.activeBranchId();
-    let updated = request.clone({ withCredentials: true });
+    let updated = request.clone({ withCredentials: true, setHeaders: { 'X-Device-Hint': DEVICE_HINT } });
     if (token) {
       updated = updated.clone({ setHeaders: { Authorization: `Bearer ${token}` } });
     }

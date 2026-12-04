@@ -7,6 +7,7 @@ import { ConflictError } from '../../shared/errors';
 import { authService } from './auth.service';
 import { workShiftsService } from '../work-shifts/work-shifts.service';
 import { loginSchema, updateProfileSchema, changePasswordSchema } from './auth.schema';
+import { readDeviceHint } from '../../shared/device';
 
 function refreshCookieOptions(): CookieOptions {
   // secure sigue a NODE_ENV salvo que COOKIE_SECURE lo fuerce (p. ej. preview por HTTP).
@@ -31,7 +32,7 @@ function clearRefreshCookie(res: Response): void {
 export const authController = {
   async login(req: Request, res: Response): Promise<void> {
     const dto = loginSchema.parse(req.body);
-    const { user, accessToken, refreshToken } = await authService.login(dto, req.headers['user-agent']);
+    const { user, accessToken, refreshToken } = await authService.login(dto, req.headers['user-agent'], readDeviceHint(req.headers['x-device-hint']));
     setRefreshCookie(res, refreshToken);
     res.status(200).json(ok({ user, accessToken }));
   },

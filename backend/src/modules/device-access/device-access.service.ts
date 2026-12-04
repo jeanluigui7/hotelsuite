@@ -78,12 +78,13 @@ export const deviceAccessService = {
   async assertAllowed(
     user: { roleId: string; roleName: string; isSuperAdmin: boolean },
     userAgent: string | undefined | null,
+    deviceHint?: string | null,
   ): Promise<void> {
     if (user.isSuperAdmin) return;
     const config = await loadConfig();
     const allowed = config.byRole[user.roleId];
     if (!allowed || allowed.length === 0) return; // sin restricción configurada
-    const device = classifyDevice(userAgent);
+    const device = classifyDevice(userAgent, deviceHint);
     if (allowed.includes(device)) return;
     const allowedLabels = allowed.map((d) => DEVICE_LABELS[d]).join(', ');
     throw new ForbiddenError(

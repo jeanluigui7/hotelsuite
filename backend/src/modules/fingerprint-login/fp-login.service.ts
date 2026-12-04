@@ -52,7 +52,7 @@ export const fpLoginService = {
   },
 
   /** (Pre-auth) Sondeo del modal. Al autenticar, entrega la sesión UNA vez e inicia el turno (recepción). */
-  async pollLogin(requestId: string, userAgent?: string): Promise<{
+  async pollLogin(requestId: string, userAgent?: string, deviceHint?: string | null): Promise<{
     status: PollStatus;
     remainingMs?: number;
     user?: AuthUser;
@@ -65,7 +65,7 @@ export const fpLoginService = {
     if (r.status === 'pending') return { status: 'pending', remainingMs: Math.max(0, r.expiresAt - Date.now()) };
     if (r.status === 'authenticated') {
       fpAuthStore.markConsumed(requestId);
-      const result = await authService.loginByUserId(r.userId, userAgent, 'huella');
+      const result = await authService.loginByUserId(r.userId, userAgent, 'huella', deviceHint);
       // Regla 3 — Inicio de turno MANUAL (Recepción y Limpieza): el login por huella YA NO arranca el
       // turno automáticamente; el usuario pulsa «Iniciar turno». La hora prevista no fuerza nada.
       return { status: 'authenticated', user: result.user, accessToken: result.accessToken, refreshToken: result.refreshToken, shiftStarted: false };

@@ -6,6 +6,7 @@ import { ttlToMs } from '../../shared/tokens';
 import { authService } from '../auth/auth.service';
 import { fpLoginService } from './fp-login.service';
 import { loginModeSchema, loginRequestSchema, saveLoginConfigSchema, setUserPinSchema } from './fp-login.schema';
+import { readDeviceHint } from '../../shared/device';
 
 function refreshCookieOptions(): CookieOptions {
   const secure = env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : isProduction;
@@ -29,7 +30,7 @@ export const fpLoginController = {
     res.status(201).json(ok(await fpLoginService.createLoginRequest(dto.email)));
   },
   async loginPoll(req: Request, res: Response): Promise<void> {
-    const result = await fpLoginService.pollLogin(req.params.id, req.headers['user-agent']);
+    const result = await fpLoginService.pollLogin(req.params.id, req.headers['user-agent'], readDeviceHint(req.headers['x-device-hint']));
     if (result.status === 'authenticated' && result.refreshToken) {
       setRefreshCookie(res, result.refreshToken);
       res.status(200).json(ok({ status: result.status, user: result.user, accessToken: result.accessToken, shiftStarted: result.shiftStarted }));
