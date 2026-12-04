@@ -60,6 +60,27 @@ interface RepoRow {
 
 const TYPE_LABEL: Record<string, string> = { TOALLA: 'Toalla', SABANA: 'Sábana', EDREDON: 'Edredón', AMENITY: 'Amenity' };
 
+/** Variante del subalmacén (reposición física) / diseño del catálogo (regularización). */
+interface LineDesign { linenItemId: string; name: string; size?: string | null; color?: string | null; available?: number; }
+interface CurrentItem { linenItemId: string | null; name: string; quantity: number; }
+/** Resolución de UNA unidad faltante/excedente de una línea de dotación. */
+interface RepoSlot {
+  uid: string;
+  kind: 'SHORTFALL' | 'EXCESS';
+  // SHORTFALL: FISICO (repone del subalmacén) | REGULARIZA (prenda ya presente, corrige registro).
+  // EXCESS: LAVANDERIA (retira físico) | REGISTRO (corrige registro fantasma).
+  mode: 'FISICO' | 'REGULARIZA' | 'LAVANDERIA' | 'REGISTRO' | null;
+  linenItemId: string | null; // variante/diseño elegido
+}
+/** Una línea de dotación BASE (categoría + tamaño) a conciliar antes de finalizar. */
+interface RepoLine {
+  key: string; category: string; size: string | null; required: number;
+  presentAfterPickup: number; shortfall: number; excess: number;
+  currentItems: CurrentItem[]; variants: LineDesign[]; catalog: LineDesign[];
+  sectionKey: SectionKey; slots: RepoSlot[];
+}
+interface ReposicionResponse { lines: RepoLine[]; amenities: RepoRow[]; adicionalesRetirados?: { name: string; category?: string | null; size?: string | null }[]; subalmacen?: string | null; }
+
 /** Catálogo registrado de fallas por categoría (seleccionables en la revisión). */
 const FALLAS: Record<string, string[]> = {
   MOBILIARIO: ['Mueble roto', 'Cajón dañado', 'Silla inestable', 'Closet/puerta dañada', 'Mesa de noche dañada', 'Otro'],
@@ -262,41 +283,67 @@ const ACCIONES_PERIODICAS = [
     <p-dialog [(visible)]="finVisible" [modal]="true" [header]="finStep === 'reposicion' ? '' : ('Revisión de Mantenimiento · Hab. ' + (finRoom?.number || ''))" [style]="{ width: '44rem', maxWidth: '96vw' }" styleClass="dk-dialog">
       @if (finStep === 'reposicion') {
         <div class="rep-head">
-          <div class="rep-title">REPOSICIÓN · HABITACIÓN {{ finRoom?.number }}</div>
-          <div class="rep-sub">ÍTEMS QUE DEJARÁS EN LA HABITACIÓN</div>
-          <div class="rep-instr">Si algún ítem es diferente, presiona <span class="chg-tag"><i class="pi pi-sync"></i> CAMBIAR</span>.</div>
+          <div class="rep-title">DOTACIÓN BASE · HABITACIÓN {{ finRoom?.number }}</div>
+          <div class="rep-sub">CADA CATEGORÍA DEBE QUEDAR COMPLETA SEGÚN SU DOTACIÓN</div>
+          <div class="rep-instr">Resuelve cada faltante (reponer o verificar presente) y cada exceso antes de finalizar.</div>
         </div>
 
-        @for (sec of repoSections(); track sec.key) {
-          <div class="cat">
-            <div class="cat-hd" [style.background]="sec.color">{{ sec.label }}</div>
-            <div class="cat-cols rep"><span>ÍTEM</span>@if (!sec.isAmenity) { <span class="c-acc">ACCIÓN</span> }</div>
-            @for (r of sec.rows; track r.uid) {
-              <div class="urow rep" [class.off]="!sec.isAmenity && !r.chosenLinenItemId">
-                <div class="u-it">
-                  <div class="u-top"><span class="u-name">{{ r.subName || r.recogidoName || r.name }}</span> <span class="u-tag">BASE</span></div>
-                  <div class="u-clasif">{{ sec.isAmenity ? (r.category || 'Amenities') : (r.size || typeLabel(r.type || '')) }}</div>
-                </div>
-                @if (!sec.isAmenity) {
-                  <div class="u-acc">
-                    @if ((r.variants?.length ?? 0) > 0) {
-                      <button class="chg" (click)="cambiar(r)"><i class="pi pi-sync"></i> CAMBIAR</button>
-                    } @else {
-                      <span class="nostock"><i class="pi pi-exclamation-triangle"></i> Sin stock</span>
-                    }
-                  </div>
-                }
+        @if (repoLoading()) {
+          <p class="muted center" style="padding:1.4rem"><i class="pi pi-spin pi-spinner"></i> Cargando dotación…</p>
+        } @else {
+          @for (ln of repoLines(); track ln.key) {
+            <div class="cat">
+              <div class="cat-hd" [style.background]="sectionColor(ln.sectionKey)">
+                {{ ln.category }}{{ ln.size ? ' · ' + ln.size : '' }}
+                <span class="dot-state" [class.ok]="lineResolved(ln)" [class.bad]="!lineResolved(ln)">{{ lineStateLabel(ln) }}</span>
               </div>
-            }
-          </div>
-        } @empty { <p class="muted center" style="padding:1.2rem">No hay ítems por reponer.</p> }
-        @if (adicRetirados().length) {
-          <div class="adic-info">
-            <div class="adic-hd"><i class="pi pi-arrow-up-right"></i> ADICIONALES RETIRADOS (no se reponen)</div>
-            @for (a of adicRetirados(); track a.name) {
-              <div class="adic-row"><span>{{ a.name }}</span><span class="adic-tag">ADICIONAL</span></div>
-            }
-          </div>
+              <div class="dot-meta">Dotación: <b>{{ ln.required }}</b> · Presente: <b>{{ ln.presentAfterPickup }}</b></div>
+              @for (s of ln.slots; track s.uid) {
+                <div class="slot" [class.off]="!slotResolved(s)">
+                  @if (s.kind === 'SHORTFALL') {
+                    <div class="slot-top"><i class="pi pi-arrow-down"></i> Falta 1 prenda</div>
+                    <div class="slot-modes">
+                      <button type="button" [class.on]="s.mode==='FISICO'" [disabled]="!ln.variants.length" (click)="setSlotMode(s, 'FISICO', ln)"><i class="pi pi-box"></i> Reponer físico</button>
+                      <button type="button" [class.on]="s.mode==='REGULARIZA'" (click)="setSlotMode(s, 'REGULARIZA', ln)"><i class="pi pi-check-square"></i> Ya está (regularizar)</button>
+                    </div>
+                    @if (s.mode === 'FISICO') {
+                      <p-select [options]="ln.variants" optionLabel="name" optionValue="linenItemId" [ngModel]="s.linenItemId" (onChange)="s.linenItemId = $event.value" placeholder="Elige del subalmacén…" styleClass="wsel" appendTo="body" />
+                      @if (!ln.variants.length) { <div class="req"><i class="pi pi-exclamation-triangle"></i> Sin stock en el subalmacén — usa «Ya está» si la prenda está físicamente.</div> }
+                    } @else if (s.mode === 'REGULARIZA') {
+                      <p-select [options]="ln.catalog" optionLabel="name" optionValue="linenItemId" [ngModel]="s.linenItemId" (onChange)="s.linenItemId = $event.value" placeholder="¿Qué prenda está físicamente?" styleClass="wsel" appendTo="body" />
+                      <small class="muted">No descuenta del almacén: corrige el registro de una prenda que ya está en la habitación.</small>
+                    } @else { <div class="req"><i class="pi pi-exclamation-triangle"></i> Elige cómo resolver el faltante.</div> }
+                  } @else {
+                    <div class="slot-top"><i class="pi pi-arrow-up"></i> Sobra 1 prenda</div>
+                    <div class="slot-modes">
+                      <button type="button" [class.on]="s.mode==='LAVANDERIA'" (click)="setSlotMode(s, 'LAVANDERIA', ln)"><i class="pi pi-inbox"></i> Retirar a lavandería</button>
+                      <button type="button" [class.on]="s.mode==='REGISTRO'" (click)="setSlotMode(s, 'REGISTRO', ln)"><i class="pi pi-pencil"></i> No existe (corregir)</button>
+                    </div>
+                    <p-select [options]="ln.currentItems" optionLabel="name" optionValue="linenItemId" [ngModel]="s.linenItemId" (onChange)="s.linenItemId = $event.value" placeholder="¿Qué prenda?" styleClass="wsel" appendTo="body" />
+                    @if (!s.mode) { <div class="req"><i class="pi pi-exclamation-triangle"></i> Elige cómo resolver el exceso.</div> }
+                  }
+                </div>
+              }
+              @if (!ln.slots.length) { <div class="dot-ok"><i class="pi pi-check-circle"></i> Completa</div> }
+            </div>
+          } @empty { <p class="muted center" style="padding:1.2rem">Esta habitación no tiene dotación base configurada.</p> }
+
+          @if (repoAmenities().length) {
+            <div class="cat">
+              <div class="cat-hd" [style.background]="sectionColor('AMENITIES')">AMENITIES</div>
+              @for (a of repoAmenities(); track a.uid) {
+                <div class="urow rep"><div class="u-it"><div class="u-top"><span class="u-name">{{ a.subName || a.recogidoName || a.name }}</span> <span class="u-tag">BASE</span></div><div class="u-clasif">{{ a.category || 'Amenities' }}</div></div></div>
+              }
+            </div>
+          }
+          @if (adicRetirados().length) {
+            <div class="adic-info">
+              <div class="adic-hd"><i class="pi pi-arrow-up-right"></i> ADICIONALES RETIRADOS (no se reponen)</div>
+              @for (a of adicRetirados(); track a.name) {
+                <div class="adic-row"><span>{{ a.name }}</span><span class="adic-tag">ADICIONAL</span></div>
+              }
+            </div>
+          }
         }
       } @else {
         <p class="hint"><i class="pi pi-info-circle"></i> Verifica el estado de la habitación e informa cualquier problema detectado.</p>
@@ -580,6 +627,19 @@ const ACCIONES_PERIODICAS = [
       .rep-sub { font-size: 0.95rem; font-weight: 700; color: #cfe0f5; margin-top: 0.15rem; letter-spacing: 0.03em; }
       .rep-instr { margin-top: 0.45rem; font-size: 0.85rem; color: #f87171; font-weight: 700; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
       .chg-tag { display: inline-flex; align-items: center; gap: 0.3rem; background: #b6f23a; color: #1a2e05; border-radius: 6px; padding: 0.12rem 0.5rem; font-weight: 800; font-size: 0.78rem; letter-spacing: 0.03em; }
+      .dot-state { float: right; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.03em; border-radius: 6px; padding: 0.1rem 0.5rem; }
+      .dot-state.ok { background: #16a34a; color: #fff; } .dot-state.bad { background: #f59e0b; color: #1a1205; }
+      .dot-meta { padding: 0.4rem 0.9rem; font-size: 0.82rem; color: #9fb3c8; border-bottom: 1px solid #16283580; }
+      .dot-meta b { color: #e6eef7; }
+      .dot-ok { padding: 0.5rem 0.9rem; color: #86efac; font-weight: 700; display: flex; align-items: center; gap: 0.4rem; font-size: 0.88rem; }
+      .slot { padding: 0.6rem 0.9rem; border-bottom: 1px solid #16283580; display: flex; flex-direction: column; gap: 0.45rem; }
+      .slot:last-child { border-bottom: 0; } .slot.off { background: rgba(245,158,11,0.06); }
+      .slot-top { font-size: 0.85rem; font-weight: 700; color: #cbd5e1; display: flex; align-items: center; gap: 0.4rem; }
+      .slot-modes { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+      .slot-modes button { display: inline-flex; align-items: center; gap: 0.4rem; background: #0f1c28; color: #cbd5e1; border: 1px solid #2a3f52; border-radius: 9px; padding: 0.45rem 0.8rem; font-weight: 700; font-size: 0.84rem; cursor: pointer; }
+      .slot-modes button.on { background: #2463F6; color: #fff; border-color: #2463F6; }
+      .slot-modes button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .req { font-size: 0.8rem; color: #f87171; font-weight: 700; display: flex; align-items: center; gap: 0.35rem; }
       .adic-info { margin-top: 0.9rem; border: 1px dashed #B000F0; border-radius: 8px; padding: 0.5rem 0.7rem; background: rgba(176,0,240,0.06); }
       .adic-hd { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; color: #d59bff; display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.3rem; }
       .adic-row { display: flex; justify-content: space-between; align-items: center; padding: 0.2rem 0; color: #e7d6f5; font-size: 0.88rem; }
@@ -733,16 +793,31 @@ export class GestionLimpiezaComponent implements OnInit, OnDestroy {
   finRoom: CleanRoom | null = null;
   todoOk: boolean | null = null;
   obsGenerales = '';
-  readonly reposicion = signal<{ ropa: RepoRow[]; amenities: RepoRow[] }>({ ropa: [], amenities: [] });
+  /** Conciliación de dotación BASE: una línea por categoría + sus slots de resolución. */
+  readonly repoLines = signal<RepoLine[]>([]);
+  readonly repoAmenities = signal<RepoRow[]>([]);
+  readonly repoLoading = signal(false);
   /** Adicionales retirados en el recojo: se muestran como info (se retiran, NO se reponen). */
   readonly adicRetirados = signal<{ name: string; category?: string | null; size?: string | null }[]>([]);
-  /** Reposición agrupada por sección de color (SÁBANAS/TOALLAS/AMENITIES…), 1 unidad = 1 fila. */
-  readonly repoSections = computed(() => {
-    const all = [...this.reposicion().ropa, ...this.reposicion().amenities];
-    const groups = new Map<SectionKey, RepoRow[]>();
-    for (const r of all) { const k = r.sectionKey ?? 'OTROS'; const arr = groups.get(k) ?? []; arr.push(r); groups.set(k, arr); }
-    return SECTION_ORDER.filter((k) => groups.has(k)).map((k) => ({ key: k, label: SECTION_META[k].label, color: SECTION_META[k].color, isAmenity: k === 'AMENITIES', rows: groups.get(k) as RepoRow[] }));
-  });
+  sectionColor(k: SectionKey): string { return SECTION_META[k].color; }
+  /** Fija el modo de un slot y precarga una variante/diseño por defecto. */
+  setSlotMode(s: RepoSlot, mode: RepoSlot['mode'], ln: RepoLine): void {
+    s.mode = mode;
+    if (mode === 'FISICO') s.linenItemId = ln.variants[0]?.linenItemId ?? null;
+    else if (mode === 'REGULARIZA') s.linenItemId = ln.catalog[0]?.linenItemId ?? null;
+    else s.linenItemId = ln.currentItems[0]?.linenItemId ?? null; // LAVANDERIA / REGISTRO
+    this.repoLines.set([...this.repoLines()]);
+  }
+  slotResolved(s: RepoSlot): boolean {
+    if (!s.mode) return false;
+    return !!s.linenItemId;
+  }
+  lineResolved(ln: RepoLine): boolean { return ln.slots.every((s) => this.slotResolved(s)); }
+  lineStateLabel(ln: RepoLine): string {
+    if (!ln.slots.length) return 'OK';
+    if (this.lineResolved(ln)) return 'Resuelto';
+    return ln.shortfall ? `Faltan ${ln.shortfall}` : `Sobran ${ln.excess}`;
+  }
   cats: { key: string; label: string; hint: string; selected: boolean; faultTypeId: string; falla: string; severity: FaultSeverity | ''; observacion: string }[] = [];
   // Catálogo unificado de fallas (mismo que "Reportar falla" de Recepción).
   readonly faultCatalog = signal<FaultCatalogCategory[]>([]);
@@ -1036,85 +1111,50 @@ export class GestionLimpiezaComponent implements OnInit, OnDestroy {
     this.todoOk = null;
     this.obsGenerales = '';
     this.cats = this.CATS.map((c) => ({ ...c, selected: false, faultTypeId: '', falla: '', severity: '' as FaultSeverity | '', observacion: '' }));
-    this.reposicion.set({ ropa: [], amenities: [] });
+    this.repoLines.set([]);
+    this.repoAmenities.set([]);
     this.adicRetirados.set([]);
-    this.http.get<ApiResponse<{ ropa: RepoRow[]; amenities: RepoRow[]; adicionalesRetirados?: { name: string; category?: string | null; size?: string | null }[] }>>(`${this.api}/cleaning/${r.id}/reposicion`).subscribe((res) => {
-      const data = res.data ?? { ropa: [], amenities: [] };
-      this.adicRetirados.set(res.data?.adicionalesRetirados ?? []);
-      let seq = 0;
-      // ROPA: una fila por unidad retirada, con sección de color; elige por defecto la MISMA prenda si
-      // tiene stock, si no la primera disponible. La trabajadora puede CAMBIAR por fila.
-      for (const row of data.ropa) {
-        row.uid = `R${seq++}`;
-        row.sectionKey = sectionOf(row.type ?? '', false);
-        const vs = row.variants ?? [];
-        const chosen = vs.find((v) => v.linenItemId === row.recogidoLinenItemId) ?? vs[0];
-        row.chosenLinenItemId = chosen?.linenItemId;
-        row.subIndex = chosen ? vs.indexOf(chosen) : 0;
-        row.subName = chosen ? chosen.name : (row.recogidoName ?? row.name);
-      }
-      // AMENITIES: sin CAMBIAR — se repone EXACTAMENTE el amenity BASE retirado (identidad propia).
-      for (const row of data.amenities) {
-        row.uid = `A${seq++}`;
-        row.sectionKey = 'AMENITIES';
-        row.chosenProductId = row.recogidoProductId;
-        row.subName = row.recogidoName ?? row.name;
-      }
-      this.reposicion.set(data);
-    });
+    this.repoLoading.set(true); // la lista se carga asíncrona: el botón «Siguiente» queda bloqueado hasta que llegue
     this.finVisible = true;
+    this.http.get<ApiResponse<ReposicionResponse>>(`${this.api}/cleaning/${r.id}/reposicion`).subscribe({
+      next: (res) => {
+        const data = res.data ?? { lines: [], amenities: [], adicionalesRetirados: [] };
+        this.adicRetirados.set(data.adicionalesRetirados ?? []);
+        let seq = 0;
+        const lines: RepoLine[] = (data.lines ?? []).map((l) => {
+          const slots: RepoSlot[] = [];
+          for (let i = 0; i < (l.shortfall ?? 0); i++) {
+            // Por defecto: reponer físico si hay stock en el subalmacén; si no, exige regularizar.
+            const hasStock = (l.variants?.length ?? 0) > 0;
+            slots.push({ uid: `S${seq++}`, kind: 'SHORTFALL', mode: hasStock ? 'FISICO' : null, linenItemId: hasStock ? l.variants[0].linenItemId : null });
+          }
+          // Reparte el exceso entre las prendas físicamente presentes (una unidad distinta por slot).
+          const flatUnits: (string | null)[] = [];
+          for (const ci of (l.currentItems ?? [])) for (let q = 0; q < ci.quantity; q++) flatUnits.push(ci.linenItemId);
+          for (let i = 0; i < (l.excess ?? 0); i++) {
+            slots.push({ uid: `S${seq++}`, kind: 'EXCESS', mode: 'LAVANDERIA', linenItemId: flatUnits[i] ?? (l.currentItems?.[0]?.linenItemId ?? null) });
+          }
+          return {
+            key: l.key, category: l.category, size: l.size ?? null, required: l.required,
+            presentAfterPickup: l.presentAfterPickup, shortfall: l.shortfall ?? 0, excess: l.excess ?? 0,
+            currentItems: l.currentItems ?? [], variants: l.variants ?? [], catalog: l.catalog ?? [],
+            sectionKey: sectionOf(l.category ?? '', false), slots,
+          };
+        });
+        this.repoLines.set(lines);
+        const amen = (data.amenities ?? []).map((row) => ({ ...row, uid: `A${seq++}`, sectionKey: 'AMENITIES' as SectionKey, chosenProductId: row.recogidoProductId, subName: row.recogidoName ?? row.name }));
+        this.repoAmenities.set(amen);
+        this.repoLoading.set(false);
+      },
+      error: (e: HttpErrorResponse) => { this.repoLoading.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo cargar la dotación.' }); },
+    });
   }
   setOk(v: boolean): void { this.todoOk = v; }
-  repoCount(): number { return this.reposicion().ropa.length + this.reposicion().amenities.length; }
-  repoRopaRepuestos(): number { return this.reposicion().ropa.filter((r) => !r.mantiene).length; }
-  repoAmenRepuestos(): number { return this.reposicion().amenities.filter((r) => !r.mantiene).length; }
-  /** Selector rotativo: rota SOLO entre variantes con stock del subalmacén / AMENITIES - LIMPIEZA. */
-  cycleSub(r: RepoRow): void {
-    const vs = r.variants ?? [];
-    if (vs.length < 2) { this.toast.add({ severity: 'info', summary: 'Sin más variantes', detail: 'No hay otra variante de esta categoría con stock disponible.' }); return; }
-    r.subIndex = ((r.subIndex ?? 0) + 1) % vs.length;
-    const v = vs[r.subIndex];
-    if (r.type === 'AMENITY') { r.chosenProductId = v.productId; r.subName = v.name; }
-    else { r.chosenLinenItemId = v.linenItemId; r.subName = `${TYPE_LABEL[r.type ?? ''] ?? ''} ${v.name}`.trim(); }
-    this.reposicion.set({ ...this.reposicion() });
-  }
-  /**
-   * CAMBIAR: avanza AUTOMÁTICAMENTE a la siguiente prenda compatible (mismo tipo y tamaño, que ya
-   * vienen filtrados en `variants`) con stock libre, considerando el stock que ya usan las demás filas
-   * de esta reposición (para no asignar la misma unidad dos veces). No despliega ningún selector.
-   * Si no hay otra alternativa disponible, mantiene la actual y avisa.
-   */
-  cambiar(r: RepoRow): void {
-    const vs = r.variants ?? [];
-    // Unidades ya comprometidas por OTRAS filas, por linenItemId.
-    const usage = new Map<string, number>();
-    for (const o of this.reposicion().ropa) {
-      if (o.uid === r.uid || !o.chosenLinenItemId) continue;
-      usage.set(o.chosenLinenItemId, (usage.get(o.chosenLinenItemId) ?? 0) + 1);
-    }
-    const free = (v: RepoVariant): boolean => (v.available ?? 0) - (usage.get(v.linenItemId ?? '') ?? 0) > 0;
-    const start = r.subIndex ?? 0;
-    for (let step = 1; step <= vs.length; step++) {
-      const idx = (start + step) % vs.length;
-      const v = vs[idx];
-      if (v.linenItemId === r.chosenLinenItemId) continue; // saltar la actual
-      if (!free(v)) continue; // sin stock libre tras lo que usan las otras filas
-      r.subIndex = idx; r.chosenLinenItemId = v.linenItemId; r.subName = v.name;
-      this.reposicion.set({ ...this.reposicion() });
-      return;
-    }
-    this.toast.add({ severity: 'info', summary: 'Sin alternativa', detail: 'No hay otra prenda disponible' });
-  }
-  /** Reposición completa: cada prenda/amenity recogido tiene una variante elegida con stock. */
+  /** Finalizar habilitado solo si TODA línea de dotación está conciliada (y terminó de cargar). */
   reposicionCompleta(): boolean {
-    return this.reposicion().ropa.every((r) => r.mantiene || !!r.chosenLinenItemId)
-      && this.reposicion().amenities.every((r) => r.mantiene || !!r.chosenProductId);
-  }
-  chosenId(r: RepoRow): string | undefined { return r.type === 'AMENITY' ? r.chosenProductId : r.chosenLinenItemId; }
-  /** Disponible de la variante elegida (para mostrar). */
-  chosenAvail(r: RepoRow): number {
-    const id = this.chosenId(r);
-    return (r.variants ?? []).find((v) => (r.type === 'AMENITY' ? v.productId : v.linenItemId) === id)?.available ?? 0;
+    if (this.repoLoading()) return false;
+    return this.repoLines().every((ln) => ln.slots.every((s) => this.slotResolved(s)))
+      && this.repoAmenities().every((r) => r.mantiene || !!r.chosenProductId);
   }
   fallasFor(key: string): string[] { return FALLAS[key] ?? ['Otro']; }
 
@@ -1148,15 +1188,31 @@ export class GestionLimpiezaComponent implements OnInit, OnDestroy {
     const problems = this.todoOk
       ? []
       : this.cats.filter((c) => c.selected).map((c) => ({ faultTypeId: c.faultTypeId, category: c.key, categoryLabel: c.label, falla: c.falla, severity: c.severity || undefined, observacion: c.observacion }));
-    // Reposición: por cada prenda/amenity recogido, la variante elegida del subalmacén / AMENITIES - LIMPIEZA.
-    const ropaRepo = this.reposicion().ropa
-      .filter((x) => !x.mantiene && x.recogidoLinenItemId && x.chosenLinenItemId)
-      .map((x) => ({ recogidoLinenItemId: x.recogidoLinenItemId, chosenLinenItemId: x.chosenLinenItemId, quantity: x.quantity ?? 1 }));
-    const amenRepo = this.reposicion().amenities
+    if (!this.reposicionCompleta()) { this.toast.add({ severity: 'warn', summary: 'Dotación incompleta', detail: 'Resuelve cada faltante/exceso de la dotación base antes de finalizar.' }); return; }
+    if (this.busy()) return; // evita doble-submit por doble clic
+    // Conciliación por línea de dotación: reposición física / regularización / exceso a lavandería / corrección de registro.
+    const lines = this.repoLines().map((ln) => {
+      const fisico: { chosenLinenItemId: string; quantity: number }[] = [];
+      const regulariza: { linenItemId: string; quantity: number }[] = [];
+      const lavanderia: { linenItemId: string; quantity: number }[] = [];
+      const registro: { linenItemId: string; quantity: number }[] = [];
+      for (const s of ln.slots) {
+        if (!s.linenItemId) continue;
+        if (s.kind === 'SHORTFALL') {
+          if (s.mode === 'FISICO') fisico.push({ chosenLinenItemId: s.linenItemId, quantity: 1 });
+          else if (s.mode === 'REGULARIZA') regulariza.push({ linenItemId: s.linenItemId, quantity: 1 });
+        } else {
+          if (s.mode === 'LAVANDERIA') lavanderia.push({ linenItemId: s.linenItemId, quantity: 1 });
+          else if (s.mode === 'REGISTRO') registro.push({ linenItemId: s.linenItemId, quantity: 1 });
+        }
+      }
+      return { category: ln.category, size: ln.size, fisico, regulariza, lavanderia, registro };
+    }).filter((l) => l.fisico.length || l.regulariza.length || l.lavanderia.length || l.registro.length);
+    const amenRepo = this.repoAmenities()
       .filter((x) => !x.mantiene && x.recogidoProductId && x.chosenProductId)
       .map((x) => ({ recogidoProductId: x.recogidoProductId, chosenProductId: x.chosenProductId, quantity: x.quantity ?? 1 }));
     this.busy.set(true);
-    this.http.post<ApiResponse<{ maintenance: boolean }>>(`${this.api}/cleaning/${r.id}/finish`, { problems, observacionesGenerales: this.obsGenerales, reposicion: { ropa: ropaRepo, amenities: amenRepo } }).subscribe({
+    this.http.post<ApiResponse<{ maintenance: boolean }>>(`${this.api}/cleaning/${r.id}/finish`, { problems, observacionesGenerales: this.obsGenerales, reposicion: { lines, amenities: amenRepo } }).subscribe({
       next: (res) => {
         this.busy.set(false); this.finVisible = false;
         const m = res.data?.maintenance;
