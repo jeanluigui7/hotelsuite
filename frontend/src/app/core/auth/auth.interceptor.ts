@@ -66,8 +66,9 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       if (!is401 || !isApi || isAuthEndpoint(req.url)) {
         return throwError(() => err);
       }
-      // Try to refresh once, then retry the original request with the new token.
-      return auth.refresh().pipe(
+      // Try to refresh once (DEDUPLICADO: un solo refresh compartido por burst de 401 para no
+      // provocar la carrera de rotación del refresh token), then retry the original request.
+      return auth.refreshShared().pipe(
         switchMap(() => next(decorate(req))),
         catchError(() => {
           // El refresh falló: la sesión ya no es válida (p. ej. cierre forzado administrativo).

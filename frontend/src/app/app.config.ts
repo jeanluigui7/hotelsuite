@@ -15,7 +15,7 @@ import { authInterceptor } from './core/auth/auth.interceptor';
 function restoreSession(auth: AuthService) {
   return () =>
     firstValueFrom(
-      auth.refresh().pipe(
+      auth.refreshShared().pipe(
         switchMap(() => auth.loadBranches()),
         catchError(() => of(null)),
       ),

@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Observable, Subject, tap } from 'rxjs';
+import { Observable, Subject, finalize, shareReplay, tap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import type { ApiResponse } from '../models/api-response.model';
 import type {
@@ -56,6 +56,28 @@ export class AuthService {
     return this.http
       .post<ApiResponse<AuthSession>>(`${this.api}/auth/refresh`, {}, { withCredentials: true })
       .pipe(tap((res) => this.applySession(res.data)));
+  }
+
+  private refreshInFlight: Observable<ApiResponse<AuthSession>> | null = null;
+
+  /**
+   * Refresh DEDUPLICADO. Si ya hay un refresh en vuelo, todas las peticiones que reciben 401 a la vez
+   * comparten EL MISMO refresh en lugar de disparar uno cada una. Esto evita la carrera de rotación del
+   * refresh token: el backend revoca el token al rotarlo, así que dos refresh simultáneos con la misma
+   * cookie hacían fallar al segundo ("Sesión expirada") y expulsaban al usuario a /login cada ~15-20 min
+   * (al expirar el access token, la página de habitaciones disparaba un burst de 401 por el polling +
+   * navegación). Con esto se emite UN solo /auth/refresh por burst y el resto reintenta con el token nuevo.
+   */
+  refreshShared(): Observable<ApiResponse<AuthSession>> {
+    if (!this.refreshInFlight) {
+      this.refreshInFlight = this.refresh().pipe(
+        finalize(() => {
+          this.refreshInFlight = null;
+        }),
+        shareReplay({ bufferSize: 1, refCount: false }),
+      );
+    }
+    return this.refreshInFlight;
   }
 
   logout(): Observable<unknown> {
