@@ -255,6 +255,14 @@ export class LimpiezaSummaryComponent implements OnInit, OnDestroy {
   }
 
   closeShift(): void {
+    // Roles con huella (Limpieza): finalizar turno + salida + cierre de sesión se hace con la HUELLA
+    // (modo SALIDA). Se dispara el modal del huellero —dueño: topbar— que al leer correctamente finaliza
+    // el turno, cierra la sesión y envía a /login. NO cerramos el turno por separado (eso dejaba al
+    // usuario logueado y el botón pasaba a "Iniciar Turno"). Idéntico al board de Operaciones.
+    if (this.auth.requiresFingerprint()) {
+      this.auth.requestFingerprintLogout();
+      return;
+    }
     this.busy.set(true);
     this.http.post<ApiResponse<unknown>>(`${this.apiUrl}/cleaning/shift/close`, {}).subscribe({
       next: () => { this.busy.set(false); this.toast.add({ severity: 'success', summary: 'Turno finalizado', detail: '' }); this.reload(); },
