@@ -48,8 +48,14 @@ const TYPE_LABEL: Record<string, string> = { TOALLA: 'Toalla', SABANA: 'Sabanas'
               <div class="tc"><span class="tl"><i class="pi pi-stopwatch"></i> Tiempo Transcurrido</span><span class="tv green">{{ elapsed(i.shift.openedAt) }}</span></div>
             </div>
             @if (i.inProgress > 0) { <p class="warn"><i class="pi pi-exclamation-triangle"></i> {{ i.inProgress }} limpieza(s) en curso — finalízalas antes de cerrar el turno.</p> }
-            @if (!i.shift.laundrySent) { <p class="warn"><i class="pi pi-inbox"></i> Falta enviar la ropa a lavandería.</p> }
-            <button class="finalizar" [disabled]="!i.canClose || !i.shift.laundrySent || busy()" (click)="closeShift()">
+            @if (!i.shift.laundrySent) {
+              <p class="warn"><i class="pi pi-inbox"></i> Antes de finalizar debes enviar la ropa del turno a lavandería.</p>
+              <button class="lavanderia" [disabled]="busy()" (click)="sendLaundry()">
+                <i class="pi pi-inbox"></i> Enviar ropa a lavandería
+              </button>
+            }
+            <button class="finalizar" [disabled]="!i.canClose || !i.shift.laundrySent || busy()" (click)="closeShift()"
+                    [pTooltip]="!i.canClose ? 'Hay limpiezas en curso' : (!i.shift.laundrySent ? 'Primero envía la ropa a lavandería' : '')">
               <i class="pi pi-stop-circle"></i> Finalizar Turno
             </button>
           } @else {
@@ -129,8 +135,10 @@ const TYPE_LABEL: Record<string, string> = { TOALLA: 'Toalla', SABANA: 'Sabanas'
       .tl { font-size: 0.78rem; color: var(--p-text-muted-color,#8aa0bd); display: flex; align-items: center; gap: 0.35rem; }
       .tv { font-size: 1.6rem; font-weight: 800; } .tv.blue { color: #60a5fa; } .tv.green { color: #34d399; }
       .warn { color: #fbbf24; font-size: 0.85rem; display: flex; align-items: center; gap: 0.4rem; margin: 0.3rem 0; }
-      .finalizar, .iniciar { width: 100%; border: 0; border-radius: 12px; padding: 0.9rem; font-weight: 700; font-size: 0.95rem; cursor: pointer; color: #fff; margin-top: 0.5rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; }
+      .finalizar, .iniciar, .lavanderia { width: 100%; border: 0; border-radius: 12px; padding: 0.9rem; font-weight: 700; font-size: 0.95rem; cursor: pointer; color: #fff; margin-top: 0.5rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; }
       .finalizar { background: #e5484d; } .iniciar { background: #10b981; color: #04130d; }
+      .lavanderia { background: #f59e0b; color: #1a1205; }
+      .lavanderia:disabled { background: #7a5a16; opacity: 0.6; cursor: not-allowed; }
       .finalizar:disabled { background: #6b2528; opacity: 0.6; cursor: not-allowed; }
 
       .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px,1fr)); gap: 1rem; }
@@ -251,6 +259,19 @@ export class LimpiezaSummaryComponent implements OnInit, OnDestroy {
     this.http.post<ApiResponse<unknown>>(`${this.apiUrl}/cleaning/shift/open`, {}).subscribe({
       next: () => { this.busy.set(false); this.toast.add({ severity: 'success', summary: 'Turno iniciado', detail: '' }); this.reload(); },
       error: (e: HttpErrorResponse) => { this.busy.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'Error.' }); },
+    });
+  }
+
+  sendLaundry(): void {
+    // Envía la ropa del turno a lavandería (flipa shift.laundrySent) para habilitar "Finalizar Turno".
+    // Antes solo existía en el board de Operaciones; el personal termina desde este Dashboard y se
+    // quedaba atascado (botón Finalizar deshabilitado) sin forma de enviar la ropa desde aquí.
+    if (this.busy()) return;
+    if (!confirm('¿Enviar la ropa del turno a lavandería?\n\nConfirma que ya entregaste el lote de ropa. Luego podrás finalizar el turno.')) return;
+    this.busy.set(true);
+    this.http.post<ApiResponse<unknown>>(`${this.apiUrl}/cleaning/shift/laundry-sent`, {}).subscribe({
+      next: () => { this.busy.set(false); this.toast.add({ severity: 'success', summary: 'Ropa enviada', detail: 'Lote enviado a lavandería. Ya puedes finalizar el turno.' }); this.reload(); },
+      error: (e: HttpErrorResponse) => { this.busy.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo enviar.' }); },
     });
   }
 
