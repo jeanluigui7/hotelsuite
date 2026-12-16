@@ -20,7 +20,7 @@ interface ShiftReport {
   ropa: { categories: Category[]; robadas: number; manchadas: number; byArticle: Article[] };
   laundryTotal: number;
 }
-interface ShiftInfo { shift: { id: string; status: string } | null; inProgress: number; canClose: boolean; }
+interface ShiftInfo { shift: { id: string; status: string; laundrySent: boolean } | null; inProgress: number; canClose: boolean; }
 
 @Component({
   selector: 'app-turno-limpieza',
@@ -70,9 +70,11 @@ interface ShiftInfo { shift: { id: string; status: string } | null; inProgress: 
             <h3>ROPA RECOLECTADA</h3>
             <div class="ropa-actions">
               <button class="iconbtn" (click)="reload()" pTooltip="Actualizar"><i class="pi pi-sync"></i></button>
-              <button class="lav" [disabled]="!isCurrentOpen() || r.laundrySent" (click)="openLaundry()"><i class="pi pi-box"></i> A Lavandería <span class="qty">{{ r.laundryTotal }}</span></button>
+              <button class="lav" [disabled]="!canSendLaundry()" (click)="openLaundry()"><i class="pi pi-box"></i> A Lavandería <span class="qty">{{ openReport()?.laundryTotal ?? r.laundryTotal }}</span></button>
             </div>
           </div>
+          <!-- Motivo visible (los tooltips no se ven en tablets táctiles) -->
+          @if (laundryHint(); as h) { <p class="hint"><i class="pi pi-info-circle"></i> {{ h }}</p> }
           <table class="ropa">
             <thead><tr><th></th><th>TOALLAS</th><th>SABANAS</th><th>EDREDONES</th><th class="rob">ROBADAS</th><th class="man">MANCHADAS</th></tr></thead>
             <tbody>
@@ -101,10 +103,11 @@ interface ShiftInfo { shift: { id: string; status: string } | null; inProgress: 
         }
 
         <!-- Acciones del turno (solo turno propio abierto) -->
-        @if (isCurrentOpen()) {
+        @if (myShift(); as os) {
           <div class="shift-actions">
-            <p-button label="Finalizar turno" icon="pi pi-lock" [disabled]="!canClose() || !r.laundrySent" [loading]="busy()" (onClick)="closeShift()"
-                      [pTooltip]="!canClose() ? 'Hay limpiezas en curso' : (!r.laundrySent ? 'Envía la ropa a lavandería' : '')" />
+            @if (!canClose()) { <p class="hint"><i class="pi pi-exclamation-triangle"></i> Tienes {{ info()?.inProgress }} limpieza(s) en curso — finalízala(s) antes de cerrar el turno.</p> }
+            @else if (!os.laundrySent) { <p class="hint"><i class="pi pi-info-circle"></i> Primero envía la ropa a lavandería.</p> }
+            <p-button label="Finalizar turno" icon="pi pi-lock" [disabled]="!canClose() || !os.laundrySent" [loading]="busy()" (onClick)="closeShift()" />
           </div>
         }
       } @else {
@@ -208,7 +211,9 @@ interface ShiftInfo { shift: { id: string; status: string } | null; inProgress: 
       .det th { color: #8aa0ba; font-size: 0.82rem; text-align: left; } .det th.c, .det td.c { text-align: center; }
       .det .man { color: #fbbf24; } .det .g { color: #34d399; } .det .rob { color: #f87171; } .det .b { color: #fff; font-weight: 800; }
       .det-foot { margin-top: 1rem; display: flex; justify-content: flex-end; }
-      .shift-actions { display: flex; justify-content: flex-end; }
+      .shift-actions { display: flex; justify-content: flex-end; align-items: center; gap: 1rem; flex-wrap: wrap; }
+      .hint { color: #fcd34d; font-size: 0.88rem; margin: 0.6rem 0 0; display: flex; align-items: center; gap: 0.45rem; }
+      .shift-actions .hint { margin: 0; }
       :host ::ng-deep .dk-dialog .p-dialog-content, :host ::ng-deep .dk-dialog .p-dialog-header, :host ::ng-deep .dk-dialog .p-dialog-footer { background: #0e1622; color: #e6eef7; }
       .lote-t { display: block; margin-bottom: 0.7rem; }
       .lote th, .lote td { text-align: center; padding: 0.7rem 0.5rem; }
@@ -249,12 +254,30 @@ export class TurnoLimpiezaComponent implements OnInit {
 
   readonly current = computed<ShiftReport | undefined>(() => this.reports()[this.idx()]);
   readonly canClose = computed(() => (this.info()?.canClose ?? false));
-  /** El turno mostrado es el turno abierto del usuario actual. */
-  isCurrentOpen(): boolean {
-    const r = this.current();
-    const open = this.info()?.shift;
-    return !!r && !!open && r.id === open.id && r.status === 'OPEN';
-  }
+  /** Turno ABIERTO del usuario actual (fuente: /cleaning/shift), independiente del turno que se esté mirando. */
+  readonly myShift = computed(() => this.info()?.shift ?? null);
+  /** Reporte del turno abierto del usuario (puede no estar en la lista si es muy antiguo). */
+  readonly openReport = computed<ShiftReport | undefined>(() => {
+    const id = this.myShift()?.id;
+    return id ? this.reports().find((x) => x.id === id) : undefined;
+  });
+  /**
+   * "A Lavandería" depende SOLO del turno abierto del usuario, no del turno que se navega.
+   * Antes exigía que el turno mostrado fuera el abierto (y usaba su laundrySent), así que al
+   * mirar otro turno —o si el reporte del turno abierto no venía en la lista— el botón quedaba
+   * deshabilitado sin explicación y el personal no podía cerrar.
+   */
+  readonly canSendLaundry = computed(() => {
+    const s = this.myShift();
+    return !!s && !s.laundrySent && !this.busy();
+  });
+  readonly laundryHint = computed<string | null>(() => {
+    const s = this.myShift();
+    if (!this.info()) return null;
+    if (!s) return 'No tienes un turno abierto: inicia tu turno para enviar ropa a lavandería.';
+    if (s.laundrySent) return 'La ropa de tu turno ya fue enviada a lavandería.';
+    return null;
+  });
 
   ngOnInit(): void { this.reload(); }
 
@@ -286,7 +309,13 @@ export class TurnoLimpiezaComponent implements OnInit {
     });
   }
 
-  openLaundry(): void { this.laundryVisible = true; }
+  openLaundry(): void {
+    // El resumen del lote se arma con el turno mostrado: se salta al turno abierto del usuario.
+    const id = this.myShift()?.id;
+    const i = id ? this.reports().findIndex((x) => x.id === id) : -1;
+    if (i >= 0) this.idx.set(i);
+    this.laundryVisible = true;
+  }
 
   confirmLaundry(): void {
     this.busy.set(true);
