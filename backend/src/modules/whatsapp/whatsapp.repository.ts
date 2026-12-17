@@ -4,7 +4,7 @@ import { prisma } from '../../config/prisma';
 export const whatsappRepository = {
   // ── Instances ──
   listInstances(branchId: string) {
-    return prisma.whatsAppInstance.findMany({ where: { branchId }, orderBy: { name: 'asc' } });
+    return prisma.whatsAppInstance.findMany({ where: { branchId }, orderBy: { createdAt: 'asc' } });
   },
   findInstance(id: string) {
     return prisma.whatsAppInstance.findUnique({ where: { id } });
@@ -36,11 +36,15 @@ export const whatsappRepository = {
     return prisma.messageTemplate.delete({ where: { id } });
   },
 
-  // ── Logs ──
-  listLogs(branchId: string, take: number) {
-    return prisma.messageLog.findMany({ where: { branchId }, orderBy: { createdAt: 'desc' }, take });
+  // ── Notify config (teléfono del admin, R5) ──
+  getSetting(branchId: string, key: string) {
+    return prisma.setting.findUnique({ where: { branchId_key: { branchId, key } } });
   },
-  createLog(data: Prisma.MessageLogUncheckedCreateInput) {
-    return prisma.messageLog.create({ data });
+  upsertSetting(branchId: string, key: string, value: string) {
+    return prisma.setting.upsert({
+      where: { branchId_key: { branchId, key } },
+      update: { value },
+      create: { branchId, key, value },
+    });
   },
 };

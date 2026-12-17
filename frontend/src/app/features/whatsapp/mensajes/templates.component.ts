@@ -11,7 +11,7 @@ import { TableModule } from 'primeng/table';
 import { TagModule } from 'primeng/tag';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { AuthService } from '../../../core/auth/auth.service';
-import { WhatsappApiService, TEMPLATE_VARIABLES, type MessageLog, type MessageTemplate } from '../services/whatsapp-api.service';
+import { WhatsappApiService, TEMPLATE_VARIABLES, type WaMessage, type MessageTemplate } from '../services/whatsapp-api.service';
 
 interface Form {
   id?: string;
@@ -68,7 +68,7 @@ interface Form {
         <ng-template pTemplate="body" let-r>
           <tr>
             <td class="muted">{{ r.createdAt | date: 'dd/MM/yy HH:mm' }}</td>
-            <td>{{ r.to }}</td>
+            <td>{{ r.toPhone }}</td>
             <td class="muted">{{ r.body }}</td>
             <td><p-tag [value]="r.status === 'SENT' ? 'Enviado' : 'Fallido'" [severity]="r.status === 'SENT' ? 'success' : 'danger'" /></td>
           </tr>
@@ -125,7 +125,7 @@ export class WaTemplatesComponent implements OnInit {
   private readonly confirm = inject(ConfirmationService);
 
   readonly items = signal<MessageTemplate[]>([]);
-  readonly logs = signal<MessageLog[]>([]);
+  readonly logs = signal<WaMessage[]>([]);
   readonly loading = signal(false);
   readonly saving = signal(false);
   readonly vars = TEMPLATE_VARIABLES;
@@ -146,9 +146,9 @@ export class WaTemplatesComponent implements OnInit {
   adminPhone = '';
   readonly savingNotify = signal(false);
 
-  readonly canCreate = this.auth.can('whatsapp', 'create');
-  readonly canEdit = this.auth.can('whatsapp', 'edit');
-  readonly canDelete = this.auth.can('whatsapp', 'delete');
+  readonly canCreate = this.auth.can('whatsappadmin', 'create');
+  readonly canEdit = this.auth.can('whatsappadmin', 'edit');
+  readonly canDelete = this.auth.can('whatsappadmin', 'delete');
 
   ngOnInit(): void {
     this.reload();

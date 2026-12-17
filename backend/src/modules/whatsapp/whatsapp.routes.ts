@@ -2,30 +2,39 @@ import { Router } from 'express';
 import { asyncHandler } from '../../shared/async-handler';
 import { authenticate } from '../../middlewares/auth.middleware';
 import { tenant } from '../../middlewares/tenant.middleware';
-import { requirePermission } from '../../middlewares/rbac.middleware';
-import { whatsappController } from './whatsapp.controller';
+import { requireAnyPermission, requirePermission } from '../../middlewares/rbac.middleware';
+import { whatsappController as c } from './whatsapp.controller';
 
 export const whatsappRouter = Router();
 
 whatsappRouter.use(authenticate(), tenant());
 
-// Instances
-whatsappRouter.get('/whatsapp/instances', requirePermission('whatsapp', 'view'), asyncHandler(whatsappController.listInstances));
-whatsappRouter.post('/whatsapp/instances', requirePermission('whatsapp', 'create'), asyncHandler(whatsappController.createInstance));
-whatsappRouter.put('/whatsapp/instances/:id', requirePermission('whatsapp', 'edit'), asyncHandler(whatsappController.updateInstance));
-whatsappRouter.post('/whatsapp/instances/:id/toggle', requirePermission('whatsapp', 'edit'), asyncHandler(whatsappController.toggleInstance));
-whatsappRouter.delete('/whatsapp/instances/:id', requirePermission('whatsapp', 'delete'), asyncHandler(whatsappController.removeInstance));
+// Instancias (administración: whatsappadmin)
+whatsappRouter.get('/whatsapp/providers', requirePermission('whatsappadmin', 'view'), asyncHandler(c.providers));
+whatsappRouter.get('/whatsapp/instances', requirePermission('whatsappadmin', 'view'), asyncHandler(c.listInstances));
+whatsappRouter.get('/whatsapp/instances/:id', requirePermission('whatsappadmin', 'view'), asyncHandler(c.getInstance));
+whatsappRouter.post('/whatsapp/instances', requirePermission('whatsappadmin', 'create'), asyncHandler(c.createInstance));
+whatsappRouter.put('/whatsapp/instances/:id', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.updateInstance));
+whatsappRouter.post('/whatsapp/instances/:id/link', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.linkInstance));
+whatsappRouter.post('/whatsapp/instances/:id/simulate-link', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.simulateLink));
+whatsappRouter.post('/whatsapp/instances/:id/refresh', requirePermission('whatsappadmin', 'view'), asyncHandler(c.refreshInstance));
+whatsappRouter.post('/whatsapp/instances/:id/reconnect', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.reconnectInstance));
+whatsappRouter.post('/whatsapp/instances/:id/disconnect', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.disconnectInstance));
+whatsappRouter.post('/whatsapp/instances/:id/active', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.setActive));
+whatsappRouter.post('/whatsapp/instances/:id/test', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.sendTest));
+whatsappRouter.delete('/whatsapp/instances/:id', requirePermission('whatsappadmin', 'delete'), asyncHandler(c.removeInstance));
 
-// Templates
-whatsappRouter.get('/whatsapp/templates', requirePermission('whatsapp', 'view'), asyncHandler(whatsappController.listTemplates));
-whatsappRouter.post('/whatsapp/templates', requirePermission('whatsapp', 'create'), asyncHandler(whatsappController.createTemplate));
-whatsappRouter.put('/whatsapp/templates/:id', requirePermission('whatsapp', 'edit'), asyncHandler(whatsappController.updateTemplate));
-whatsappRouter.delete('/whatsapp/templates/:id', requirePermission('whatsapp', 'delete'), asyncHandler(whatsappController.removeTemplate));
+// Plantillas: las usa recepción (whatsapp:view); las administra whatsappadmin.
+whatsappRouter.get('/whatsapp/templates', requireAnyPermission(['whatsapp', 'view'], ['whatsappadmin', 'view']), asyncHandler(c.listTemplates));
+whatsappRouter.post('/whatsapp/templates', requirePermission('whatsappadmin', 'create'), asyncHandler(c.createTemplate));
+whatsappRouter.put('/whatsapp/templates/:id', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.updateTemplate));
+whatsappRouter.delete('/whatsapp/templates/:id', requirePermission('whatsappadmin', 'delete'), asyncHandler(c.removeTemplate));
 
-// Send / Logs
-whatsappRouter.post('/whatsapp/send', requirePermission('whatsapp', 'create'), asyncHandler(whatsappController.send));
-whatsappRouter.get('/whatsapp/logs', requirePermission('whatsapp', 'view'), asyncHandler(whatsappController.listLogs));
+// Envío manual / historial / reintento
+whatsappRouter.post('/whatsapp/send', requirePermission('whatsapp', 'create'), asyncHandler(c.send));
+whatsappRouter.get('/whatsapp/logs', requirePermission('whatsappadmin', 'view'), asyncHandler(c.listLogs));
+whatsappRouter.post('/whatsapp/messages/:id/retry', requirePermission('whatsapp', 'approve'), asyncHandler(c.retryMessage));
 
-// Notify config (admin phone for request alerts, R5)
-whatsappRouter.get('/whatsapp/notify-config', requirePermission('whatsapp', 'view'), asyncHandler(whatsappController.getNotifyConfig));
-whatsappRouter.put('/whatsapp/notify-config', requirePermission('whatsapp', 'edit'), asyncHandler(whatsappController.setNotifyConfig));
+// Teléfono del admin para avisos de solicitudes (R5)
+whatsappRouter.get('/whatsapp/notify-config', requirePermission('whatsappadmin', 'view'), asyncHandler(c.getNotifyConfig));
+whatsappRouter.put('/whatsapp/notify-config', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.setNotifyConfig));

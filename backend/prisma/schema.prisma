@@ -13,87 +13,87 @@ datasource db {
 
 /// Sucursal (tenant). Toda entidad operativa se relaciona con una Branch.
 model Branch {
-  id         String   @id @default(uuid())
-  name       String // nombre comercial
-  address    String?
-  taxId      String? // RUC / identificación fiscal
-  legalName  String? // razón social
-  phone      String? // legado (migrado a landline)
-  landline   String? // teléfono fijo
-  mobile     String? // celular
-  whatsapp   String? // número de WhatsApp
-  whatsappSameAsMobile Boolean @default(false) // WhatsApp = mismo número del celular
-  email      String?
-  website    String? // sitio web
-  facebook   String?
-  instagram  String?
-  tiktok     String?
-  mapsUrl    String?  @db.NVarChar(Max) // enlace de Google Maps (puede ser largo)
-  logoUrl    String?  @db.NVarChar(Max) // logo subido como data URL
-  currency   String   @default("PEN")
-  cutoffHour Int      @default(0) // hora de corte de turno (0-23)
+  id                   String   @id @default(uuid())
+  name                 String // nombre comercial
+  address              String?
+  taxId                String? // RUC / identificación fiscal
+  legalName            String? // razón social
+  phone                String? // legado (migrado a landline)
+  landline             String? // teléfono fijo
+  mobile               String? // celular
+  whatsapp             String? // número de WhatsApp
+  whatsappSameAsMobile Boolean  @default(false) // WhatsApp = mismo número del celular
+  email                String?
+  website              String? // sitio web
+  facebook             String?
+  instagram            String?
+  tiktok               String?
+  mapsUrl              String?  @db.NVarChar(Max) // enlace de Google Maps (puede ser largo)
+  logoUrl              String?  @db.NVarChar(Max) // logo subido como data URL
+  currency             String   @default("PEN")
+  cutoffHour           Int      @default(0) // hora de corte de turno (0-23)
   // Administrador presente: ON = cierre de caja con cuadre detallado; OFF = cierre ciego (recepción entrega a ciegas).
-  adminPresent Boolean @default(true)
-  status     String   @default("active") // active | inactive
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  adminPresent         Boolean  @default(true)
+  status               String   @default("active") // active | inactive
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
-  users          UserBranch[]
-  roomTypes      RoomType[]
-  roomAttributes RoomAttribute[]
-  clientTiers    ClientTier[]
-  rates          Rate[]
-  customRates    CustomRate[]
-  settings       Setting[]
-  cashReconciliations CashReconciliation[]
-  cashInterventions   CashIntervention[]
-  areas          Area[]
-  inventoryCategories InventoryCategory[]
-  items          Item[]
-  serviceCategories ServiceCategory[]
-  serviceGroups     ServiceGroup[]
-  serviceConcepts   ServiceConcept[]
-  schedules      Schedule[]
-  roleShifts     RoleShift[]
-  shiftLogs      ShiftLog[]
-  rooms          Room[]
-  stays          Stay[]
-  reservations   Reservation[]
-  observations   Observation[]
-  conciergeRequests ConciergeRequest[]
-  warehouses     Warehouse[]
-  products       Product[]
-  cashSessions   CashSession[]
-  sales          Sale[]
-  folioSeries    FolioSeries[]
-  invoices       Invoice[]
-  masterFolios   MasterFolio[]
-  creditDebitNotes CreditDebitNote[]
-  inventoryMovements InventoryMovement[]
-  suppliers        Supplier[]
-  purchaseInvoices PurchaseInvoice[]
-  checklistItems   ChecklistItem[]
-  housekeepingTasks HousekeepingTask[]
-  maintenances     Maintenance[]
-  revisions        Revision[]
-  laundryMachines  LaundryMachine[]
-  laundryTasks     LaundryTask[]
-  biometricDevices BiometricDevice[]
-  whatsappInstances WhatsAppInstance[]
-  messageTemplates MessageTemplate[]
-  messageLogs      MessageLog[]
-  reminders        Reminder[]
-  wifiCredentials  WifiCredential[]
-  linenItems       LinenItem[]
-  linenStocks      LinenStock[]
-  linenWriteoffs   LinenWriteoff[]
-  linenRegularizations LinenRegularization[]
-  linenMovements   LinenMovement[]
-  cleaningShifts   CleaningShift[]
-  roomSupplies     RoomSupply[]
-  productRequests  ProductRequest[]
-  stockWriteOffs   StockWriteOff[]
-  printJobs        PrintJob[]
+  users                  UserBranch[]
+  roomTypes              RoomType[]
+  roomAttributes         RoomAttribute[]
+  clientTiers            ClientTier[]
+  rates                  Rate[]
+  customRates            CustomRate[]
+  settings               Setting[]
+  cashReconciliations    CashReconciliation[]
+  cashInterventions      CashIntervention[]
+  areas                  Area[]
+  inventoryCategories    InventoryCategory[]
+  items                  Item[]
+  serviceCategories      ServiceCategory[]
+  serviceGroups          ServiceGroup[]
+  serviceConcepts        ServiceConcept[]
+  schedules              Schedule[]
+  roleShifts             RoleShift[]
+  shiftLogs              ShiftLog[]
+  rooms                  Room[]
+  stays                  Stay[]
+  reservations           Reservation[]
+  observations           Observation[]
+  conciergeRequests      ConciergeRequest[]
+  warehouses             Warehouse[]
+  products               Product[]
+  cashSessions           CashSession[]
+  sales                  Sale[]
+  folioSeries            FolioSeries[]
+  invoices               Invoice[]
+  masterFolios           MasterFolio[]
+  creditDebitNotes       CreditDebitNote[]
+  inventoryMovements     InventoryMovement[]
+  suppliers              Supplier[]
+  purchaseInvoices       PurchaseInvoice[]
+  checklistItems         ChecklistItem[]
+  housekeepingTasks      HousekeepingTask[]
+  maintenances           Maintenance[]
+  revisions              Revision[]
+  laundryMachines        LaundryMachine[]
+  laundryTasks           LaundryTask[]
+  biometricDevices       BiometricDevice[]
+  whatsappInstances      WhatsAppInstance[]
+  messageTemplates       MessageTemplate[]
+  messageLogs            MessageLog[]
+  reminders              Reminder[]
+  wifiCredentials        WifiCredential[]
+  linenItems             LinenItem[]
+  linenStocks            LinenStock[]
+  linenWriteoffs         LinenWriteoff[]
+  linenRegularizations   LinenRegularization[]
+  linenMovements         LinenMovement[]
+  cleaningShifts         CleaningShift[]
+  roomSupplies           RoomSupply[]
+  productRequests        ProductRequest[]
+  stockWriteOffs         StockWriteOff[]
+  printJobs              PrintJob[]
   roomTypeDotaciones     RoomTypeDotacion[]
   roomInventories        RoomInventory[]
   roomInventoryMovements RoomInventoryMovement[]
@@ -104,20 +104,20 @@ model Branch {
 
 /// Usuario del sistema. Pertenece a un rol y opera una o varias sucursales.
 model User {
-  id           String   @id @default(uuid())
-  name         String
-  email        String   @unique
-  phone        String? // teléfono de contacto (perfil)
-  passwordHash String
-  status       String   @default("active") // active | inactive
+  id                 String   @id @default(uuid())
+  name               String
+  email              String   @unique
+  phone              String? // teléfono de contacto (perfil)
+  passwordHash       String
+  status             String   @default("active") // active | inactive
   // Fuerza el cambio de contraseña en el próximo ingreso (p. ej. tras un restablecimiento administrativo).
-  mustChangePassword Boolean @default(false)
+  mustChangePassword Boolean  @default(false)
   // Contraseña cifrada (reversible) para la visualización administrativa del cargo máximo.
   // Se captura al crear/asignar/cambiar la clave; las anteriores a esta función quedan en null.
-  passwordEnc  String? @db.NVarChar(Max)
-  roleId       String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  passwordEnc        String?  @db.NVarChar(Max)
+  roleId             String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   role          Role           @relation(fields: [roleId], references: [id])
   branches      UserBranch[]
@@ -224,19 +224,19 @@ model Setting {
 
 /// Tipo de habitación (por sucursal). Agrupa atributos y tarifas.
 model RoomType {
-  id          String   @id @default(uuid())
-  branchId    String
-  name        String
-  description String?
-  capacity    Int      @default(2)
-  basePrice   Decimal? @db.Decimal(10, 2)
+  id             String   @id @default(uuid())
+  branchId       String
+  name           String
+  description    String?
+  capacity       Int      @default(2)
+  basePrice      Decimal? @db.Decimal(10, 2)
   extraHourPrice Decimal? @db.Decimal(10, 2) // tarifa por hora adicional (Tiempo Extra)
-  status      String   @default("active")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  status         String   @default("active")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  branch      Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  attributes  RoomTypeAttribute[]
+  branch       Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  attributes   RoomTypeAttribute[]
   rates        Rate[]
   customRates  CustomRate[]
   rooms        Room[]
@@ -297,17 +297,17 @@ model ClientTier {
 
 /// Cliente / huésped. GLOBAL: compartido entre sucursales.
 model Guest {
-  id             String   @id @default(uuid())
-  documentType   String   @default("DNI") // DNI | RUC | PASAPORTE | CE | DNI_EXT
-  documentNumber String
-  firstName      String
-  lastName       String?
-  phone          String?
-  email          String?
-  nationality    String? // nacionalidad (extranjeros)
-  documentPhotoUrl String? @db.NVarChar(Max) // foto del documento físico (extranjeros)
-  notes          String?
-  status         String   @default("active")
+  id                  String    @id @default(uuid())
+  documentType        String    @default("DNI") // DNI | RUC | PASAPORTE | CE | DNI_EXT
+  documentNumber      String
+  firstName           String
+  lastName            String?
+  phone               String?
+  email               String?
+  nationality         String? // nacionalidad (extranjeros)
+  documentPhotoUrl    String?   @db.NVarChar(Max) // foto del documento físico (extranjeros)
+  notes               String?
+  status              String    @default("active")
   // Lista Negra: cliente con acceso prohibido. Agregar = recepción/admin; quitar = solo admin.
   blacklisted         Boolean   @default(false)
   blacklistReason     String?
@@ -316,8 +316,8 @@ model Guest {
   // Modo de la lista negra por cliente: AVISO = solo alerta en el check-in (no bloquea);
   // BLOQUEO = impide el check-in por completo. Configurable por administración.
   blacklistMode       String    @default("AVISO") // AVISO | BLOQUEO
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   stays           Stay[]
   additionalStays StayGuest[]
@@ -385,9 +385,9 @@ model Rate {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  roomType RoomType @relation(fields: [roomTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  stays    Stay[]
+  branch           Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  roomType         RoomType              @relation(fields: [roomTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  stays            Stay[]
   includedServices RateIncludedService[]
 
   // La unicidad incluye la etiqueta: una misma duración (p. ej. pernoctación = 1440)
@@ -428,29 +428,29 @@ model RateIncludedService {
 /// Beneficio de tarifa CONGELADO en una estadía al contratarla (snapshot de condiciones). Editar la
 /// tarifa luego no modifica esto. disponible = includedQty − pendingQty − deliveredQty.
 model StayBenefit {
-  id           String   @id @default(uuid())
+  id           String    @id @default(uuid())
   branchId     String
   stayId       String
   rateId       String? // tarifa de origen (trazabilidad; snapshot)
   conceptId    String
   serviceName  String // nombre del servicio congelado
-  includedQty  Int      @default(0)
-  pendingQty   Int      @default(0) // solicitudes pendientes vigentes (reservas no entregadas)
-  deliveredQty Int      @default(0) // entregadas/consumidas
+  includedQty  Int       @default(0)
+  pendingQty   Int       @default(0) // solicitudes pendientes vigentes (reservas no entregadas)
+  deliveredQty Int       @default(0) // entregadas/consumidas
   periodStart  DateTime // vigencia del beneficio (hora del hospedaje, America/Lima)
   periodEnd    DateTime
   scheduleFrom String?
   scheduleTo   String?
-  place        String   @default("BOTH")
-  assignment   String   @default("PER_ROOM")
-  frequency    String   @default("PER_STAY")
-  period       Int      @default(1) // 1 = check-in; +1 por cada renovación (no mezclar períodos)
-  status       String   @default("ACTIVE") // ACTIVE | EXPIRED | CANCELLED
-  unusedQty    Int      @default(0) // unidades disponibles no utilizadas al vencer (NO UTILIZADAS)
+  place        String    @default("BOTH")
+  assignment   String    @default("PER_ROOM")
+  frequency    String    @default("PER_STAY")
+  period       Int       @default(1) // 1 = check-in; +1 por cada renovación (no mezclar períodos)
+  status       String    @default("ACTIVE") // ACTIVE | EXPIRED | CANCELLED
+  unusedQty    Int       @default(0) // unidades disponibles no utilizadas al vencer (NO UTILIZADAS)
   expiredAt    DateTime? // marca de vencimiento (se registra una sola vez)
   saleId       String? // venta que originó el beneficio (renovación): al anularla se cancelan los no usados
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   stay Stay @relation(fields: [stayId], references: [id], onDelete: Cascade)
 
@@ -522,17 +522,17 @@ model CustomRate {
 
 /// Área operativa / física (por sucursal). Usada por inventario y limpieza.
 model Area {
-  id            String   @id @default(uuid())
-  branchId      String
-  name          String
-  description   String?
-  type          String   @default("LIMPIEZA") // LIMPIEZA | RECEPCION | LAVANDERIA | ROPA | AMENITIES
-  managesSubwarehouses Boolean @default(false)
-  managesFloors Boolean  @default(false)
-  warehouseId   String?
-  status        String   @default("active")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                   String   @id @default(uuid())
+  branchId             String
+  name                 String
+  description          String?
+  type                 String   @default("LIMPIEZA") // LIMPIEZA | RECEPCION | LAVANDERIA | ROPA | AMENITIES
+  managesSubwarehouses Boolean  @default(false)
+  managesFloors        Boolean  @default(false)
+  warehouseId          String?
+  status               String   @default("active")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
   branch        Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   warehouse     Warehouse?     @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -555,7 +555,7 @@ model SubWarehouse {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  area  Area               @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  area  Area                @relation(fields: [areaId], references: [id], onDelete: Cascade)
   rooms SubWarehouseRoom[]
   stock SubWarehouseStock[]
 
@@ -607,9 +607,9 @@ model InventoryCategory {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  branch   Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  products Product[]
-  sizes    CategorySize[]
+  branch          Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  products        Product[]
+  sizes           CategorySize[]
   serviceConcepts ServiceConcept[]
 
   @@index([branchId])
@@ -652,17 +652,17 @@ model Item {
 // Tipo es fijo (SERVICIO | PENALIDAD), no es tabla. Cada nivel configurable lleva su propio
 // status y sortOrder; el borrado solo procede sin descendientes (se valida en el service).
 model ServiceCategory {
-  id          String   @id @default(uuid())
-  branchId    String
-  tipo        String // SERVICIO | PENALIDAD
-  name        String
-  description String?
-  sortOrder   Int      @default(0)
-  status      String   @default("active")
+  id              String   @id @default(uuid())
+  branchId        String
+  tipo            String // SERVICIO | PENALIDAD
+  name            String
+  description     String?
+  sortOrder       Int      @default(0)
+  status          String   @default("active")
   createdByUserId String?
   updatedByUserId String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   branch Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   groups ServiceGroup[]
@@ -671,17 +671,17 @@ model ServiceCategory {
 }
 
 model ServiceGroup {
-  id          String   @id @default(uuid())
-  branchId    String
-  categoryId  String
-  name        String
-  description String?
-  sortOrder   Int      @default(0)
-  status      String   @default("active")
+  id              String   @id @default(uuid())
+  branchId        String
+  categoryId      String
+  name            String
+  description     String?
+  sortOrder       Int      @default(0)
+  status          String   @default("active")
   createdByUserId String?
   updatedByUserId String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   branch   Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
   category ServiceCategory  @relation(fields: [categoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -692,31 +692,31 @@ model ServiceGroup {
 }
 
 model ServiceConcept {
-  id          String   @id @default(uuid())
-  branchId    String
-  groupId     String
-  code        String
-  name        String
-  description String?
-  price       Decimal  @default(0) @db.Decimal(10, 2) // precio de referencia (fuente única del alquiler)
-  unit        String   @default("UNIDAD") // UNIDAD | SERVICIO | KILOGRAMO
-  sortOrder   Int      @default(0)
-  status      String   @default("active")
-  allowCourtesy    Boolean @default(false) // solo servicios; no habilitar en penalidades
-  allowFreeAmount  Boolean @default(false)
-  attentionMode    String  @default("NONE") // NONE | LINEN_EXTRA (id estable; etiqueta "Entrega de adicionales por cleaning")
+  id                  String   @id @default(uuid())
+  branchId            String
+  groupId             String
+  code                String
+  name                String
+  description         String?
+  price               Decimal  @default(0) @db.Decimal(10, 2) // precio de referencia (fuente única del alquiler)
+  unit                String   @default("UNIDAD") // UNIDAD | SERVICIO | KILOGRAMO
+  sortOrder           Int      @default(0)
+  status              String   @default("active")
+  allowCourtesy       Boolean  @default(false) // solo servicios; no habilitar en penalidades
+  allowFreeAmount     Boolean  @default(false)
+  attentionMode       String   @default("NONE") // NONE | LINEN_EXTRA (id estable; etiqueta "Entrega de adicionales por cleaning")
   // Vinculación con inventario (solo LINEN_EXTRA): familia + tipo/grupo real + alcance.
   inventoryOrigin     String? // ROPA | AMENITY
   inventoryCategoryId String? // InventoryCategory.id (CLOTHING=tipo de prenda / AMENITY=grupo); null+AMENITY = "todos los amenities"
-  articleScope        String  @default("ALL") // ALL | SPECIFIC
-  linkNeedsReview     Boolean @default(false) // vínculo legado ambiguo marcado para revisión (no se sustituye solo)
-  productId        String? // LEGADO: artículo único vinculado antes del rework (ya no se usa para nuevos)
-  requiresDelivery Boolean @default(false)
-  requiresReturn   Boolean @default(false)
-  createdByUserId String?
-  updatedByUserId String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  articleScope        String   @default("ALL") // ALL | SPECIFIC
+  linkNeedsReview     Boolean  @default(false) // vínculo legado ambiguo marcado para revisión (no se sustituye solo)
+  productId           String? // LEGADO: artículo único vinculado antes del rework (ya no se usa para nuevos)
+  requiresDelivery    Boolean  @default(false)
+  requiresReturn      Boolean  @default(false)
+  createdByUserId     String?
+  updatedByUserId     String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   branch            Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
   group             ServiceGroup            @relation(fields: [groupId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -813,26 +813,26 @@ model ShiftLog {
 
 /// Habitación física. Estado conduce el mapa en tiempo real.
 model Room {
-  id         String   @id @default(uuid())
-  branchId   String
-  roomTypeId String
-  number     String
-  floor      String?
+  id              String   @id @default(uuid())
+  branchId        String
+  roomTypeId      String
+  number          String
+  floor           String?
   // Estados RIZZOS: DISPONIBLE | RESERVADA | OCUPADA | LIMPIEZA_SOLICITADA |
   // LIMPIEZA_EN_ESPERA | LIMPIEZA_EN_CURSO | REQUIERE_REPASO | MANTENIMIENTO
   // (se mantienen FREE/OCCUPIED/CLEANING/MAINTENANCE por compatibilidad)
-  status     String   @default("FREE")
-  blocked    Boolean  @default(false) // habitación crítica bloqueada hasta resolver mantenimiento
-  notes      String?
-  tower      String? // Torre/Bloque (para agrupar la cobertura de subalmacenes)
+  status          String   @default("FREE")
+  blocked         Boolean  @default(false) // habitación crítica bloqueada hasta resolver mantenimiento
+  notes           String?
+  tower           String? // Torre/Bloque (para agrupar la cobertura de subalmacenes)
   imageUrl        String?  @db.NVarChar(Max)
   frigobarEnabled Boolean  @default(false)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
-  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  roomType RoomType @relation(fields: [roomTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  stays    Stay[]
+  branch            Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  roomType          RoomType                @relation(fields: [roomTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  stays             Stay[]
   reservations      Reservation[]
   observations      Observation[]
   conciergeRequests ConciergeRequest[]
@@ -900,19 +900,19 @@ model RoomInventory {
 /// INITIAL | ROOM_LOAD | TRANSFER | LIMPIEZA_RETIRO | LIMPIEZA_REPO | LAUNDRY_OUT |
 /// LAUNDRY_IN | ADJUST_POS | ADJUST_NEG | DAMAGED | LOST | AMENITY_CONSUMO | EXTRA | RETURN
 model RoomInventoryMovement {
-  id            String   @id @default(uuid())
-  branchId      String
-  roomId        String?
-  type          String
-  articleKind   String   @default("LINEN_REUSABLE")
-  name          String
-  quantity      Int // positivo entra a la habitación, negativo sale
-  fromLocation  String? // origen (almacén/área) en texto
-  toLocation    String? // destino en texto
-  reference     String?
-  note          String?
+  id              String   @id @default(uuid())
+  branchId        String
+  roomId          String?
+  type            String
+  articleKind     String   @default("LINEN_REUSABLE")
+  name            String
+  quantity        Int // positivo entra a la habitación, negativo sale
+  fromLocation    String? // origen (almacén/área) en texto
+  toLocation      String? // destino en texto
+  reference       String?
+  note            String?
   createdByUserId String?
-  createdAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
 
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
   room   Room?  @relation(fields: [roomId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -943,42 +943,42 @@ model LinenLocationStock {
 
 /// Estancia: ocupación de una habitación por un huésped, con tarifa congelada.
 model Stay {
-  id                String    @id @default(uuid())
-  branchId          String
-  roomId            String
-  guestId           String
-  rateId            String?
-  tierId            String?
-  folioCode         String? // correlativo legible del folio de estancia (FE-00042); NULL en estancias previas
-  reservationId     String? // reserva que originó la estancia (trazabilidad reserva → folio)
-  status            String    @default("OPEN") // OPEN | CLOSED | CANCELLED
-  checkInAt         DateTime  @default(now())
-  plannedCheckoutAt DateTime
-  checkOutAt        DateTime?
-  closedByUserId    String? // colaborador que ejecutó el check-out (auditoría)
-  lateCharge        Decimal?  @db.Decimal(10, 2) // cargo por demora aplicado al cerrar (día hotelero)
-  durationMinutes   Int
-  priceAgreed       Decimal   @db.Decimal(10, 2)
-  adults            Int       @default(1)
-  children          Int       @default(0)
-  vehiclePlate      String? // placa del vehículo (búsqueda por placa)
-  balanceDue        Decimal?  @db.Decimal(10, 2) // adeudo / saldo pendiente
-  notes             String?
-  renewedAt         DateTime? // última renovación (OCUPADA - RENOVADA)
-  renewalCount      Int       @default(0)
-  cleaningRequested Boolean   @default(false) // limpieza de renovación pendiente (no libera la habitación)
-  renewalCleaningStatus String @default("NONE") // NONE | SOLICITADA | EN_CURSO (limpieza de renovación)
-  renewalCleaningStep   Int    @default(0) // progreso por pasos de la limpieza de renovación
-  renewalCleaningDone   Int    @default(0) // limpiezas de renovación completadas (progreso done/allowed)
-  renewalCleaningExpired Int   @default(0) // limpiezas vencidas (no solicitadas), marcadas al pasar su día (00:00)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                     String    @id @default(uuid())
+  branchId               String
+  roomId                 String
+  guestId                String
+  rateId                 String?
+  tierId                 String?
+  folioCode              String? // correlativo legible del folio de estancia (FE-00042); NULL en estancias previas
+  reservationId          String? // reserva que originó la estancia (trazabilidad reserva → folio)
+  status                 String    @default("OPEN") // OPEN | CLOSED | CANCELLED
+  checkInAt              DateTime  @default(now())
+  plannedCheckoutAt      DateTime
+  checkOutAt             DateTime?
+  closedByUserId         String? // colaborador que ejecutó el check-out (auditoría)
+  lateCharge             Decimal?  @db.Decimal(10, 2) // cargo por demora aplicado al cerrar (día hotelero)
+  durationMinutes        Int
+  priceAgreed            Decimal   @db.Decimal(10, 2)
+  adults                 Int       @default(1)
+  children               Int       @default(0)
+  vehiclePlate           String? // placa del vehículo (búsqueda por placa)
+  balanceDue             Decimal?  @db.Decimal(10, 2) // adeudo / saldo pendiente
+  notes                  String?
+  renewedAt              DateTime? // última renovación (OCUPADA - RENOVADA)
+  renewalCount           Int       @default(0)
+  cleaningRequested      Boolean   @default(false) // limpieza de renovación pendiente (no libera la habitación)
+  renewalCleaningStatus  String    @default("NONE") // NONE | SOLICITADA | EN_CURSO (limpieza de renovación)
+  renewalCleaningStep    Int       @default(0) // progreso por pasos de la limpieza de renovación
+  renewalCleaningDone    Int       @default(0) // limpiezas de renovación completadas (progreso done/allowed)
+  renewalCleaningExpired Int       @default(0) // limpiezas vencidas (no solicitadas), marcadas al pasar su día (00:00)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
-  branch           Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  room             Room        @relation(fields: [roomId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  guest            Guest       @relation(fields: [guestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  rate             Rate?       @relation(fields: [rateId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  tier             ClientTier? @relation(fields: [tierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  branch           Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  room             Room          @relation(fields: [roomId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  guest            Guest         @relation(fields: [guestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rate             Rate?         @relation(fields: [rateId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tier             ClientTier?   @relation(fields: [tierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   additionalGuests StayGuest[]
   benefits         StayBenefit[]
   renewals         StayRenewal[]
@@ -995,19 +995,19 @@ model Stay {
 /// SOLO las renovaciones válidas (no "salida − 1 día"). Al anular una, se marca CANCELLED y la salida
 /// de la estadía se recalcula = salida_original + Σ(addedMinutes de las ACTIVAS).
 model StayRenewal {
-  id            String   @id @default(uuid())
-  branchId      String
-  stayId        String
-  saleId        String? // venta de la renovación (al anularla se cancela esta StayRenewal)
-  mode          String   @default("NIGHTS") // NIGHTS | HOURS | CALENDAR
-  addedMinutes  Int // minutos que esta renovación añadió a la salida
-  prevCheckoutAt DateTime // salida ANTES de esta renovación (la mínima = salida original)
-  newCheckoutAt DateTime // salida RESULTANTE de esta renovación
-  status        String   @default("ACTIVE") // ACTIVE | CANCELLED
-  createdByUserId String?
+  id                String    @id @default(uuid())
+  branchId          String
+  stayId            String
+  saleId            String? // venta de la renovación (al anularla se cancela esta StayRenewal)
+  mode              String    @default("NIGHTS") // NIGHTS | HOURS | CALENDAR
+  addedMinutes      Int // minutos que esta renovación añadió a la salida
+  prevCheckoutAt    DateTime // salida ANTES de esta renovación (la mínima = salida original)
+  newCheckoutAt     DateTime // salida RESULTANTE de esta renovación
+  status            String    @default("ACTIVE") // ACTIVE | CANCELLED
+  createdByUserId   String?
   cancelledByUserId String?
-  cancelledAt   DateTime?
-  createdAt     DateTime @default(now())
+  cancelledAt       DateTime?
+  createdAt         DateTime  @default(now())
 
   stay Stay @relation(fields: [stayId], references: [id], onDelete: Cascade)
 
@@ -1036,58 +1036,58 @@ model StayGuest {
 
 /// Reserva por tipo de habitación (opcionalmente una habitación concreta).
 model Reservation {
-  id                String   @id @default(uuid())
-  branchId          String
-  code              String? // correlativo legible por sucursal (R-0001)
-  roomTypeId        String // tipo de la unidad principal (back-compat; detalle en ReservationRoom)
-  roomId            String?
-  guestId           String?
-  guestName         String? // si no hay Guest registrado aún
-  phone             String?
+  id                 String    @id @default(uuid())
+  branchId           String
+  code               String? // correlativo legible por sucursal (R-0001)
+  roomTypeId         String // tipo de la unidad principal (back-compat; detalle en ReservationRoom)
+  roomId             String?
+  guestId            String?
+  guestName          String? // si no hay Guest registrado aún
+  phone              String?
   // Cabecera enriquecida (ETAPA 2)
-  modalidad          String   @default("PERNOCTE") // HORAS | PERNOCTE
+  modalidad          String    @default("PERNOCTE") // HORAS | PERNOCTE
   expectedCheckInAt  DateTime
   expectedCheckOutAt DateTime?
-  durationMinutes    Int      @default(1440)
-  adults             Int      @default(1)
-  children           Int      @default(0)
-  status             String   @default("PENDING") // PENDING(tentativa) | CONFIRMED | CANCELLED | FULFILLED | EXPIRED(vencida) | NO_SHOW | IN_STAY
-  paymentStatus      String   @default("SIN_PAGO") // SIN_PAGO | PARCIAL | PAGADO
-  origin             String   @default("RECEPCION") // RECEPCION | WHATSAPP | TELEFONO_FIJO | CELULAR | WEB | OTA | OTRO
+  durationMinutes    Int       @default(1440)
+  adults             Int       @default(1)
+  children           Int       @default(0)
+  status             String    @default("PENDING") // PENDING(tentativa) | CONFIRMED | CANCELLED | FULFILLED | EXPIRED(vencida) | NO_SHOW | IN_STAY
+  paymentStatus      String    @default("SIN_PAGO") // SIN_PAGO | PARCIAL | PAGADO
+  origin             String    @default("RECEPCION") // RECEPCION | WHATSAPP | TELEFONO_FIJO | CELULAR | WEB | OTA | OTRO
   // Contacto
-  contactType     String  @default("PERSONA") // PERSONA | EMPRESA
-  contactDocType  String?
-  contactDocNumber String?
-  contactName     String?
-  contactPhone    String?
-  contactPhoneAlt String?
-  contactEmail    String?
+  contactType        String    @default("PERSONA") // PERSONA | EMPRESA
+  contactDocType     String?
+  contactDocNumber   String?
+  contactName        String?
+  contactPhone       String?
+  contactPhoneAlt    String?
+  contactEmail       String?
   // Montos
-  total   Decimal? @db.Decimal(10, 2)
-  paid    Decimal? @db.Decimal(10, 2)
-  balance Decimal? @db.Decimal(10, 2)
+  total              Decimal?  @db.Decimal(10, 2)
+  paid               Decimal?  @db.Decimal(10, 2)
+  balance            Decimal?  @db.Decimal(10, 2)
   // Condiciones
-  policyName        String?
-  policyVersion     String?
-  advanceRequired   Decimal?  @db.Decimal(10, 2)
-  tentativeDueAt    DateTime?
-  cancellationTerms String?
-  noShowTerms       String?
-  acceptance        String    @default("PENDIENTE") // PENDIENTE | REGISTRADA
-  acceptanceAt      DateTime?
+  policyName         String?
+  policyVersion      String?
+  advanceRequired    Decimal?  @db.Decimal(10, 2)
+  tentativeDueAt     DateTime?
+  cancellationTerms  String?
+  noShowTerms        String?
+  acceptance         String    @default("PENDIENTE") // PENDIENTE | REGISTRADA
+  acceptanceAt       DateTime?
   // Cochera
-  parkingRequired Boolean  @default(false)
-  parkingVehicles Int      @default(0)
-  parkingStatus   String   @default("SOLICITADA") // SOLICITADA | CONFIRMADA
-  parkingPrice    Decimal? @db.Decimal(10, 2)
-  parkingPlates   String? // CSV simple
+  parkingRequired    Boolean   @default(false)
+  parkingVehicles    Int       @default(0)
+  parkingStatus      String    @default("SOLICITADA") // SOLICITADA | CONFIRMADA
+  parkingPrice       Decimal?  @db.Decimal(10, 2)
+  parkingPlates      String? // CSV simple
   // Notas
-  internalNote String?
-  clientNote   String?
-  notes        String?
-  createdByUserId String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  internalNote       String?
+  clientNote         String?
+  notes              String?
+  createdByUserId    String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   roomType RoomType @relation(fields: [roomTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -1158,7 +1158,7 @@ model ReservationRoom {
   sortOrder     Int      @default(0)
   createdAt     DateTime @default(now())
 
-  reservation Reservation                 @relation(fields: [reservationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reservation Reservation                @relation(fields: [reservationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   attributes  ReservationRoomAttribute[]
   guests      ReservationGuest[]
 
@@ -1167,11 +1167,11 @@ model ReservationRoom {
 
 /// Atributo exigido (REQUISITO) o deseado (PREFERENCIA) de una unidad de reserva.
 model ReservationRoomAttribute {
-  id                String @id @default(uuid())
+  id                String  @id @default(uuid())
   reservationRoomId String
   attributeId       String?
   attributeName     String // snapshot
-  kind              String @default("REQUISITO") // REQUISITO | PREFERENCIA
+  kind              String  @default("REQUISITO") // REQUISITO | PREFERENCIA
 
   reservationRoom ReservationRoom @relation(fields: [reservationRoomId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -1197,22 +1197,22 @@ model ReservationGuest {
 
 /// Pago recibido a nivel de reserva (NO mueve caja todavía — eso es ETAPA 3).
 model ReservationPayment {
-  id            String   @id @default(uuid())
-  reservationId String
-  amount        Decimal  @db.Decimal(10, 2)
-  method        String
-  destination   String?
-  reference     String?
-  note          String?
-  kind          String   @default("RECIBIDO") // RECIBIDO | ANTICIPO_APLICADO
-  advanceId     String?
-  paidAt        DateTime @default(now())
+  id              String   @id @default(uuid())
+  reservationId   String
+  amount          Decimal  @db.Decimal(10, 2)
+  method          String
+  destination     String?
+  reference       String?
+  note            String?
+  kind            String   @default("RECIBIDO") // RECIBIDO | ANTICIPO_APLICADO
+  advanceId       String?
+  paidAt          DateTime @default(now())
   createdByUserId String?
   // ETAPA 3 · enlace a caja real: si hay turno abierto el pago genera un CashMovement IN y queda
   // conciliado; sin turno abierto se registra igual y queda "pendiente de conciliar" (conciliated=false).
-  cashMovementId String?
-  cashSessionId  String?
-  conciliated    Boolean @default(false)
+  cashMovementId  String?
+  cashSessionId   String?
+  conciliated     Boolean  @default(false)
 
   reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -1321,36 +1321,36 @@ model Warehouse {
 
 /// Producto vendible (por sucursal).
 model Product {
-  id         String   @id @default(uuid())
-  branchId   String
-  categoryId String?
-  name         String
-  sku          String?
-  barcode      String? // código de barras (EAN-13, etc.); único por sucursal vía índice filtrado UX_Product_branch_barcode (migración 20260910000000), null permitido
-  imageUrl     String?  @db.NVarChar(Max) // imagen del artículo (data URL o URL)
-  brand        String? // marca
-  reusable     Boolean  @default(false) // ¿es reutilizable?
-  productType  String   @default("PRODUCTO") // PRODUCTO | SERVICIO | AMENITY | INSUMO
-  unit         String   @default("NIU") // unidad SUNAT (NIU, ZZ, KGM, ...)
-  igvType      String   @default("GRAVADO") // GRAVADO | EXONERADO | INAFECTO
-  igvPercent   Decimal  @default(18) @db.Decimal(5, 2) // % de IGV
-  taxable      Boolean  @default(true) // ¿es tributable?
-  salePrice    Decimal  @db.Decimal(10, 2)
-  cost         Decimal? @db.Decimal(10, 2)
-  reorderPoint Int      @default(0) // stock mínimo en el almacén
-  receptionReorderPoint Int @default(0) // stock mínimo en el almacén de recepción
-  status       String   @default("active")
+  id                    String   @id @default(uuid())
+  branchId              String
+  categoryId            String?
+  name                  String
+  sku                   String?
+  barcode               String? // código de barras (EAN-13, etc.); único por sucursal vía índice filtrado UX_Product_branch_barcode (migración 20260910000000), null permitido
+  imageUrl              String?  @db.NVarChar(Max) // imagen del artículo (data URL o URL)
+  brand                 String? // marca
+  reusable              Boolean  @default(false) // ¿es reutilizable?
+  productType           String   @default("PRODUCTO") // PRODUCTO | SERVICIO | AMENITY | INSUMO
+  unit                  String   @default("NIU") // unidad SUNAT (NIU, ZZ, KGM, ...)
+  igvType               String   @default("GRAVADO") // GRAVADO | EXONERADO | INAFECTO
+  igvPercent            Decimal  @default(18) @db.Decimal(5, 2) // % de IGV
+  taxable               Boolean  @default(true) // ¿es tributable?
+  salePrice             Decimal  @db.Decimal(10, 2)
+  cost                  Decimal? @db.Decimal(10, 2)
+  reorderPoint          Int      @default(0) // stock mínimo en el almacén
+  receptionReorderPoint Int      @default(0) // stock mínimo en el almacén de recepción
+  status                String   @default("active")
   // Uso del producto (independiente de "activo"). Recepción: stock + venta en Recepción.
   // Frigobar: Productos Limpieza + dotación/reposición de frigobar. Un producto puede tener ambos.
-  receptionEnabled Boolean @default(false)
-  frigobarEnabled  Boolean @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  receptionEnabled      Boolean  @default(false)
+  frigobarEnabled       Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
-  branch   Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  category InventoryCategory? @relation(fields: [categoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  stock    Stock[]
-  barcodes ProductBarcode[] // un producto puede tener varios códigos de barras (sabores/presentaciones)
+  branch          Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  category        InventoryCategory? @relation(fields: [categoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  stock           Stock[]
+  barcodes        ProductBarcode[] // un producto puede tener varios códigos de barras (sabores/presentaciones)
   serviceConcepts ServiceConcept[] // conceptos de servicio (ropa adicional) vinculados a este artículo
 
   @@index([branchId])
@@ -1387,29 +1387,29 @@ model Stock {
 
 /// Turno de caja. Las ventas/pagos se ligan al turno abierto.
 model CashSession {
-  id             String    @id @default(uuid())
-  branchId       String
-  number         Int? // correlativo visible por sucursal ("Caja #534")
-  openedByUserId String
-  closedByUserId String? // usuario que cerró el turno
-  status         String    @default("OPEN") // OPEN | CLOSED
-  openingAmount  Decimal   @db.Decimal(10, 2)
-  closingAmount  Decimal?  @db.Decimal(10, 2)
-  expectedAmount Decimal?  @db.Decimal(10, 2)
+  id                   String    @id @default(uuid())
+  branchId             String
+  number               Int? // correlativo visible por sucursal ("Caja #534")
+  openedByUserId       String
+  closedByUserId       String? // usuario que cerró el turno
+  status               String    @default("OPEN") // OPEN | CLOSED
+  openingAmount        Decimal   @db.Decimal(10, 2)
+  closingAmount        Decimal?  @db.Decimal(10, 2)
+  expectedAmount       Decimal?  @db.Decimal(10, 2)
   roomsAvailableAtOpen Int? // fotografía: habitaciones disponibles al abrir el turno (histórico)
-  closingDenominations String? @db.NVarChar(Max) // JSON del conteo por denominaciones al cerrar (reimpresión del ticket ciego)
-  workShiftId    String? // turno (WorkShift) al que pertenece la caja (USUARIO → TURNO → CAJA)
-  pettyCashLeft  Decimal?  @db.Decimal(10, 2) // caja chica realmente declarada al cierre (editable, puede diferir de la base)
+  closingDenominations String?   @db.NVarChar(Max) // JSON del conteo por denominaciones al cerrar (reimpresión del ticket ciego)
+  workShiftId          String? // turno (WorkShift) al que pertenece la caja (USUARIO → TURNO → CAJA)
+  pettyCashLeft        Decimal?  @db.Decimal(10, 2) // caja chica realmente declarada al cierre (editable, puede diferir de la base)
   // Estado de AUDITORÍA administrativa (independiente del estado operativo `status`).
-  auditStatus      String    @default("PENDIENTE") // PENDIENTE | EN_PROCESO | OBSERVADA | AUDITADA
-  auditedByUserId  String?   // quién realizó/cerró la auditoría
-  auditedAt        DateTime? // cuándo se auditó/observó por última vez
-  auditObservation String?   @db.NVarChar(Max) // observación administrativa (si quedó Observada)
-  notes          String?
-  openedAt       DateTime  @default(now())
-  closedAt       DateTime?
+  auditStatus          String    @default("PENDIENTE") // PENDIENTE | EN_PROCESO | OBSERVADA | AUDITADA
+  auditedByUserId      String? // quién realizó/cerró la auditoría
+  auditedAt            DateTime? // cuándo se auditó/observó por última vez
+  auditObservation     String?   @db.NVarChar(Max) // observación administrativa (si quedó Observada)
+  notes                String?
+  openedAt             DateTime  @default(now())
+  closedAt             DateTime?
 
-  branch    Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  branch    Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
   sales     Sale[]
   movements CashMovement[]
 
@@ -1419,26 +1419,26 @@ model CashSession {
 
 /// Movimiento manual de caja (ingreso/egreso en efectivo) dentro de un turno.
 model CashMovement {
-  id              String   @id @default(uuid())
-  cashSessionId   String
-  branchId        String
-  type            String // IN | OUT
-  amount          Decimal  @db.Decimal(10, 2)
-  concept         String
-  method          String? // CASH | CARD | TRANSFER | YAPE | PLIN | WALLET (null = efectivo)
-  reference       String? // N° de comprobante / referencia
-  note            String? // observación
-  category        String? // MOVEMENT | EXTRAORDINARY (null = MOVEMENT)
-  voided          Boolean  @default(false) // soft-anular: se conserva el registro; excluido de los totales
-  voidedAt        DateTime?
-  voidedByUserId  String?
-  voidReason      String?
-  createdByUserId String?
-  createdAt       DateTime @default(now())
+  id               String    @id @default(uuid())
+  cashSessionId    String
+  branchId         String
+  type             String // IN | OUT
+  amount           Decimal   @db.Decimal(10, 2)
+  concept          String
+  method           String? // CASH | CARD | TRANSFER | YAPE | PLIN | WALLET (null = efectivo)
+  reference        String? // N° de comprobante / referencia
+  note             String? // observación
+  category         String? // MOVEMENT | EXTRAORDINARY (null = MOVEMENT)
+  voided           Boolean   @default(false) // soft-anular: se conserva el registro; excluido de los totales
+  voidedAt         DateTime?
+  voidedByUserId   String?
+  voidReason       String?
+  createdByUserId  String?
+  createdAt        DateTime  @default(now())
   // Auditoría de medios virtuales: un INGRESO por Yape/Plin/etc. también se concilia por código.
-  verifyState     String? // PENDIENTE | VERIFICADO | EN_REVISION | NO_EXISTE (SIN_CODIGO se deriva sin reference)
+  verifyState      String? // PENDIENTE | VERIFICADO | EN_REVISION | NO_EXISTE (SIN_CODIGO se deriva sin reference)
   verifiedByUserId String?
-  verifiedAt      DateTime?
+  verifiedAt       DateTime?
 
   session CashSession @relation(fields: [cashSessionId], references: [id], onDelete: Cascade)
 
@@ -1469,24 +1469,24 @@ model FolioSeries {
 
 /// Comprobante electrónico (Boleta/Factura) emitido a partir de una venta.
 model Invoice {
-  id             String   @id @default(uuid())
-  branchId       String
-  saleId         String?
-  type           String // BOLETA | FACTURA
-  series         String
-  number         Int
-  customerDoc    String?
-  customerName   String
+  id              String   @id @default(uuid())
+  branchId        String
+  saleId          String?
+  type            String // BOLETA | FACTURA
+  series          String
+  number          Int
+  customerDoc     String?
+  customerName    String
   customerAddress String? // dirección del cliente (opcional)
-  subtotal       Decimal  @db.Decimal(10, 2) // base imponible
-  taxAmount      Decimal  @db.Decimal(10, 2) // IGV
-  total          Decimal  @db.Decimal(10, 2)
-  status         String   @default("ISSUED") // ISSUED | VOIDED
-  stayId         String? // estancia/folio de origen (trazabilidad comprobante → folio)
-  masterFolioId  String? // folio maestro que agrupó la facturación (cuando aplique)
-  providerStatus String? // estado del PSE (mock)
-  providerRef    String? // referencia del PSE (mock)
-  issuedAt       DateTime @default(now())
+  subtotal        Decimal  @db.Decimal(10, 2) // base imponible
+  taxAmount       Decimal  @db.Decimal(10, 2) // IGV
+  total           Decimal  @db.Decimal(10, 2)
+  status          String   @default("ISSUED") // ISSUED | VOIDED
+  stayId          String? // estancia/folio de origen (trazabilidad comprobante → folio)
+  masterFolioId   String? // folio maestro que agrupó la facturación (cuando aplique)
+  providerStatus  String? // estado del PSE (mock)
+  providerRef     String? // referencia del PSE (mock)
+  issuedAt        DateTime @default(now())
   createdByUserId String?
 
   branch Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
@@ -1585,24 +1585,24 @@ model CreditDebitNote {
 
 /// Movimiento de inventario (Kardex). quantity es signed (− para salidas).
 model InventoryMovement {
-  id                String   @id @default(uuid())
-  branchId          String
-  productId         String
-  warehouseId       String
-  type              String // IN | OUT | ADJUST | SALE | TRANSFER | PURCHASE
-  quantity          Int
-  unitCost          Decimal? @db.Decimal(10, 2)
-  reference         String?
+  id                 String   @id @default(uuid())
+  branchId           String
+  productId          String
+  warehouseId        String
+  type               String // IN | OUT | ADJUST | SALE | TRANSFER | PURCHASE
+  quantity           Int
+  unitCost           Decimal? @db.Decimal(10, 2)
+  reference          String?
   relatedWarehouseId String?
   // Ajustes trazables (kardex de productos). adjustType clasifica el tipo de ajuste.
-  roomId            String? // habitación (reposición frigobar / ajuste por habitación)
-  cashSessionId     String? // turno de caja relacionado
-  approvedByUserId  String? // usuario que aprueba (regularizaciones)
-  adjustType        String? // TRANSFER | SOBRANTE | VENCIDO | MERMA | FALTANTE | VENTA_NO_REGISTRADA | PERDIDA_COLABORADOR | ANULACION_VENTA
-  refMovementId     String? // movimiento original al que regulariza
-  saleId            String? // venta que originó el movimiento SALE (para restituir stock al anular)
-  createdByUserId   String?
-  createdAt         DateTime @default(now())
+  roomId             String? // habitación (reposición frigobar / ajuste por habitación)
+  cashSessionId      String? // turno de caja relacionado
+  approvedByUserId   String? // usuario que aprueba (regularizaciones)
+  adjustType         String? // TRANSFER | SOBRANTE | VENCIDO | MERMA | FALTANTE | VENTA_NO_REGISTRADA | PERDIDA_COLABORADOR | ANULACION_VENTA
+  refMovementId      String? // movimiento original al que regulariza
+  saleId             String? // venta que originó el movimiento SALE (para restituir stock al anular)
+  createdByUserId    String?
+  createdAt          DateTime @default(now())
 
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
@@ -1749,8 +1749,8 @@ model HousekeepingTask {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  branch      Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  inspections TaskInspection[]
+  branch           Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  inspections      TaskInspection[]
   linenInspections LinenInspection[]
 
   @@index([branchId])
@@ -1780,23 +1780,23 @@ model Attendance {
 
 /// Registro de auditoría de operaciones.
 model ActivityLog {
-  id        String   @id @default(uuid())
-  branchId  String?
-  userId    String?
-  userEmail String?
-  action    String // legacy HTTP: POST | PUT | PATCH | DELETE (eventos de dominio no lo usan)
-  module    String
-  entityId  String?
-  summary   String
+  id                 String   @id @default(uuid())
+  branchId           String?
+  userId             String?
+  userEmail          String?
+  action             String // legacy HTTP: POST | PUT | PATCH | DELETE (eventos de dominio no lo usan)
+  module             String
+  entityId           String?
+  summary            String
   // Auditoría de dominio (bitácora legible): un evento por acción de negocio.
   activity           String? // código de evento (CHECK_IN, SALE, CASH_IN, …); null = log HTTP legacy (oculto en la vista)
   area               String? // HOSPEDAJE | VENTAS | CAJA | LIMPIEZA | RESERVAS | …
   reference          String? // "Hab. 208", "Venta #1854", "Caja #3", "Reserva #458", …
-  detail             String? @db.NVarChar(Max) // texto legible para el auditor
+  detail             String?  @db.NVarChar(Max) // texto legible para el auditor
   shift              String? // MANANA | TARDE | NOCHE | FUERA_DE_TURNO (turno operativo al momento)
   roomId             String?
   authorizedByUserId String?
-  metaJson           String? @db.NVarChar(Max) // detalle estructurado (JSON) para el desplegable ▼
+  metaJson           String?  @db.NVarChar(Max) // detalle estructurado (JSON) para el desplegable ▼
   createdAt          DateTime @default(now())
 
   @@index([branchId])
@@ -1837,12 +1837,12 @@ model Maintenance {
   completedAt      DateTime?
   createdByUserId  String?
   // Reporte de falla (snapshot del catálogo FaultType; la gravedad la define el catálogo).
-  faultTypeId   String?
-  category      String?
-  categoryLabel String?
-  faultLabel    String?
-  severity      String  @default("LEVE") // LEVE | INTERMEDIA | CRITICA
-  photo         String? @db.NVarChar(Max)
+  faultTypeId      String?
+  category         String?
+  categoryLabel    String?
+  faultLabel       String?
+  severity         String    @default("LEVE") // LEVE | INTERMEDIA | CRITICA
+  photo            String?   @db.NVarChar(Max)
   // Resolución de la falla (quién reparó, quién registró, trabajo, evidencia).
   resolvedAt       DateTime?
   resolvedByUserId String?
@@ -1936,15 +1936,25 @@ model BiometricDevice {
 
 /// Instancia/conexión de WhatsApp.
 model WhatsAppInstance {
-  id          String   @id @default(uuid())
-  branchId    String
-  name        String
-  provider    String   @default("mock") // mock | cloud | twilio
-  phoneNumber String?
-  status      String   @default("disconnected") // disconnected | connected
-  config      String? // credenciales/config (JSON serializado)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id              String    @id @default(uuid())
+  branchId        String
+  name            String
+  provider        String    @default("mock") // mock | evolution (solo los implementados)
+  phoneNumber     String? // número vinculado confirmado por el proveedor (o número de prueba en Mock)
+  // DISCONNECTED | CONNECTING | PENDING_LINK | CONNECTED | ERROR. Solo CONNECTED con confirmación del proveedor.
+  status          String    @default("DISCONNECTED")
+  config          String? // legado: ya NO se usa para secretos
+  description     String? // finalidad (opcional)
+  active          Boolean   @default(true) // desactivada = no conecta ni envía
+  connectionMode  String    @default("SIMULATED") // SIMULATED (Mock) | QR | CLOUD
+  externalName    String? // identificador de la instancia en el proveedor
+  serverUrl       String? // URL del servidor del proveedor (Evolution)
+  credentialRef   String? // NOMBRE de la variable de entorno con la API key (nunca el secreto)
+  lastConnectedAt DateTime?
+  lastStateAt     DateTime?
+  lastError       String?   @db.NVarChar(1000)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
@@ -1979,6 +1989,90 @@ model MessageLog {
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
   @@index([branchId])
+}
+
+/// Contacto de WhatsApp (por sucursal). phone en E.164 sin '+' (ej. 51987654321).
+/// Sin FK a Branch a propósito (blindaje contra cascadas al borrar sucursal).
+model WaContact {
+  id        String   @id @default(uuid())
+  branchId  String
+  phone     String
+  name      String?
+  guestId   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  conversations WaConversation[]
+
+  @@unique([branchId, phone])
+  @@index([guestId])
+}
+
+/// Conversación: UNA por contacto y sucursal (no se duplica por cambio de habitación ni por estadía).
+model WaConversation {
+  id                 String    @id @default(uuid())
+  branchId           String
+  contactId          String
+  instanceId         String?
+  status             String    @default("OPEN") // OPEN | PENDING | ATTENDED | ARCHIVED
+  unreadCount        Int       @default(0) // solo mensajes ENTRANTES no leídos en el PMS
+  lastMessageAt      DateTime?
+  lastMessagePreview String?   @db.NVarChar(300)
+  lastDirection      String? // IN | OUT
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  contact  WaContact   @relation(fields: [contactId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  messages WaMessage[]
+
+  @@unique([branchId, contactId])
+  @@index([branchId, lastMessageAt])
+}
+
+/// Mensaje de WhatsApp (entrante o saliente). Es también el historial/auditoría de envíos.
+model WaMessage {
+  id               String    @id @default(uuid())
+  branchId         String
+  conversationId   String?
+  instanceId       String?
+  direction        String // IN | OUT
+  type             String    @default("TEXT") // TEXT | IMAGE | DOCUMENT | AUDIO | LOCATION
+  toPhone          String?
+  fromPhone        String?
+  body             String?   @db.NVarChar(Max)
+  mediaUrl         String?   @db.NVarChar(1000)
+  mediaName        String?
+  mediaMime        String?
+  origin           String    @default("MANUAL") // MANUAL | AUTO | NOTIFICATION | TEST
+  eventKey         String? // identificador estable del evento (CHECKIN_WELCOME, NEW_RENTAL, …)
+  sourceRef        String? // id de la entidad que lo originó (stayId, maintenanceId, …)
+  idempotencyKey   String    @unique // evita envíos duplicados (mismo evento ⇒ mismo key)
+  externalId       String? // id del mensaje en el proveedor
+  // PENDING | PROCESSING | SIMULATED | SENT | DELIVERED | READ | FAILED | CANCELLED
+  status           String    @default("PENDING")
+  simulated        Boolean   @default(false)
+  attempts         Int       @default(0)
+  nextAttemptAt    DateTime?
+  lastError        String?   @db.NVarChar(1000)
+  sentByUserId     String?
+  retriedByUserId  String?
+  retriedAt        DateTime?
+  roomId           String?
+  stayId           String?
+  readInternallyAt DateTime?
+  readInternallyBy String?
+  sentAt           DateTime?
+  deliveredAt      DateTime?
+  readAt           DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  conversation WaConversation? @relation(fields: [conversationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([branchId, createdAt])
+  @@index([conversationId, createdAt])
+  @@index([status, nextAttemptAt])
+  @@index([externalId])
 }
 
 /// Recordatorio: plantilla + disparador.
@@ -2062,23 +2156,23 @@ model Sale {
 
 /// Línea de venta (snapshot del producto/servicio).
 model SaleItem {
-  id          String  @id @default(uuid())
-  saleId      String
-  productId   String?
-  itemId      String?
-  description String
-  quantity    Int
-  unitPrice   Decimal  @db.Decimal(10, 2)
-  unitCost    Decimal? @db.Decimal(10, 2)
-  subtotal    Decimal  @db.Decimal(10, 2)
+  id             String    @id @default(uuid())
+  saleId         String
+  productId      String?
+  itemId         String?
+  description    String
+  quantity       Int
+  unitPrice      Decimal   @db.Decimal(10, 2)
+  unitCost       Decimal?  @db.Decimal(10, 2)
+  subtotal       Decimal   @db.Decimal(10, 2)
   // Clasificación determinista de la línea (no por texto): SERVICE | PENALTY (null = producto/hospedaje).
-  conceptKind String?
-  courtesy    Boolean  @default(false) // la línea se entregó/registró como cortesía (importe 0, sin cobro)
+  conceptKind    String?
+  courtesy       Boolean   @default(false) // la línea se entregó/registró como cortesía (importe 0, sin cobro)
   // Modalidad EXPLÍCITA del ítem (no se deduce por importe 0): VENTA | CORTESIA | INCLUIDO.
   // INCLUIDO = cubierto por un beneficio de la tarifa contratada (consume StayBenefit, sin cobro).
   // Se mantiene sincronizado con `courtesy` (courtesy=true ⇔ CORTESIA) para lectores existentes.
-  modality      String  @default("VENTA")
-  stayBenefitId String? // beneficio de tarifa consumido por esta línea (solo modality=INCLUIDO)
+  modality       String    @default("VENTA")
+  stayBenefitId  String? // beneficio de tarifa consumido por esta línea (solo modality=INCLUIDO)
   // Anulación POR LÍNEA (corrección administrativa): se excluye de los totales válidos pero se
   // conserva la fila como ANULADA para auditoría. No toca las otras líneas.
   voided         Boolean   @default(false)
@@ -2093,24 +2187,24 @@ model SaleItem {
 
 /// Pago de una venta (pueden ser múltiples por venta).
 model Payment {
-  id              String   @id @default(uuid())
-  branchId        String
-  saleId          String
-  cashSessionId   String?
-  method          String // CASH | CARD | TRANSFER | WALLET | YAPE | PLIN | VUELTO
-  amount          Decimal  @db.Decimal(10, 2) // monto NETO que recibe el negocio (sin comisión)
-  reference       String? // código de operación/verificación del pago virtual
-  createdByUserId String?
-  createdAt       DateTime @default(now())
+  id               String    @id @default(uuid())
+  branchId         String
+  saleId           String
+  cashSessionId    String?
+  method           String // CASH | CARD | TRANSFER | WALLET | YAPE | PLIN | VUELTO
+  amount           Decimal   @db.Decimal(10, 2) // monto NETO que recibe el negocio (sin comisión)
+  reference        String? // código de operación/verificación del pago virtual
+  createdByUserId  String?
+  createdAt        DateTime  @default(now())
   // Snapshot histórico de comisión POS congelado AL COBRAR (no se recalcula con la config vigente).
   // null = pago sin este dato (histórico anterior a la persistencia) → no se reconstruye con la tasa actual.
-  commissionPct    Decimal? @db.Decimal(6, 3) // % de comisión aplicado en ese momento
-  commissionAmount Decimal? @db.Decimal(10, 2) // monto de comisión de este pago
-  grossCharged     Decimal? @db.Decimal(10, 2) // total cobrado al cliente/POS = amount + commissionAmount
+  commissionPct    Decimal?  @db.Decimal(6, 3) // % de comisión aplicado en ese momento
+  commissionAmount Decimal?  @db.Decimal(10, 2) // monto de comisión de este pago
+  grossCharged     Decimal?  @db.Decimal(10, 2) // total cobrado al cliente/POS = amount + commissionAmount
   // Auditoría de medios virtuales: estado de verificación del código de operación.
-  verifyState     String? // PENDIENTE | VERIFICADO | EN_REVISION (SIN_CODIGO se deriva cuando no hay reference)
+  verifyState      String? // PENDIENTE | VERIFICADO | EN_REVISION (SIN_CODIGO se deriva cuando no hay reference)
   verifiedByUserId String?
-  verifiedAt      DateTime?
+  verifiedAt       DateTime?
 
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
 
@@ -2121,31 +2215,31 @@ model Payment {
 
 /// Pool de credenciales WiFi que recepción entrega a los huéspedes.
 model WifiCredential {
-  id        String   @id @default(uuid())
-  branchId  String
-  ssid      String
-  password  String
-  voucher   String?
-  note      String?
+  id               String    @id @default(uuid())
+  branchId         String
+  ssid             String
+  password         String
+  voucher          String?
+  note             String?
   // Pool de credenciales WiFi por categoría de tarifa.
-  category  String   @default("PERNOCTACION") // PERNOCTACION | ESTADIA_CORTA | PERSONALIZADA | GRATIS
-  code      String? // código impreso en el ticket (ej. R7iEmJ / WIFI-001)
-  used      Boolean  @default(false) // consumida (liberada tras el checkout) → "Usada"
+  category         String    @default("PERNOCTACION") // PERNOCTACION | ESTADIA_CORTA | PERSONALIZADA | GRATIS
+  code             String? // código impreso en el ticket (ej. R7iEmJ / WIFI-001)
+  used             Boolean   @default(false) // consumida (liberada tras el checkout) → "Usada"
   // Asignación a una estancia (En Uso). Se denormaliza hab/huésped para mostrar e historial.
-  assignedStayId String?
-  assignedRoom   String?
-  assignedGuest  String?
-  assignedAt     DateTime?
+  assignedStayId   String?
+  assignedRoom     String?
+  assignedGuest    String?
+  assignedAt       DateTime?
   // Solo GRATIS: validez del ticket y mensaje promocional impreso.
-  validMinutes Int?
-  message      String?
+  validMinutes     Int?
+  message          String?
   // Trazabilidad de asignación/consumo (auditoría; una credencial consumida NO vuelve al pool).
   usedAt           DateTime? // cuándo se consumió (reemplazo/checkout)
   assignReason     String? // CHECKIN | RENEWAL | MANUAL
   assignedByUserId String? // usuario que ejecutó la asignación
-  status    String   @default("active") // active | inactive (legado)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  status           String    @default("active") // active | inactive (legado)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
@@ -2160,37 +2254,37 @@ model WifiCredential {
 
 /// Catálogo de ropa/amenities de limpieza (toallas, sábanas, edredones, amenities) con variante.
 model LinenItem {
-  id        String   @id @default(uuid())
-  branchId  String
-  type      String // clasificación: nombre de la categoría (Toallas, Sábanas…) o legado TOALLA/SABANA/EDREDON
-  name      String // p.ej. "VERDE MARGARITA", "INCAICA ROJA"
-  color     String?
-  size      String? // tamaño (viene de los tamaños de la categoría, p.ej. "Corporal", "King")
-  notes     String? @db.NVarChar(Max) // observaciones
-  reusable  Boolean  @default(true) // edredones van a lavandería pero NO se reponen automáticamente
-  status    String   @default("active")
+  id                    String   @id @default(uuid())
+  branchId              String
+  type                  String // clasificación: nombre de la categoría (Toallas, Sábanas…) o legado TOALLA/SABANA/EDREDON
+  name                  String // p.ej. "VERDE MARGARITA", "INCAICA ROJA"
+  color                 String?
+  size                  String? // tamaño (viene de los tamaños de la categoría, p.ej. "Corporal", "King")
+  notes                 String?  @db.NVarChar(Max) // observaciones
+  reusable              Boolean  @default(true) // edredones van a lavandería pero NO se reponen automáticamente
+  status                String   @default("active")
   // Campos tipo producto (para el modal completo del almacén de ropa).
   code                  String?
   barcode               String?
-  imageUrl              String? @db.NVarChar(Max)
+  imageUrl              String?  @db.NVarChar(Max)
   brand                 String?
   categoryId            String?
-  unit                  String  @default("NIU")
-  igvType               String  @default("GRAVADO")
-  igvPercent            Decimal @default(18) @db.Decimal(5, 2)
-  taxable               Boolean @default(true)
-  salePrice             Decimal @default(0) @db.Decimal(10, 2)
-  cost                  Decimal @default(0) @db.Decimal(10, 2)
-  reorderPoint          Int     @default(0)
-  receptionReorderPoint Int     @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  unit                  String   @default("NIU")
+  igvType               String   @default("GRAVADO")
+  igvPercent            Decimal  @default(18) @db.Decimal(5, 2)
+  taxable               Boolean  @default(true)
+  salePrice             Decimal  @default(0) @db.Decimal(10, 2)
+  cost                  Decimal  @default(0) @db.Decimal(10, 2)
+  reorderPoint          Int      @default(0)
+  receptionReorderPoint Int      @default(0)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
-  branch      Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  stocks      LinenStock[]
-  movements   LinenMovement[]
-  inspections LinenInspection[]
-  writeoffs   LinenWriteoff[]
+  branch              Branch                    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  stocks              LinenStock[]
+  movements           LinenMovement[]
+  inspections         LinenInspection[]
+  writeoffs           LinenWriteoff[]
   regularizationLines LinenRegularizationLine[]
 
   @@index([branchId])
@@ -2265,19 +2359,19 @@ model LinenWriteoff {
 /// Solicitud de REGULARIZACIÓN de stock REM de ropa por piso (housekeeping propone, admin aprueba).
 /// No modifica el inventario hasta aprobarse. No toca SUM. Una por sucursal+piso+turno.
 model LinenRegularization {
-  id                String   @id @default(uuid())
+  id                String    @id @default(uuid())
   branchId          String
   floor             String // nombre del subalmacén (piso)
   shift             String // MANANA | TARDE | NOCHE (turno operativo del solicitante)
   shiftWindowStart  DateTime // inicio de la ventana del turno (para la regla "una por turno")
-  status            String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  status            String    @default("PENDING") // PENDING | APPROVED | REJECTED
   requestedByUserId String
   reviewedByUserId  String?
   reviewedAt        DateTime?
-  reviewNote        String?  @db.NVarChar(Max)
-  createdAt         DateTime @default(now())
+  reviewNote        String?   @db.NVarChar(Max)
+  createdAt         DateTime  @default(now())
 
-  branch Branch                     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  branch Branch                    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   lines  LinenRegularizationLine[]
 
   @@index([branchId])
@@ -2338,32 +2432,32 @@ model LinenInspection {
 
 /// Suministro pendiente de entrega a una habitación (servicios y penalidades).
 model RoomSupply {
-  id              String    @id @default(uuid())
-  branchId        String
-  roomId          String
-  stayId          String?
-  description     String
-  quantity        Int       @default(1)
-  status          String    @default("PENDING") // PENDING(legado) | RESERVED | DELIVERED | REJECTED | CANCELLED
+  id                  String    @id @default(uuid())
+  branchId            String
+  roomId              String
+  stayId              String?
+  description         String
+  quantity            Int       @default(1)
+  status              String    @default("PENDING") // PENDING(legado) | RESERVED | DELIVERED | REJECTED | CANCELLED
   // Reserva de ropa adicional (FASE 2): el cargo reserva la cantidad por TIPO sin elegir la variante;
   // cleaning elige el LinenItem físico al entregar. El stock se descuenta UNA sola vez (en la entrega).
   conceptId           String? // ServiceConcept que originó la solicitud
   inventoryCategoryId String? // tipo de prenda (InventoryCategory CLOTHING) reservado
   linenItemId         String? // variante física elegida por cleaning al entregar (null mientras está reservada)
-  reservedQty         Int     @default(0)
+  reservedQty         Int       @default(0)
   saleId              String? // venta/cargo asociado
   saleItemId          String? // línea de la venta (para anular SOLO esa línea al rechazar)
-  courtesy            Boolean @default(false)
+  courtesy            Boolean   @default(false)
   courtesyReason      String?
   deliveredByUserId   String? // quién confirmó la entrega (limpieza)
-  deliveredJson       String? @db.NVarChar(Max) // variantes entregadas: [{linenItemId,name,qty}]
+  deliveredJson       String?   @db.NVarChar(Max) // variantes entregadas: [{linenItemId,name,qty}]
   rejectedByUserId    String?
   rejectedReason      String?
   rejectedAt          DateTime?
-  refundAmount        Decimal? @db.Decimal(10, 2) // devolución pendiente generada al rechazar (si hubo pago)
-  createdByUserId String?
-  createdAt       DateTime  @default(now())
-  deliveredAt     DateTime?
+  refundAmount        Decimal?  @db.Decimal(10, 2) // devolución pendiente generada al rechazar (si hubo pago)
+  createdByUserId     String?
+  createdAt           DateTime  @default(now())
+  deliveredAt         DateTime?
 
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
@@ -2470,13 +2564,13 @@ model FrigobarReview {
 }
 
 model FrigobarReviewLine {
-  id          String  @id @default(uuid())
-  reviewId    String
-  productId   String
-  name        String
-  expectedQty Int
-  foundQty    Int
-  consumedQty Int
+  id              String  @id @default(uuid())
+  reviewId        String
+  productId       String
+  name            String
+  expectedQty     Int
+  foundQty        Int
+  consumedQty     Int
   // Reposición parcial: cuánto de lo consumido ya se repuso al frigobar (0..consumedQty).
   // Pendiente por línea = consumedQty − repositionedQty. La habitación NO se bloquea si queda pendiente.
   repositionedQty Int     @default(0)

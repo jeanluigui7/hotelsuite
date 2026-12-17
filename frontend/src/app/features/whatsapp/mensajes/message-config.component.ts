@@ -154,7 +154,7 @@ export class MessageConfigComponent implements OnInit {
 
   readonly loading = signal(true);
   readonly saving = signal(false);
-  readonly canEdit = this.auth.can('whatsapp', 'edit');
+  readonly canEdit = this.auth.can('whatsappadmin', 'edit');
   readonly wifiMode = signal<string>('GLOBAL');
   wifiModeLabel(): string { return WIFI_MODE_LABEL[this.wifiMode()] ?? this.wifiMode(); }
   testNumber = '';

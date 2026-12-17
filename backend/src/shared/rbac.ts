@@ -10,7 +10,12 @@ export const MODULES = [
   'logistics',
   'hr',
   'reports',
+  // WhatsApp operativo: view = ver conversaciones · create = enviar mensajes · edit = adjuntar
+  // archivos / enviar comprobantes / usar plantillas · approve = reintentar mensajes.
   'whatsapp',
+  // WhatsApp administración: view = instancias e historial · create = crear instancias/plantillas ·
+  // edit = configurar mensajes, notificaciones, plantillas e instancias · delete = eliminar/desvincular.
+  'whatsappadmin',
   'settings',
   // Mantenimiento: 'approve' = RESOLVER fallas (solo Admin + personal de mantenimiento).
   // Reportar falla sigue en 'operations:create' (sin regresión para Recepción/Limpieza).

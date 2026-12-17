@@ -4,6 +4,7 @@ import { logger } from './config/logger';
 import { startShiftScheduler } from './modules/shift-logs/shift-logs.scheduler';
 import { startWifiRotationScheduler } from './modules/wifi/wifi-rotation.scheduler';
 import { startRenewalCleaningScheduler } from './modules/stays/renewal-cleaning.scheduler';
+import { startWaDispatcherScheduler } from './modules/whatsapp/wa-dispatcher.scheduler';
 
 const app = createApp();
 
@@ -13,6 +14,7 @@ const server = app.listen(env.BACKEND_PORT, () => {
   startShiftScheduler();
   startWifiRotationScheduler();
   startRenewalCleaningScheduler();
+  startWaDispatcherScheduler();
 });
 
 function shutdown(signal: string): void {

@@ -13,7 +13,7 @@ whatsappConfigRouter.use(authenticate(), tenant());
 
 whatsappConfigRouter.get(
   '/whatsapp/config',
-  requirePermission('whatsapp', 'view'),
+  requirePermission('whatsappadmin', 'view'),
   asyncHandler(async (req, res) => {
     if (!req.scope) throw new UnauthorizedError();
     res.status(200).json(ok(await whatsappConfigService.get(req.scope)));
@@ -22,7 +22,7 @@ whatsappConfigRouter.get(
 
 whatsappConfigRouter.put(
   '/whatsapp/config',
-  requirePermission('whatsapp', 'edit'),
+  requirePermission('whatsappadmin', 'edit'),
   asyncHandler(async (req, res) => {
     if (!req.scope) throw new UnauthorizedError();
     const dto = whatsappConfigSchema.parse(req.body);

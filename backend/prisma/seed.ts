@@ -27,9 +27,14 @@ const BASE_ROLES: {
     description: 'Administrador de sucursal',
     // 'rooms' le da crear/editar habitaciones (no delete). NO incluye 'roomtypes' (no crea/elimina tipos).
     // 'maintenance' le da RESOLVER fallas (approve).
-    modules: ['dashboard', 'operations', 'finance', 'inventory', 'logistics', 'hr', 'reports', 'settings', 'rooms', 'maintenance'],
+    modules: ['dashboard', 'operations', 'finance', 'inventory', 'logistics', 'hr', 'reports', 'settings', 'rooms', 'maintenance', 'whatsapp', 'whatsappadmin'],
     // operations:approve = anular estadías/check-in/renovación + revertir check-out (alto rango conserva la anulación).
-    grants: { operations: ['view', 'create', 'edit', 'approve'] },
+    // WhatsApp: opera (incluye reintentar envíos) y administra instancias/configuración.
+    grants: {
+      operations: ['view', 'create', 'edit', 'approve'],
+      whatsapp: ['view', 'create', 'edit', 'approve'],
+      whatsappadmin: ['view', 'create', 'edit', 'delete'],
+    },
   },
   {
     name: 'Encargado de Operaciones',
@@ -39,7 +44,7 @@ const BASE_ROLES: {
     //   auditorías (eso es finance:create/edit). Encima, el servicio oculta las cajas AUDITADA a este rol.
     // NO incluye 'settings' (nunca toca tarifas ni configuración).
     // 'maintenance' le da RESOLVER fallas (approve); 'rooms' crear/editar habitaciones.
-    modules: ['dashboard', 'operations', 'inventory', 'logistics', 'hr', 'finance', 'reports', 'maintenance', 'rooms'],
+    modules: ['dashboard', 'operations', 'inventory', 'logistics', 'hr', 'finance', 'reports', 'maintenance', 'rooms', 'whatsapp'],
     // operations:approve = inspeccionar/aprobar limpiezas (housekeeping) Y anular check-in/renovación
     //   (ver stays.routes: requireAnyPermission finance:edit | operations:approve). Da la anulación al
     //   Encargado sin otorgarle 'finance:edit' (POS/caja) ni abrir la anulación a Limpieza/Mantenimiento.
@@ -48,7 +53,8 @@ const BASE_ROLES: {
   {
     name: 'Recepcionista',
     description: 'Operación de recepción: check-in/out, ventas, caja de su turno',
-    modules: ['dashboard', 'operations', 'finance'],
+    // 'whatsapp' = conversaciones con huéspedes (ver, enviar, adjuntar/plantillas); sin administración.
+    modules: ['dashboard', 'operations', 'finance', 'whatsapp'],
   },
   {
     name: 'Caja',

@@ -11,6 +11,7 @@ const MODULE_LABEL: Record<string, string> = {
   hr: 'Recursos Humanos',
   reports: 'Reportes',
   whatsapp: 'WhatsApp',
+  whatsappadmin: 'WhatsApp · Administración',
   settings: 'Configuraciones',
 };
 const ACTION_LABEL: Record<string, string> = {
