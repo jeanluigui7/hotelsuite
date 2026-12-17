@@ -101,7 +101,7 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
         </ng-template>
       </p-table>
       <p class="legal"><i class="pi pi-info-circle"></i> La conectividad real con WhatsApp se realizará mediante Evolution API, previa autorización. Por ahora solo está disponible el proveedor Mock, que simula los envíos sin enviar mensajes reales.</p>
-      <p-menu #actions [popup]="true" [model]="menuItems()" appendTo="body" />
+      <p-menu #actions [popup]="true" [model]="menuModel()" appendTo="body" />
     </section>
 
     <!-- Nueva / editar instancia -->
@@ -117,8 +117,8 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
         <input pInputText [(ngModel)]="form.description" maxlength="300" placeholder="Ej. Atención a huéspedes" />
         @if (form.provider === 'mock') {
           <label>Número de prueba (opcional)</label>
-          <input pInputText [(ngModel)]="form.phoneNumber" placeholder="Ej. 987654321" inputmode="tel" />
-          <div class="note sim"><i class="pi pi-info-circle"></i> Proveedor <strong>Mock (local)</strong>: no se enviarán mensajes reales. Todos los envíos quedan marcados como <strong>Simulado</strong>.</div>
+          <input pInputText [(ngModel)]="form.phoneNumber" placeholder="Ej. 987654321 (sin +51; se agrega solo)" inputmode="tel" />
+          <div class="note sim"><i class="pi pi-info-circle"></i><span>Proveedor <strong>Mock (local)</strong>: no se enviarán mensajes reales. Todos los envíos quedan marcados como <strong>Simulado</strong>.</span></div>
         }
         <div class="sw"><p-toggleswitch [(ngModel)]="form.active" /><span>Instancia activa</span></div>
         <p class="hint">Guardar la instancia no la conecta: después usa <strong>Vincular</strong>.</p>
@@ -134,6 +134,9 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
       @if (linkTarget(); as t) {
         <div class="link">
           <p class="lname"><i class="pi pi-whatsapp wa"></i> {{ t.name }}</p>
+          @if (!linkInfo()) {
+            <div class="simbox"><i class="pi pi-spin pi-spinner"></i><strong>Preparando vinculación…</strong></div>
+          }
           @if (linkInfo()?.simulated) {
             @if (t.status === 'CONNECTED') {
               <div class="done"><i class="pi pi-check-circle"></i><strong>Vinculación simulada completada</strong><span>Número de prueba: {{ fmtPhone(t.phoneNumber) }}</span></div>
@@ -165,7 +168,7 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
           @if (linkInfo()?.simulated) {
             <p-button label="Simular vinculación" icon="pi pi-link" [loading]="busy()" (onClick)="confirmSimulatedLink()" />
           } @else {
-            <p-button label="Actualizar QR" icon="pi pi-refresh" [loading]="busy()" (onClick)="startLink(linkTarget()!)" />
+            @if (linkInfo()?.qr) { <p-button label="Actualizar QR" icon="pi pi-refresh" [loading]="busy()" (onClick)="startLink(linkTarget()!)" /> }
           }
         }
       </ng-template>
@@ -183,7 +186,7 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
           </div>
           <label>Mensaje *</label>
           <textarea pTextarea [(ngModel)]="test.body" rows="4" maxlength="4000"></textarea>
-          @if (t.simulated) { <div class="note sim"><i class="pi pi-info-circle"></i> Es una <strong>simulación</strong>: el mensaje no se enviará a WhatsApp. (Para probar un error, usa un número que termine en 0000.)</div> }
+          @if (t.simulated) { <div class="note sim"><i class="pi pi-info-circle"></i><span>Es una <strong>simulación</strong>: el mensaje no se enviará a WhatsApp. (Para probar un error, usa un número que termine en 0000.)</span></div> }
           @if (testResult(); as r) {
             <div class="result" [class.fail]="r.status === 'FAILED'" [class.pend]="r.status === 'PENDING'">
               @switch (r.status) {
@@ -283,6 +286,8 @@ export class WaInstancesComponent implements OnInit {
   readonly saving = signal(false);
   readonly busy = signal(false);
   readonly menuTarget = signal<WhatsAppInstance | null>(null);
+  /** Built once per open: a fresh array on every change detection made PrimeNG re-render the popup and drop clicks. */
+  readonly menuModel = signal<MenuItem[]>([]);
   readonly editing = signal<WhatsAppInstance | null>(null);
   readonly linkTarget = signal<WhatsAppInstance | null>(null);
   readonly linkInfo = signal<LinkResponse | null>(null);
@@ -330,6 +335,7 @@ export class WaInstancesComponent implements OnInit {
   // ── Menú de acciones (según estado) ──
   openMenu(event: Event, row: WhatsAppInstance, menu: Menu): void {
     this.menuTarget.set(row);
+    this.menuModel.set(this.menuItems());
     menu.toggle(event);
   }
 
