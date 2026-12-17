@@ -48,6 +48,10 @@ export const waRepository = {
   findMessage(id: string) {
     return prisma.waMessage.findUnique({ where: { id } });
   },
+  /** Mensaje por id de WhatsApp (externalId); opcionalmente solo salientes. */
+  findByExternalId(externalId: string, direction?: 'IN' | 'OUT') {
+    return prisma.waMessage.findFirst({ where: { externalId, ...(direction ? { direction } : {}) } });
+  },
   findByIdempotencyKey(idempotencyKey: string) {
     return prisma.waMessage.findUnique({ where: { idempotencyKey } });
   },

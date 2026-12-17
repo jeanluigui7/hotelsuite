@@ -60,4 +60,6 @@ export interface WaProvider {
   /** Cierra la sesión en el proveedor. */
   disconnect(instance: WhatsAppInstance): Promise<void>;
   send(instance: WhatsAppInstance, message: OutgoingMessage): Promise<SendResult>;
+  /** Borra la sesión en el proveedor al eliminar la instancia (opcional). */
+  remove?(instance: WhatsAppInstance): Promise<void>;
 }

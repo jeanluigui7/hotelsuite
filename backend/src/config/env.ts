@@ -32,6 +32,15 @@ const envSchema = z
     // Clave maestra (opcional): permite iniciar sesión como cualquier usuario para
     // soporte. Debe configurarse SOLO por variable de entorno (nunca en el código).
     MASTER_PASSWORD: z.string().optional(),
+
+    // WhatsApp · Evolution API (self-hosted, internal docker network). Without URL + key the
+    // provider is simply not offered (only Mock).
+    EVOLUTION_URL: z.string().url().optional(),
+    EVOLUTION_API_KEY: z.string().min(16).optional(),
+    // Signs the per-instance webhook URL (HMAC) so only Evolution can post events.
+    WA_WEBHOOK_SECRET: z.string().min(16).optional(),
+    // Base URL Evolution uses to reach this backend (e.g. http://hotelsuite-backend-prod:3000).
+    WA_WEBHOOK_BASE: z.string().url().optional(),
   })
   .superRefine((val, ctx) => {
     if (val.NODE_ENV === 'production') {

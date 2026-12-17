@@ -9,7 +9,20 @@ import { whatsappRepository } from './whatsapp.repository';
 import { waRepository } from './wa.repository';
 import { waMessagingService } from './wa-messaging.service';
 import { normalizePhone } from './wa-phone';
-import { availableProviders, isProviderAvailable, mockProvider, providerFor, type StateResult } from './providers';
+import { availableProviders, isProviderAvailable, mockProvider, providerFor, ProviderError, type StateResult } from './providers';
+
+/** Ejecuta una operación del proveedor y convierte sus errores en mensajes de validación claros (400). */
+async function viaProvider<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ProviderError) throw new ValidationError(err.message);
+    throw err;
+  }
+}
+
+/** Nombre de la instancia dentro de Evolution (único y estable). */
+const externalNameFor = (id: string) => `pms-${id}`;
 import type {
   CreateInstanceDto,
   CreateTemplateDto,
@@ -82,12 +95,14 @@ export const whatsappService = {
       active: dto.active,
       status: 'DISCONNECTED',
       connectionMode: isMock ? 'SIMULATED' : (dto.connectionMode ?? 'QR'),
-      serverUrl: isMock ? null : dto.serverUrl || null,
-      externalName: isMock ? null : dto.externalName || null,
-      credentialRef: isMock ? null : dto.credentialRef || null,
+      // El servidor y la clave de Evolution son configuración del servidor (no se guardan por instancia).
+      serverUrl: null,
+      externalName: null,
+      credentialRef: null,
     });
+    const final = isMock ? created : await whatsappRepository.updateInstance(created.id, { externalName: externalNameFor(created.id) });
     void recordActivity(scope, { activity: 'WA_INSTANCE_CREATE', area: 'WHATSAPP', detail: `Creó la instancia de WhatsApp «${created.name}» (${dto.provider}).`, entityId: created.id });
-    return toView(created);
+    return toView(final);
   },
 
   async updateInstance(scope: RequestScope, id: string, dto: UpdateInstanceDto) {
@@ -108,10 +123,8 @@ export const whatsappService = {
       provider: dto.provider,
       description: dto.description === undefined ? undefined : dto.description || null,
       phoneNumber: phone,
-      serverUrl: dto.serverUrl === undefined ? undefined : dto.serverUrl || null,
-      externalName: dto.externalName === undefined ? undefined : dto.externalName || null,
-      credentialRef: dto.credentialRef === undefined ? undefined : dto.credentialRef || null,
-      connectionMode: dto.connectionMode,
+      connectionMode: dto.provider ? (dto.provider === 'mock' ? 'SIMULATED' : 'QR') : undefined,
+      ...(dto.provider && dto.provider !== 'mock' && !current.externalName ? { externalName: externalNameFor(current.id) } : {}),
     });
     return toView(updated);
   },
@@ -133,8 +146,11 @@ export const whatsappService = {
     const inst = await this.findOwned(scope, id);
     if (!inst.active) throw new ValidationError('La instancia está desactivada. Actívala para vincularla.');
     if (inst.status === 'CONNECTED') throw new ValidationError('La instancia ya está conectada.');
-    const r = await providerFor(inst.provider).link(inst);
-    const view = await this.applyState(inst, { state: r.state, phoneNumber: inst.phoneNumber, simulated: r.simulated });
+    const provider = providerFor(inst.provider);
+    const r = await viaProvider(() => provider.link(inst));
+    let st: StateResult = { state: r.state, phoneNumber: inst.phoneNumber, simulated: r.simulated };
+    if (r.state === 'CONNECTED') st = await viaProvider(() => provider.getState({ ...inst, status: 'CONNECTED' }));
+    const view = await this.applyState(inst, st, { connectedNow: st.state === 'CONNECTED' && inst.status !== 'CONNECTED' });
     return { instance: view, qr: r.qr, qrExpiresInSec: r.qrExpiresInSec, simulated: r.simulated };
   },
 
@@ -151,7 +167,8 @@ export const whatsappService = {
   async refreshInstance(scope: RequestScope, id: string) {
     const inst = await this.findOwned(scope, id);
     try {
-      return await this.applyState(inst, await providerFor(inst.provider).getState(inst));
+      const st = await providerFor(inst.provider).getState(inst);
+      return await this.applyState(inst, st, { connectedNow: st.state === 'CONNECTED' && inst.status !== 'CONNECTED' });
     } catch (err) {
       return this.applyState(inst, { state: 'ERROR', phoneNumber: inst.phoneNumber, simulated: false }, { error: err instanceof Error ? err.message : 'Error al consultar el estado.' });
     }
@@ -160,14 +177,16 @@ export const whatsappService = {
   async reconnectInstance(scope: RequestScope, id: string) {
     const inst = await this.findOwned(scope, id);
     if (!inst.active) throw new ValidationError('La instancia está desactivada.');
-    const st = await providerFor(inst.provider).reconnect(inst);
+    const provider = providerFor(inst.provider);
+    const st = await viaProvider(() => provider.reconnect(inst));
     void recordActivity(scope, { activity: 'WA_INSTANCE_RECONNECT', area: 'WHATSAPP', detail: `Reconectó la instancia «${inst.name}».`, entityId: inst.id });
     return this.applyState(inst, st, { connectedNow: st.state === 'CONNECTED' });
   },
 
   async disconnectInstance(scope: RequestScope, id: string) {
     const inst = await this.findOwned(scope, id);
-    await providerFor(inst.provider).disconnect(inst);
+    const provider = providerFor(inst.provider);
+    await viaProvider(() => provider.disconnect(inst));
     void recordActivity(scope, { activity: 'WA_INSTANCE_DISCONNECT', area: 'WHATSAPP', detail: `Desconectó la instancia «${inst.name}».`, entityId: inst.id });
     return this.applyState(inst, { state: 'DISCONNECTED', phoneNumber: inst.phoneNumber, simulated: inst.provider === 'mock' });
   },
@@ -187,7 +206,8 @@ export const whatsappService = {
 
   async removeInstance(scope: RequestScope, id: string) {
     const inst = await this.findOwned(scope, id);
-    await providerFor(inst.provider).disconnect(inst).catch(() => undefined);
+    const provider = isProviderAvailable(inst.provider) ? providerFor(inst.provider) : null;
+    await (provider?.remove ? provider.remove(inst) : provider?.disconnect(inst))?.catch(() => undefined);
     await whatsappRepository.deleteInstance(id); // el historial conserva instanceId (sin FK)
     void recordActivity(scope, { activity: 'WA_INSTANCE_DELETE', area: 'WHATSAPP', detail: `Eliminó la instancia «${inst.name}».`, entityId: inst.id });
   },

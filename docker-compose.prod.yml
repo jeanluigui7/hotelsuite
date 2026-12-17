@@ -25,7 +25,12 @@ services:
       context: ./backend
       dockerfile: Dockerfile.prod
     container_name: hotelsuite-backend-prod
-    env_file: .env
+    env_file:
+      - .env
+      # WhatsApp (Evolution API): EVOLUTION_URL / EVOLUTION_API_KEY / WA_WEBHOOK_*; generated on the
+      # server by infra/whatsapp-evolution (never committed). Optional: without it only Mock is offered.
+      - path: ../whatsapp-evolution/pms.secrets
+        required: false
     environment:
       NODE_ENV: production
       TZ: America/Lima

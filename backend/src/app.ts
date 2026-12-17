@@ -73,6 +73,7 @@ import { biometricsAdmsRouter } from './modules/biometrics/biometrics-adms.route
 import { fpLoginRouter } from './modules/fingerprint-login/fp-login.routes';
 import { reportsRouter } from './modules/reports/reports.routes';
 import { whatsappRouter } from './modules/whatsapp/whatsapp.routes';
+import { waWebhookRouter } from './modules/whatsapp/wa-webhook.routes';
 import { whatsappConfigRouter } from './modules/whatsapp-config/whatsapp-config.routes';
 import { wifiConfigRouter } from './modules/wifi-config/wifi-config.routes';
 import { remindersRouter } from './modules/reminders/reminders.routes';
@@ -119,6 +120,8 @@ export function createApp(): Application {
   // El huellero (ADMS/iclock) consulta con alta frecuencia y sale por el mismo NAT que el personal:
   // se monta ANTES del limitador global y queda exento para no agotar el cupo de la IP del hotel.
   app.use('/api', biometricsAdmsRouter);
+  // Webhook de WhatsApp (Evolution API): firmado por HMAC, sin JWT y fuera del límite global.
+  app.use('/api', waWebhookRouter);
   app.use('/api', globalLimiter);
   app.use('/api/auth/login', authLimiter);
 

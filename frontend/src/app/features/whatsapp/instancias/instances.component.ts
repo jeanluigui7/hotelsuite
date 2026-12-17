@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -100,7 +100,7 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
           </td></tr>
         </ng-template>
       </p-table>
-      <p class="legal"><i class="pi pi-info-circle"></i> La conectividad real con WhatsApp se realizará mediante Evolution API, previa autorización. Por ahora solo está disponible el proveedor Mock, que simula los envíos sin enviar mensajes reales.</p>
+      <p class="legal"><i class="pi pi-info-circle"></i><span>La conexión real con WhatsApp usa <a href="https://github.com/EvolutionAPI/evolution-api" target="_blank" rel="noopener">Evolution API</a> (software libre, instalado en el servidor del hotel). El proveedor Mock solo simula los envíos, sin enviar mensajes reales.</span></p>
       <p-menu #actions [popup]="true" [model]="menuModel()" appendTo="body" />
     </section>
 
@@ -120,6 +120,9 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
           <input pInputText [(ngModel)]="form.phoneNumber" placeholder="Ej. 987654321 (sin +51; se agrega solo)" inputmode="tel" />
           <div class="note sim"><i class="pi pi-info-circle"></i><span>Proveedor <strong>Mock (local)</strong>: no se enviarán mensajes reales. Todos los envíos quedan marcados como <strong>Simulado</strong>.</span></div>
         }
+        @if (form.provider === 'evolution') {
+          <div class="note real"><i class="pi pi-whatsapp"></i><span><strong>Conexión real.</strong> Al vincular escanearás un código QR con el teléfono; el número lo confirma WhatsApp. Los mensajes <strong>sí se envían</strong>. Usa un número de prueba hasta que se autorice el oficial.</span></div>
+        }
         <div class="sw"><p-toggleswitch [(ngModel)]="form.active" /><span>Instancia activa</span></div>
         <p class="hint">Guardar la instancia no la conecta: después usa <strong>Vincular</strong>.</p>
       </div>
@@ -134,29 +137,29 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
       @if (linkTarget(); as t) {
         <div class="link">
           <p class="lname"><i class="pi pi-whatsapp wa"></i> {{ t.name }}</p>
-          @if (!linkInfo()) {
+          @if (t.status === 'CONNECTED') {
+            <div class="done">
+              <i class="pi pi-check-circle"></i>
+              <strong>{{ t.simulated ? 'Vinculación simulada completada' : '¡WhatsApp vinculado!' }}</strong>
+              <span>{{ t.simulated ? 'Número de prueba' : 'Número conectado' }}: {{ fmtPhone(t.phoneNumber) || '—' }}</span>
+            </div>
+          } @else if (!linkInfo()) {
             <div class="simbox"><i class="pi pi-spin pi-spinner"></i><strong>Preparando vinculación…</strong></div>
-          }
-          @if (linkInfo()?.simulated) {
-            @if (t.status === 'CONNECTED') {
-              <div class="done"><i class="pi pi-check-circle"></i><strong>Vinculación simulada completada</strong><span>Número de prueba: {{ fmtPhone(t.phoneNumber) }}</span></div>
-            } @else {
-              <div class="simbox">
-                <i class="pi pi-desktop"></i>
-                <strong>Simulación de vinculación</strong>
-                <p>Este es el proveedor <strong>Mock</strong>: no hay un código QR real ni se conecta ningún teléfono. Confirma para simular que el dispositivo se vinculó.</p>
-              </div>
-              <p class="state">Estado: <p-tag [value]="statusLabel(t.status)" [severity]="statusSev(t.status)" /></p>
-            }
+          } @else if (linkInfo()?.simulated) {
+            <div class="simbox">
+              <i class="pi pi-desktop"></i>
+              <strong>Simulación de vinculación</strong>
+              <p>Este es el proveedor <strong>Mock</strong>: no hay un código QR real ni se conecta ningún teléfono. Confirma para simular que el dispositivo se vinculó.</p>
+            </div>
+            <p class="state">Estado: <p-tag [value]="statusLabel(t.status)" [severity]="statusSev(t.status)" /></p>
           } @else if (linkInfo()?.qr) {
             <img class="qr" [src]="linkInfo()!.qr" alt="Código QR para vincular WhatsApp" />
             <ol class="steps">
               <li>Abre WhatsApp en el teléfono que vas a vincular.</li>
-              <li>Toca <strong>Dispositivos vinculados</strong> → <strong>Vincular un dispositivo</strong>.</li>
-              <li>Escanea este código.</li>
+              <li>Toca <strong>⋮ / Configuración</strong> → <strong>Dispositivos vinculados</strong> → <strong>Vincular un dispositivo</strong>.</li>
+              <li>Apunta la cámara a este código.</li>
             </ol>
-            @if (linkInfo()!.qrExpiresInSec) { <p class="state">El código vence en {{ linkInfo()!.qrExpiresInSec }} s.</p> }
-            <p class="state">Estado: <p-tag [value]="statusLabel(t.status)" [severity]="statusSev(t.status)" /></p>
+            <p class="state"><i class="pi pi-spin pi-spinner"></i> Esperando que escanees el código… (se renueva solo)</p>
           }
         </div>
       }
@@ -186,12 +189,13 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
           </div>
           <label>Mensaje *</label>
           <textarea pTextarea [(ngModel)]="test.body" rows="4" maxlength="4000"></textarea>
+          @if (!t.simulated) { <div class="note real"><i class="pi pi-exclamation-triangle"></i><span>Se enviará un mensaje <strong>REAL</strong> por WhatsApp desde {{ fmtPhone(t.phoneNumber) || 'el número vinculado' }}.</span></div> }
           @if (t.simulated) { <div class="note sim"><i class="pi pi-info-circle"></i><span>Es una <strong>simulación</strong>: el mensaje no se enviará a WhatsApp. (Para probar un error, usa un número que termine en 0000.)</span></div> }
           @if (testResult(); as r) {
             <div class="result" [class.fail]="r.status === 'FAILED'" [class.pend]="r.status === 'PENDING'">
               @switch (r.status) {
                 @case ('SIMULATED') { <i class="pi pi-check-circle"></i> <span><strong>Simulado.</strong> El mensaje quedó registrado; no se envió a WhatsApp.</span> }
-                @case ('SENT') { <i class="pi pi-check-circle"></i> <span><strong>Enviado.</strong> El proveedor aceptó el mensaje.</span> }
+                @case ('SENT') { <i class="pi pi-check-circle"></i> <span><strong>Enviado.</strong> WhatsApp aceptó el mensaje; debería llegar en segundos.</span> }
                 @case ('PENDING') { <i class="pi pi-clock"></i> <span><strong>Pendiente.</strong> {{ r.error }} Se reintentará automáticamente.</span> }
                 @default { <i class="pi pi-times-circle"></i> <span><strong>Falló.</strong> {{ r.error }}</span> }
               }
@@ -243,6 +247,7 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
       .empty .pi { font-size: 2rem; color: #25d366; }
       .legal { margin-top: 0.9rem; font-size: 0.8rem; color: var(--p-text-muted-color, #8aa0ba); display: flex; gap: 0.4rem; align-items: flex-start; }
       .note { margin-top: 0.75rem; padding: 0.65rem 0.8rem; border-radius: 10px; font-size: 0.85rem; display: flex; gap: 0.5rem; align-items: flex-start; }
+      .note.real { background: rgba(37, 211, 102, 0.1); border: 1px solid rgba(37, 211, 102, 0.4); color: #86efac; }
       .note.sim { background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.35); color: #93c5fd; }
       .sw { display: flex; align-items: center; gap: 0.6rem; margin-top: 1rem; }
       .hint { font-size: 0.8rem; color: var(--p-text-muted-color, #8aa0ba); margin: 0.75rem 0 0; }
@@ -274,7 +279,7 @@ const DEFAULT_TEST_MSG = '✅ Mensaje de prueba de RIZZOS HOSPEDAJE. Si lo recib
     `,
   ],
 })
-export class WaInstancesComponent implements OnInit {
+export class WaInstancesComponent implements OnInit, OnDestroy {
   private readonly api = inject(WhatsappApiService);
   private readonly auth = inject(AuthService);
   private readonly messages = inject(MessageService);
@@ -300,6 +305,9 @@ export class WaInstancesComponent implements OnInit {
 
   formVisible = false;
   linkVisible = false;
+  /** Sondeo del estado mientras se espera el escaneo del QR real (y renovación del código). */
+  private linkPoll: ReturnType<typeof setInterval> | null = null;
+  private linkPollTicks = 0;
   testVisible = false;
   detailVisible = false;
   form: InstanceInput & { id?: string } = this.emptyForm();
@@ -312,6 +320,10 @@ export class WaInstancesComponent implements OnInit {
   ngOnInit(): void {
     this.api.providers().subscribe({ next: (r) => this.providers.set(r.data ?? []), error: () => this.providers.set([]) });
     this.reload();
+  }
+
+  ngOnDestroy(): void {
+    this.stopLinkPoll();
   }
 
   reload(): void {
@@ -400,7 +412,13 @@ export class WaInstancesComponent implements OnInit {
   startLink(r: WhatsAppInstance): void {
     this.busy.set(true);
     this.api.link(r.id).subscribe({
-      next: (res) => { this.busy.set(false); this.linkInfo.set(res.data); this.linkTarget.set(res.data.instance); this.patch(res.data.instance); },
+      next: (res) => {
+        this.busy.set(false);
+        this.linkInfo.set(res.data);
+        this.linkTarget.set(res.data.instance);
+        this.patch(res.data.instance);
+        if (!res.data.simulated && res.data.instance.status === 'PENDING_LINK') this.startLinkPoll();
+      },
       error: (err: HttpErrorResponse) => { this.busy.set(false); this.linkVisible = false; this.error(err, 'No se pudo iniciar la vinculación.'); },
     });
   }
@@ -418,7 +436,37 @@ export class WaInstancesComponent implements OnInit {
       error: (err: HttpErrorResponse) => { this.busy.set(false); this.error(err, 'No se pudo completar la simulación.'); },
     });
   }
+  /** Cada 3 s consulta el estado; cada ~30 s pide un QR nuevo (el de WhatsApp vence). */
+  private startLinkPoll(): void {
+    this.stopLinkPoll();
+    this.linkPollTicks = 0;
+    this.linkPoll = setInterval(() => {
+      const t = this.linkTarget();
+      if (!this.linkVisible || !t) return this.stopLinkPoll();
+      this.linkPollTicks++;
+      if (this.linkPollTicks % 10 === 0 && !this.busy()) {
+        this.api.link(t.id).subscribe({
+          next: (res) => { this.linkInfo.set(res.data); this.linkTarget.set(res.data.instance); this.patch(res.data.instance); if (res.data.instance.status === 'CONNECTED') this.onLinked(res.data.instance); },
+          error: () => undefined,
+        });
+        return;
+      }
+      this.api.refresh(t.id).subscribe({
+        next: (res) => { if (res.data.status === 'CONNECTED') { this.linkTarget.set(res.data); this.patch(res.data); this.onLinked(res.data); } },
+        error: () => undefined,
+      });
+    }, 3000);
+  }
+  private stopLinkPoll(): void {
+    if (this.linkPoll) clearInterval(this.linkPoll);
+    this.linkPoll = null;
+  }
+  private onLinked(i: WhatsAppInstance): void {
+    this.stopLinkPoll();
+    this.messages.add({ severity: 'success', summary: 'WhatsApp vinculado', detail: `«${i.name}» quedó conectada${i.phoneNumber ? ' con el ' + this.fmtPhone(i.phoneNumber) : ''}.` });
+  }
   onLinkHide(): void {
+    this.stopLinkPoll();
     this.linkTarget.set(null);
     this.linkInfo.set(null);
     this.reload();

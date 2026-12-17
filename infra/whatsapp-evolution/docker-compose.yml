@@ -1,0 +1,81 @@
+# WhatsApp (Evolution API v2.3.8, open source - https://github.com/EvolutionAPI/evolution-api)
+# Isolated from the PMS stack: own Postgres + Redis, memory caps, no public ports.
+# The PMS backend reaches it at http://evolution-api:8080 over the shared docker network.
+name: whatsapp-evolution
+services:
+  evolution-api:
+    image: evoapicloud/evolution-api:v2.3.8
+    container_name: evolution-api
+    restart: unless-stopped
+    env_file: evolution.secrets
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      SERVER_URL: http://evolution-api:8080
+      TELEMETRY_ENABLED: "false"
+      LOG_LEVEL: ERROR,WARN,INFO
+      DEL_INSTANCE: "false"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_CLIENT_NAME: evolution_exchange
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"
+      DATABASE_SAVE_MESSAGE_UPDATE: "true"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://evolution-redis:6379/6
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_REDIS_SAVE_INSTANCES: "false"
+      CACHE_LOCAL_ENABLED: "false"
+      WEBHOOK_GLOBAL_ENABLED: "false"
+      RABBITMQ_ENABLED: "false"
+      SQS_ENABLED: "false"
+      WEBSOCKET_ENABLED: "false"
+      CONFIG_SESSION_PHONE_CLIENT: RIZZOS PMS
+      CONFIG_SESSION_PHONE_NAME: Chrome
+      QRCODE_LIMIT: "30"
+      LANGUAGE: es
+      TZ: America/Lima
+    ports:
+      - "127.0.0.1:8081:8080"   # local-only (SSH tunnel for diagnostics)
+    volumes:
+      - evolution_instances:/evolution/instances
+    depends_on:
+      - evolution-postgres
+      - evolution-redis
+    mem_limit: 700m
+    networks: [evo, pms]
+
+  evolution-postgres:
+    image: postgres:16-alpine
+    container_name: evolution-postgres
+    restart: unless-stopped
+    env_file: evolution.secrets
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_DB: evolution
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+    volumes:
+      - evolution_pg:/var/lib/postgresql/data
+    mem_limit: 256m
+    networks: [evo]
+
+  evolution-redis:
+    image: redis:7-alpine
+    container_name: evolution-redis
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    mem_limit: 80m
+    networks: [evo]
+
+networks:
+  evo: {}
+  pms:
+    external: true
+    name: hotelsuite_default
+
+volumes:
+  evolution_instances:
+  evolution_pg:
