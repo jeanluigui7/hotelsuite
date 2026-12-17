@@ -69,8 +69,16 @@ export const workShiftsService = {
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: { select: { name: true } } } });
     const isCleaning = (user?.role?.name ?? '').toLowerCase().includes('limpieza');
     if (isCleaning) {
+      // La huella ES la que finaliza el turno de limpieza (pollLogout → cleaningService.closeShift), así
+      // que un turno ABIERTO no bloquea por sí mismo: solo lo que el usuario debe resolver antes
+      // (ropa sin enviar / limpiezas en curso). Antes bloqueaba con cualquier turno abierto y el
+      // personal de Limpieza nunca podía finalizar aunque ya hubiera enviado la ropa.
       const cleaning = await prisma.cleaningShift.findFirst({ where: { userId, status: 'OPEN' }, orderBy: { openedAt: 'desc' } });
-      if (cleaning) return 'Envía la ropa a lavandería y finaliza tu turno de limpieza antes de cerrar sesión.';
+      if (cleaning) {
+        if (!cleaning.laundrySent) return 'Envía la ropa a lavandería antes de finalizar tu turno.';
+        const inProgress = await prisma.housekeepingTask.count({ where: { branchId: cleaning.branchId, status: 'IN_PROGRESS', assignedToUserId: userId } });
+        if (inProgress > 0) return `Tienes ${inProgress} limpieza(s) en curso. Finalízala(s) antes de cerrar tu turno.`;
+      }
     }
     return null;
   },
