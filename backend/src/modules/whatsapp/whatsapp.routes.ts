@@ -4,6 +4,7 @@ import { authenticate } from '../../middlewares/auth.middleware';
 import { tenant } from '../../middlewares/tenant.middleware';
 import { requireAnyPermission, requirePermission } from '../../middlewares/rbac.middleware';
 import { whatsappController as c } from './whatsapp.controller';
+import { waEventsController as ev } from './events/wa-events.controller';
 
 export const whatsappRouter = Router();
 
@@ -38,3 +39,9 @@ whatsappRouter.post('/whatsapp/messages/:id/retry', requirePermission('whatsapp'
 // Teléfono del admin para avisos de solicitudes (R5)
 whatsappRouter.get('/whatsapp/notify-config', requirePermission('whatsappadmin', 'view'), asyncHandler(c.getNotifyConfig));
 whatsappRouter.put('/whatsapp/notify-config', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.setNotifyConfig));
+
+// Mensajes automáticos al huésped + Notificaciones internas (configuración por sucursal)
+whatsappRouter.get('/whatsapp/events/config', requirePermission('whatsappadmin', 'view'), asyncHandler(ev.get));
+whatsappRouter.put('/whatsapp/events/config', requirePermission('whatsappadmin', 'edit'), asyncHandler(ev.update));
+whatsappRouter.post('/whatsapp/events/preview', requirePermission('whatsappadmin', 'view'), asyncHandler(ev.preview));
+whatsappRouter.post('/whatsapp/events/test', requirePermission('whatsappadmin', 'edit'), asyncHandler(ev.test));

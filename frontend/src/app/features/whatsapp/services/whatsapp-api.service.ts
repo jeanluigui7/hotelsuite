@@ -51,6 +51,51 @@ export interface TestResult {
   to: string | null;
 }
 
+// ── Eventos (mensajes automáticos + notificaciones internas) ──
+export type EventAudience = 'GUEST' | 'INTERNAL';
+export interface EventCatalogItem {
+  key: string;
+  audience: EventAudience;
+  title: string;
+  description: string;
+  variables: string[];
+  defaultTemplate: string;
+  minutesBefore: number | null;
+}
+export interface Recipient { phone: string; label: string }
+export interface GuestEventConfig {
+  enabled: boolean;
+  title: string;
+  template: string;
+  options: Record<string, boolean>;
+  minutesBefore?: number;
+}
+export interface InternalEventConfig {
+  enabled: boolean;
+  title: string;
+  template: string;
+  instanceId: string | null;
+  recipients: Recipient[];
+}
+export interface EventsConfig {
+  autoSend: boolean;
+  aiAgent: boolean;
+  defaultInstanceId: string | null;
+  guest: Record<string, GuestEventConfig>;
+  internal: Record<string, InternalEventConfig>;
+}
+export interface EventsConfigResponse {
+  config: EventsConfig;
+  catalog: EventCatalogItem[];
+  welcomeOptions: { key: string; label: string; default: boolean }[];
+}
+export interface EventsConfigUpdate {
+  autoSend?: boolean;
+  defaultInstanceId?: string | null;
+  guest?: Record<string, GuestEventConfig>;
+  internal?: Record<string, InternalEventConfig>;
+}
+
 export interface MessageTemplate {
   id: string;
   name: string;
@@ -146,5 +191,19 @@ export class WhatsappApiService {
   }
   setNotifyConfig(adminPhone: string): Observable<ApiResponse<{ adminPhone: string }>> {
     return this.http.put<ApiResponse<{ adminPhone: string }>>(`${this.api}/notify-config`, { adminPhone });
+  }
+
+  // ── Eventos ──
+  eventsConfig(): Observable<ApiResponse<EventsConfigResponse>> {
+    return this.http.get<ApiResponse<EventsConfigResponse>>(`${this.api}/events/config`);
+  }
+  saveEventsConfig(body: EventsConfigUpdate): Observable<ApiResponse<EventsConfigResponse>> {
+    return this.http.put<ApiResponse<EventsConfigResponse>>(`${this.api}/events/config`, body);
+  }
+  previewEvent(key: string, template: string, options?: Record<string, boolean>): Observable<ApiResponse<{ text: string; unknown: string[] }>> {
+    return this.http.post<ApiResponse<{ text: string; unknown: string[] }>>(`${this.api}/events/preview`, { key, template, options });
+  }
+  testEvent(body: { key: string; template: string; options?: Record<string, boolean>; countryCode: string; number: string }): Observable<ApiResponse<TestResult>> {
+    return this.http.post<ApiResponse<TestResult>>(`${this.api}/events/test`, body);
   }
 }

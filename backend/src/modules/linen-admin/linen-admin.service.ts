@@ -4,6 +4,7 @@ import { ForbiddenError, ValidationError } from '../../shared/errors';
 import { requireActiveBranch } from '../../shared/scope';
 import { prisma } from '../../config/prisma';
 import { operationsConfigService } from '../operations-config/operations-config.service';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 
 /** Lado administrador del inventario de ropa: transferir ropa a un piso (suministrar) y
  *  atender las solicitudes de ropa que envía limpieza (LinenMovement type REQUEST). */
@@ -402,9 +403,26 @@ export const linenAdminService = {
         });
         records.push(wo);
       }
-      return records.length;
+      return records;
     });
-    return { ok: true, count: done, motivo: dto.motivo };
+    // Baja definitiva de ropa (dañada/robada). El RETORNO al almacén central no es una baja.
+    if (dto.motivo !== 'RETORNO' && done.length) {
+      const names = new Map(
+        (await prisma.linenItem.findMany({ where: { id: { in: dto.rows.map((r) => r.linenItemId) } }, select: { id: true, name: true } })).map((x) => [x.id, x.name] as const),
+      );
+      waEvents.notify('PRODUCT_WRITEOFF', {
+        branchId,
+        sourceRef: `linen-writeoff:${done[0].id}`,
+        userId: scope.userId,
+        vars: {
+          area: 'Limpieza (ropa)',
+          reason: dto.motivo === 'DANADO' ? 'Dañado' : dto.motivo === 'ROBADO' ? 'Robado' : dto.motivo,
+          items_list: dto.rows.map((r) => `• ${r.quantity}× ${names.get(r.linenItemId) ?? 'prenda'} (piso ${r.floor})`).join('\n'),
+          notes: notes ? `📝 ${notes}` : '',
+        },
+      });
+    }
+    return { ok: true, count: done.length, motivo: dto.motivo };
   },
 
   /** Historial de bajas de ropa (más reciente primero). */

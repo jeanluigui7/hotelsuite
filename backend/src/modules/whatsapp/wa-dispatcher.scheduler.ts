@@ -1,5 +1,6 @@
 import { logger } from '../../config/logger';
 import { waMessagingService } from './wa-messaging.service';
+import { waEvents } from './events/wa-events.service';
 
 /**
  * Despachador de WhatsApp: cada 30 s reintenta los mensajes pendientes vencidos y recupera los que
@@ -20,4 +21,17 @@ export function startWaDispatcherScheduler(): void {
     }
   };
   setInterval(() => void tick(), 30_000).unref();
+
+  // Recordatorio de salida: revisa cada minuto las estadías por vencer (idempotente por salida).
+  let scanning = false;
+  setInterval(() => {
+    if (scanning) return;
+    scanning = true;
+    waEvents
+      .scanCheckoutReminders()
+      .catch((err) => logger.warn({ err }, 'wa checkout reminder scan failed'))
+      .finally(() => {
+        scanning = false;
+      });
+  }, 60_000).unref();
 }

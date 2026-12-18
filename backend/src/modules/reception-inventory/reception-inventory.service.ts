@@ -5,7 +5,7 @@ import { buildProductKardex, productWarehouses } from '../../shared/product-kard
 import { requireActiveBranch } from '../../shared/scope';
 import { requireReceptionFlag, RECEPTION_BLIND_KEYS } from '../operations-config/operations-config.service';
 import { prisma } from '../../config/prisma';
-import { notifyAdmin } from '../../shared/notify';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { applyStockTx, createMovementTx } from '../movements/movements.repository';
 import { productsRepository } from '../products/products.repository';
@@ -365,8 +365,13 @@ export const receptionInventoryService = {
       (await prisma.product.findMany({ where: { id: { in: dto.items.map((i) => i.productId) } }, select: { id: true, name: true } }))
         .map((x) => [x.id, x.name] as const),
     );
-    const detail = dto.items.map((i) => `${i.quantity}× ${names.get(i.productId) ?? 'producto'}`).join(', ');
-    await notifyAdmin(branchId, `📦 RIZZOS · Solicitud de productos de Recepción: ${detail}.`);
+    const list = dto.items.map((i) => `• ${i.quantity}× ${names.get(i.productId) ?? 'producto'}`).join('\n');
+    waEvents.notify('PRODUCT_REQUEST', {
+      branchId,
+      sourceRef: `request:${created.id}`,
+      userId: scope.userId,
+      vars: { source: 'Recepción', items_list: list, notes: dto.notes ? `📝 ${dto.notes}` : '' },
+    });
     return created;
   },
 
@@ -621,10 +626,22 @@ export const receptionInventoryService = {
     }
 
     // VENCIDO / PERDIDO: sale del inventario de recepción y queda el rastro (StockWriteOff + Kardex).
-    await prisma.$transaction(async (tx) => {
+    const wo = await prisma.$transaction(async (tx) => {
       await tx.stock.update({ where: { productId_warehouseId: { productId: dto.productId, warehouseId: whId } }, data: { quantity: { decrement: dto.quantity } } });
       await tx.inventoryMovement.create({ data: { branchId, productId: dto.productId, warehouseId: whId, type: 'OUT', quantity: -dto.quantity, reference: `Baja (${reason})`, createdByUserId: scope.userId } });
-      await tx.stockWriteOff.create({ data: { branchId, productId: dto.productId, quantity: dto.quantity, reason, createdByUserId: scope.userId } });
+      return tx.stockWriteOff.create({ data: { branchId, productId: dto.productId, quantity: dto.quantity, reason, createdByUserId: scope.userId } });
+    });
+    const woProduct = await prisma.product.findUnique({ where: { id: dto.productId }, select: { name: true } });
+    waEvents.notify('PRODUCT_WRITEOFF', {
+      branchId,
+      sourceRef: `writeoff:${wo.id}`,
+      userId: scope.userId,
+      vars: {
+        area: 'Recepción',
+        reason: motivo === 'VENCIDO' ? 'Vencido' : motivo === 'PERDIDO' ? 'Perdido' : motivo,
+        items_list: `• ${dto.quantity}× ${woProduct?.name ?? 'producto'}`,
+        notes: dto.notes ? `📝 ${dto.notes}` : '',
+      },
     });
     return { ok: true, motivo };
   },

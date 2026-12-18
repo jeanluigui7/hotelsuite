@@ -21,6 +21,7 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { frigobarReviewService } from '../frigobar-review/frigobar-review.service';
 import { customRateBlockService } from '../custom-rate-block/custom-rate-block.service';
 import { staysRepository, type StayWithRelations } from './stays.repository';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 import type { CancelCheckInDto, CancelRenewalDto, ChangeRoomDto, CheckInDto, CheckOutDto, RevertCheckOutDto, PayStayDto, RenewDto, UpdateStayDetailsDto } from './stays.schema';
 
 const SORTABLE = ['checkInAt', 'plannedCheckoutAt', 'status'] as const;
@@ -477,6 +478,8 @@ export const staysService = {
         meta: { room: room.number, base: basePrice, final: finalP, tierId: dto.tierId ?? null, priceOverride: dto.priceOverride ?? null, guest: gName || null, stayId: created.id },
       });
     }
+    // WhatsApp: bienvenida al huésped + nuevo alquiler (se arman ~60 s después, con pago/vuelto/WiFi).
+    waEvents.checkIn({ branchId: created.branchId, stayId: created.id, userId: scope.userId });
     return serialize(created);
   },
 
@@ -558,6 +561,7 @@ export const staysService = {
       detail: `${coGuest || 'Huésped'} · Salida${lateCharge > 0 ? ` · Tiempo excedido S/ ${lateCharge.toFixed(2)} (sin cobrar)` : ''}`,
       meta: { room: stay.room?.number ?? null, guest: coGuest || null, lateCharge: lateCharge || 0, roomStatus: dto.roomStatus, stayId: id },
     });
+    waEvents.checkOut({ branchId: stay.branchId, stayId: id, userId: scope.userId });
     return serialize(result as StayWithRelations);
   },
 
@@ -999,6 +1003,7 @@ export const staysService = {
       }
     }
 
+    let renewalId = '';
     await prisma.$transaction(async (tx) => {
       await tx.stay.update({
         where: { id },
@@ -1016,7 +1021,7 @@ export const staysService = {
       // Enlaza los beneficios del nuevo período a la venta de renovación (para cancelarlos al anularla).
       if (renewBenefits.length) await tx.stayBenefit.createMany({ data: renewBenefits.map((b) => ({ ...b, stayId: id, saleId: rSale.id })) });
       // Registra la renovación (minutos añadidos) para poder recalcular la salida con solo las válidas.
-      await tx.stayRenewal.create({
+      const ren = await tx.stayRenewal.create({
         data: {
           branchId, stayId: id, saleId: rSale.id,
           mode: dto.newCheckoutAt ? 'CALENDAR' : dto.mode === 'HOURS' ? 'HOURS' : 'NIGHTS',
@@ -1024,6 +1029,7 @@ export const staysService = {
           prevCheckoutAt: current, newCheckoutAt: newCheckout, status: 'ACTIVE', createdByUserId: scope.userId,
         },
       });
+      renewalId = ren.id;
     });
     const updated = await staysRepository.findById(id);
     // Reasignación de WiFi al renovar: consume el voucher anterior y toma uno nuevo de la categoría.
@@ -1040,6 +1046,7 @@ export const staysService = {
         : `${ref} · S/ ${price.toFixed(2)} ${paidNow > 0 ? `(pagó S/ ${paidNow.toFixed(2)}, resto a cuenta)` : 'cargados a cuenta'}`,
       meta: { room: u.room?.number ?? null, amount: price, paidNow, methods: rMethods || null, mode: dto.mode, concept: ref, stayId: id },
     });
+    if (renewalId) waEvents.renewal({ branchId, stayId: id, renewalId, userId: scope.userId });
     return serialize(u);
   },
 
@@ -1214,6 +1221,7 @@ export const staysService = {
       detail: `${chGuest || 'Huésped'} · Hab. ${stay.room?.number ?? '?'} → ${dest.number} · Origen queda ${dto.originStatus === 'FREE' ? 'disponible' : 'en limpieza'}`,
       meta: { from: stay.room?.number ?? null, to: dest.number, originStatus: dto.originStatus, stayId: id },
     });
+    waEvents.roomChange({ branchId, stayId: id, previousRoom: stay.room?.number ?? '?', userId: scope.userId });
     return serialize(result as StayWithRelations);
   },
 

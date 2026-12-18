@@ -60,11 +60,14 @@ export const waMessagingService = {
    * Registra un mensaje saliente y lo programa para envío. Si ya existe un mensaje con el mismo
    * idempotencyKey, devuelve ese (no duplica). Con `waitForDispatch`, espera el resultado del envío.
    */
-  async enqueue(input: EnqueueInput, opts: { waitForDispatch?: boolean } = {}): Promise<WaMessage> {
+  async enqueue(input: EnqueueInput, opts: { waitForDispatch?: boolean; deferRenderMs?: number } = {}): Promise<WaMessage> {
     const to = normalizePhone(input.to, input.countryCode);
     if (!to) throw new ValidationError('El número de WhatsApp no es válido.');
     const type = input.type ?? 'TEXT';
-    if (type === 'TEXT' && !(input.body ?? '').trim()) throw new ValidationError('El mensaje está vacío.');
+    // Render diferido (eventos): el cuerpo se arma justo antes de enviar → aquí puede venir vacío.
+    const deferred = opts.deferRenderMs !== undefined;
+    if (deferred && !input.eventKey) throw new ValidationError('Un mensaje diferido necesita su evento.');
+    if (!deferred && type === 'TEXT' && !(input.body ?? '').trim()) throw new ValidationError('El mensaje está vacío.');
     const idempotencyKey = input.idempotencyKey ?? randomUUID();
 
     const existing = await waRepository.findByIdempotencyKey(idempotencyKey);
@@ -98,6 +101,7 @@ export const waMessagingService = {
         sentByUserId: input.userId ?? null,
         roomId: input.roomId ?? null,
         stayId: input.stayId ?? null,
+        nextAttemptAt: deferred && (opts.deferRenderMs ?? 0) > 0 ? new Date(Date.now() + (opts.deferRenderMs ?? 0)) : null,
       });
     } catch (err) {
       // Carrera con el mismo idempotencyKey: el otro proceso ganó → se devuelve ese mensaje.
@@ -106,7 +110,7 @@ export const waMessagingService = {
       throw err;
     }
 
-    if (conversationId) {
+    if (conversationId && !(deferred && !input.body)) {
       await waRepository.touchConversation(conversationId, {
         lastMessageAt: msg.createdAt,
         lastMessagePreview: preview(input.body, type),
@@ -115,6 +119,8 @@ export const waMessagingService = {
       });
     }
 
+    // Diferido con espera: lo despacha el scheduler cuando vence nextAttemptAt.
+    if (deferred && (opts.deferRenderMs ?? 0) > 0) return msg;
     if (opts.waitForDispatch) {
       await this.dispatch(msg.id);
       return (await waRepository.findMessage(msg.id)) ?? msg;
@@ -129,8 +135,26 @@ export const waMessagingService = {
   async dispatch(messageId: string): Promise<void> {
     try {
       if (!(await waRepository.claimMessage(messageId))) return;
-      const msg = await waRepository.findMessage(messageId);
+      let msg = await waRepository.findMessage(messageId);
       if (!msg) return;
+
+      // Mensaje de evento con render diferido: se arma ahora con los datos vigentes.
+      if (msg.body == null && msg.eventKey) {
+        const { waEvents } = await import('./events/wa-events.service');
+        const r = await waEvents.renderDeferred(msg);
+        if ('cancel' in r) {
+          await waRepository.updateMessage(msg.id, { status: 'CANCELLED', lastError: r.cancel, nextAttemptAt: null });
+          return;
+        }
+        msg = await waRepository.updateMessage(msg.id, { body: r.body });
+        if (msg.conversationId) {
+          await waRepository.touchConversation(msg.conversationId, {
+            lastMessageAt: new Date(),
+            lastMessagePreview: preview(r.body, 'TEXT'),
+            lastDirection: 'OUT',
+          });
+        }
+      }
 
       const instance: WhatsAppInstance | null = msg.instanceId
         ? await waRepository.findInstance(msg.instanceId)

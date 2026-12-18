@@ -11,6 +11,11 @@ const routes: Routes = [
     path: 'mensajes',
     loadComponent: () => import('./mensajes/message-config.component').then((m) => m.MessageConfigComponent),
   },
+  {
+    path: 'notificaciones',
+    loadComponent: () =>
+      import('./notificaciones/internal-notifications.component').then((m) => m.WaInternalNotificationsComponent),
+  },
   { path: ':sub', component: PlaceholderPageComponent },
 ];
 

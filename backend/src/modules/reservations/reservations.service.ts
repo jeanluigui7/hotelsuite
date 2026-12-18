@@ -10,6 +10,19 @@ import { reservationsRepository, type ReservationFull, type ReservationListRow, 
 import { availabilityService } from './availability.service';
 import { reservationsConfigService } from '../reservations-config/reservations-config.service';
 import type { AddPaymentDto, ChangeStatusDto, CreateReservationDto, ShareReservationDto, UpdateReservationDto } from './reservations.schema';
+import { waEvents } from '../whatsapp/events/wa-events.service';
+
+/** WhatsApp: confirmación de reserva al contacto (idempotente por reserva: se envía una sola vez). */
+function notifyConfirmed(branchId: string, userId: string, r: { id: string; contactPhone: string | null; phone: string | null; contactName: string | null; guestName: string | null; guestId: string | null }): void {
+  waEvents.reservationConfirmed({
+    branchId,
+    reservationId: r.id,
+    phone: r.contactPhone || r.phone,
+    name: r.contactName || r.guestName,
+    guestId: r.guestId,
+    userId,
+  });
+}
 
 const SORTABLE = ['expectedCheckInAt', 'createdAt', 'status'] as const;
 
@@ -335,6 +348,7 @@ export const reservationsService = {
       detail: `${dto.contacto.nombre ?? 'Cliente'} · ${dto.habitaciones.length} hab · ${dto.entradaAt.toLocaleString('es-PE')}`,
       meta: { reservationId: r.id, code, rooms: dto.habitaciones.length, estado: dto.estado },
     });
+    if (isConfirmed) notifyConfirmed(branchId, scope.userId, fullNew);
     return serialize((await reservationsRepository.findById(r.id))!);
   },
 
@@ -357,6 +371,7 @@ export const reservationsService = {
       detail: `Reserva modificada · ${dto.contacto.nombre ?? 'Cliente'}`,
       meta: { reservationId: id, code },
     });
+    if (isConfirmedUpd && existing.status !== 'CONFIRMED') notifyConfirmed(branchId, scope.userId, fullUpd);
     return serialize((await reservationsRepository.findById(id))!);
   },
 
@@ -432,7 +447,7 @@ export const reservationsService = {
 
   async changeStatus(scope: RequestScope, id: string, dto: ChangeStatusDto) {
     const branchId = requireActiveBranch(scope);
-    await this.getEntity(scope, id);
+    const before = await this.getEntity(scope, id);
     const status = STATUS_FROM_ESTADO[dto.estado];
     const data: Prisma.ReservationUncheckedUpdateInput = { status };
     if (dto.estado === 'CANCELADA' && dto.motivo) data.notes = dto.motivo;
@@ -448,6 +463,7 @@ export const reservationsService = {
       detail: `Reserva → ${dto.estado}${dto.motivo ? ` · ${dto.motivo}` : ''}`,
       meta: { reservationId: id, estado: dto.estado },
     });
+    if (dto.estado === 'CONFIRMADA' && before.status !== 'CONFIRMED') notifyConfirmed(branchId, scope.userId, r);
     return serialize(r);
   },
 

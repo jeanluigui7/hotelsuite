@@ -9,6 +9,7 @@ import { maintenanceRepository } from './maintenance.repository';
 import { recomputeRoomBlock, resolveFaultSnapshot } from './fault-block';
 import { recordActivity } from '../activity-log/activity.emitter';
 import type { CreateMaintenanceDto, ReportFaultsDto, ResolveFaultDto, UpdateMaintenanceDto } from './maintenance.schema';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 
 async function roomMap(branchId: string): Promise<Map<string, string>> {
   const rooms = await prisma.room.findMany({ where: { branchId }, select: { id: true, number: true } });
@@ -116,9 +117,10 @@ export const maintenanceService = {
       severity: snap.severity,
       photo: dto.photo ?? null,
     });
-    if (dto.roomId && dto.status !== 'DONE' && dto.status !== 'CANCELLED') await recomputeRoomBlock(dto.roomId);
+    if (dto.roomId && dto.status !== 'DONE' && dto.status !== 'CANCELLED') await recomputeRoomBlock(dto.roomId, { userId: scope.userId });
     const rmap = await roomMap(branchId);
     const num = m.roomId ? rmap.get(m.roomId) : null;
+    if (m.status !== 'DONE' && m.status !== 'CANCELLED') waEvents.faultReported(m, num ?? null, scope.userId);
     void recordActivity(scope, {
       activity: 'MAINTENANCE', area: 'MANTENIMIENTO', roomId: m.roomId, entityId: m.id,
       reference: num ? `Hab. ${num}` : 'Mantenimiento',
@@ -158,7 +160,8 @@ export const maintenanceService = {
       });
       created.push(m);
     }
-    const blocked = await recomputeRoomBlock(dto.roomId);
+    const blocked = await recomputeRoomBlock(dto.roomId, { userId: scope.userId });
+    for (const m of created) waEvents.faultReported(m, num, scope.userId);
     const crit = created.filter((m) => m.severity === 'CRITICA').length;
     void recordActivity(scope, {
       activity: 'MAINTENANCE', area: 'MANTENIMIENTO', roomId: dto.roomId,

@@ -7,6 +7,7 @@ import { applyStockTx, createMovementTx } from '../movements/movements.repositor
 import { cashRepository } from '../cash/cash.repository';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { productWarehouses } from '../../shared/product-kardex';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 
 const KIND_LABEL: Record<string, string> = { VENCIDO: 'Vencido', MERMA: 'Merma', FALTANTE: 'Faltante', SOBRANTE: 'Sobrante', TRANSFER: 'Transferencia' };
 
@@ -104,6 +105,17 @@ export const adjustmentsService = {
       activity: 'INVENTORY_ADJUST', area: 'INVENTARIO', entityId: adjRes.id, roomId: dto.roomId ?? null, reference: `Producto ${product.name}`,
       detail: `${KIND_LABEL[dto.kind] ?? dto.kind} · ${product.name} x${dto.quantity}${reference ? ` · ${reference}` : ''}`,
       meta: { kind: dto.kind, product: product.name, quantity: dto.quantity, warehouse: wh.name, reference, room: dto.roomId ?? null },
+    });
+    waEvents.notify('PRODUCT_WRITEOFF', {
+      branchId,
+      sourceRef: `adjust:${adjRes.id}`,
+      userId: scope.userId,
+      vars: {
+        area: wh.name,
+        reason: KIND_LABEL[dto.kind] ?? dto.kind,
+        items_list: `• ${dto.quantity}× ${product.name}`,
+        notes: reference ? `📝 ${reference}` : '',
+      },
     });
     return adjRes;
   },

@@ -9,6 +9,7 @@ import { roomTypesRepository } from '../room-types/room-types.repository';
 import { subWarehousesService } from '../subwarehouses/subwarehouses.service';
 import { frigobarReviewService } from '../frigobar-review/frigobar-review.service';
 import type { ChangeRoomStatusDto, CreateRoomDto, UpdateRoomDto } from './rooms.schema';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 
 async function assertRoomTypeInBranch(roomTypeId: string, branchId: string): Promise<void> {
   const rt = await roomTypesRepository.findById(roomTypeId);
@@ -223,7 +224,11 @@ export const roomsService = {
     if (room.status === 'OCCUPIED') {
       throw new ValidationError('No se puede cambiar manualmente el estado de una habitación ocupada; realice el check-out');
     }
-    return roomsRepository.updateStatus(id, dto.status);
+    const updated = await roomsRepository.updateStatus(id, dto.status);
+    if (dto.status === 'MAINTENANCE' && room.status !== 'MAINTENANCE') {
+      waEvents.roomMaintenance({ branchId: room.branchId, roomNumber: room.number, reason: 'Cambio manual de estado a mantenimiento', ref: `${id}:${Date.now()}`, userId: scope.userId });
+    }
+    return updated;
   },
 
   async remove(scope: RequestScope, id: string) {

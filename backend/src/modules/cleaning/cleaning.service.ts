@@ -4,7 +4,7 @@ import { ValidationError } from '../../shared/errors';
 import { requireActiveBranch } from '../../shared/scope';
 import { requireOpenCleaningShift } from '../../shared/cleaning-shift';
 import { prisma } from '../../config/prisma';
-import { notifyAdmin } from '../../shared/notify';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 import { shiftLogsService } from '../shift-logs/shift-logs.service';
 import { consumeFloorTx, closeLinenShiftForBranch } from '../linen-admin/linen-admin.service';
 import { resolveRoomFloor } from '../room-inventory/room-inventory.service';
@@ -447,6 +447,7 @@ export const cleaningService = {
       // problema, con gravedad del catálogo. Solo las CRÍTICAS bloquean la habitación; las
       // leves/intermedias se registran pero dejan seguir el flujo normal (checkout/renovación).
       let hasCritical = false;
+      let firstCriticalId: string | null = null;
       let idx = 0;
       for (const p of problems) {
         const snap = await resolveFaultSnapshot({
@@ -460,7 +461,7 @@ export const cleaningService = {
         const parts = [p.observacion || ''];
         if (idx === 0 && dto?.observacionesGenerales) parts.push(`Generales: ${dto.observacionesGenerales}`);
         const desc = parts.filter(Boolean).join(' · ') || null;
-        await prisma.maintenance.create({
+        const fault = await prisma.maintenance.create({
           data: {
             branchId, roomId, status: 'OPEN', createdByUserId: scope.userId,
             title: `${snap.faultLabel ?? 'Falla'} · Hab. ${room.number}`.slice(0, 150),
@@ -469,15 +470,20 @@ export const cleaningService = {
             faultLabel: snap.faultLabel, severity: snap.severity, photo: p.photo || null,
           },
         });
+        waEvents.faultReported(fault, room.number, scope.userId);
+        if (snap.severity === 'CRITICA' && !firstCriticalId) firstCriticalId = fault.id;
         idx += 1;
       }
       if (hasCritical) {
         // Crítica: se corta el ciclo y la habitación queda bloqueada en MANTENIMIENTO.
         await prisma.room.update({ where: { id: roomId }, data: { status: 'MAINTENANCE', blocked: true } });
+        if (!room.blocked && firstCriticalId) {
+          waEvents.roomMaintenance({ branchId, roomNumber: room.number, reason: 'Falla crítica reportada al finalizar la limpieza', ref: firstCriticalId, userId: scope.userId });
+        }
         return { ok: true, maintenance: true };
       }
       // Sin crítica: recalcula el bloqueo (respeta críticas previas) y sigue el flujo normal.
-      await recomputeRoomBlock(roomId);
+      await recomputeRoomBlock(roomId, { userId: scope.userId });
     }
     // Renovación (el huésped sigue dentro): la habitación NO se libera, vuelve a OCUPADA
     // y se registra el progreso de la limpieza de renovación.
@@ -1185,8 +1191,13 @@ export const cleaningService = {
       (await prisma.linenItem.findMany({ where: { id: { in: dto.items.map((i) => i.linenItemId) } }, select: { id: true, name: true } }))
         .map((x) => [x.id, x.name] as const),
     );
-    const detail = dto.items.map((i) => `${i.quantity}× ${names.get(i.linenItemId) ?? 'ítem'} (piso ${i.floor})`).join(', ');
-    await notifyAdmin(branchId, `🧺 RIZZOS · Solicitud de ropa de Limpieza: ${detail}.`);
+    const list = dto.items.map((i) => `• ${i.quantity}× ${names.get(i.linenItemId) ?? 'ítem'} (piso ${i.floor})`).join('\n');
+    waEvents.notify('PRODUCT_REQUEST', {
+      branchId,
+      sourceRef: `linen:${scope.userId}:${Date.now()}`,
+      userId: scope.userId,
+      vars: { source: 'Limpieza (ropa)', items_list: list, notes: '' },
+    });
     return { requested: dto.items.length };
   },
 

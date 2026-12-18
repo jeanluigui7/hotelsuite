@@ -4,6 +4,7 @@ import { requireActiveBranch } from '../../shared/scope';
 import { NotFoundError, ConflictError } from '../../shared/errors';
 import { prisma } from '../../config/prisma';
 import { cashRepository } from '../cash/cash.repository';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 
 /**
  * Saldo de VUELTO pendiente por estancia (subsistema A). Nace cuando el cliente entrega de más y el
@@ -32,7 +33,7 @@ export const changeCreditsService = {
     const room = stay.room?.number ?? null;
     const amount = round2(dto.amount);
 
-    return prisma.$transaction(async (tx) => {
+    const created = await prisma.$transaction(async (tx) => {
       const credit = await tx.changeCredit.create({
         data: {
           branchId, stayId: stay.id, guestId: stay.guestId, room, originSessionId: session.id,
@@ -49,6 +50,8 @@ export const changeCreditsService = {
       });
       return credit;
     });
+    waEvents.changePending({ branchId, changeId: created.id, stayId: stay.id, userId: scope.userId });
+    return created;
   },
 
   /** Saldo de vuelto pendiente (suma) de una estancia. Para validar pagos con método VUELTO. */
@@ -113,7 +116,7 @@ export const changeCreditsService = {
     if (!session) throw new ConflictError('Abre una caja para poder entregar el vuelto.');
     const total = round2(credits.reduce((a, c) => a + Number(c.remaining), 0));
     const room = credits[0].room;
-    return prisma.$transaction(async (tx) => {
+    const res = await prisma.$transaction(async (tx) => {
       await tx.cashMovement.create({
         data: {
           cashSessionId: session.id, branchId, type: 'OUT', amount: total, method: 'CASH', category: 'MOVEMENT',
@@ -126,6 +129,8 @@ export const changeCreditsService = {
       });
       return { delivered: total, count: credits.length };
     });
+    waEvents.changeDelivered({ branchId, changeId: credits[0].id, stayId, amount: total, userId: scope.userId });
+    return res;
   },
 
   /**
@@ -167,7 +172,7 @@ export const changeCreditsService = {
     if (!session) throw new ConflictError('Abre una caja para poder entregar el vuelto.');
     const rem = round2(Number(credit.remaining));
 
-    return prisma.$transaction(async (tx) => {
+    const res = await prisma.$transaction(async (tx) => {
       await tx.cashMovement.create({
         data: {
           cashSessionId: session.id, branchId, type: 'OUT', amount: rem, method: 'CASH', category: 'MOVEMENT',
@@ -178,5 +183,7 @@ export const changeCreditsService = {
         where: { id }, data: { status: 'ENTREGADO', remaining: 0, closedAt: new Date(), closedSessionId: session.id },
       });
     });
+    waEvents.changeDelivered({ branchId, changeId: id, stayId: credit.stayId, amount: rem, userId: scope.userId });
+    return res;
   },
 };

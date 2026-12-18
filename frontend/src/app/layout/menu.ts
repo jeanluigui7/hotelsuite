@@ -219,6 +219,7 @@ export const ADMIN_MENU: MenuItem[] = [
     children: [
       { label: 'Instancias', route: '/whatsapp/instancias' },
       { label: 'Configuración de Mensajes', route: '/whatsapp/mensajes' },
+      { label: 'Notificaciones Internas', route: '/whatsapp/notificaciones' },
     ],
   },
   {

@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
+import { waEvents } from '../whatsapp/events/wa-events.service';
 
 /** Estados de un mantenimiento que cuentan como "abierto" para el bloqueo. */
 export const OPEN_STATUSES = ['OPEN', 'IN_PROGRESS'];
@@ -9,12 +10,14 @@ export const OPEN_STATUSES = ['OPEN', 'IN_PROGRESS'];
  * CRÍTICO abierto. Mantiene el estado operativo coherente (LIBRE con crítica → MANTENIMIENTO;
  * al desbloquear vuelve a limpieza u ocupada). Devuelve el estado `blocked` resultante.
  */
-export async function recomputeRoomBlock(roomId: string): Promise<boolean> {
-  const openCrit = await prisma.maintenance.count({
+export async function recomputeRoomBlock(roomId: string, ctx: { userId?: string | null } = {}): Promise<boolean> {
+  const firstCrit = await prisma.maintenance.findFirst({
     where: { roomId, severity: 'CRITICA', status: { in: OPEN_STATUSES } },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, faultLabel: true, title: true },
   });
-  const blocked = openCrit > 0;
-  const room = await prisma.room.findUnique({ where: { id: roomId }, select: { status: true, blocked: true } });
+  const blocked = !!firstCrit;
+  const room = await prisma.room.findUnique({ where: { id: roomId }, select: { status: true, blocked: true, branchId: true, number: true } });
   if (!room) return blocked;
   const data: Prisma.RoomUncheckedUpdateInput = {};
   if (room.blocked !== blocked) data.blocked = blocked;
@@ -24,6 +27,16 @@ export async function recomputeRoomBlock(roomId: string): Promise<boolean> {
     data.status = hasStay ? 'OCCUPIED' : 'CLEANING';
   }
   if (Object.keys(data).length) await prisma.room.update({ where: { id: roomId }, data });
+  // WhatsApp: solo cuando la habitación PASA a bloqueada (no en cada recálculo).
+  if (blocked && !room.blocked && firstCrit) {
+    waEvents.roomMaintenance({
+      branchId: room.branchId,
+      roomNumber: room.number,
+      reason: `Falla crítica: ${firstCrit.faultLabel ?? firstCrit.title}`,
+      ref: firstCrit.id,
+      userId: ctx.userId,
+    });
+  }
   return blocked;
 }
 
