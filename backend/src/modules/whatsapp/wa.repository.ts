@@ -44,6 +44,14 @@ export const waRepository = {
     return prisma.waConversation.update({ where: { id }, data });
   },
 
+  // ── Archivos ──
+  createMedia(data: { branchId: string; messageId: string; mime: string; name: string | null; data: Buffer }) {
+    return prisma.waMedia.create({ data: { ...data, size: data.data.length } });
+  },
+  findMediaByMessage(messageId: string) {
+    return prisma.waMedia.findUnique({ where: { messageId } });
+  },
+
   // ── Mensajes ──
   findMessage(id: string) {
     return prisma.waMessage.findUnique({ where: { id } });

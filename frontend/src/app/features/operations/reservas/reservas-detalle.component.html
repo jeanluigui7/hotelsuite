@@ -47,7 +47,7 @@
           <div class="box">
             <h3>Contacto</h3>
             <div class="kv"><span>{{ r.contacto.tipo === 'EMPRESA' ? 'Empresa' : 'Cliente' }}</span><b>{{ r.contacto.nombre }}</b></div>
-            <div class="kv"><span>Teléfono</span><b>{{ r.contacto.telefono || '—' }}</b></div>
+            <div class="kv"><span>Teléfono</span><b class="ph">{{ r.contacto.telefono || '—' }}@if (r.contacto.telefono) { <app-wa-button [phone]="r.contacto.telefono" [name]="r.contacto.nombre" [guestId]="r.contacto.guestId" /> }</b></div>
             <div class="kv"><span>Correo</span><b>{{ r.contacto.email || '—' }}</b></div>
           </div>
           <div class="box">

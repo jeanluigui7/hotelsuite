@@ -30,6 +30,8 @@ export interface OutgoingMessage {
   mediaUrl?: string | null;
   mediaName?: string | null;
   mediaMime?: string | null;
+  /** Contenido del adjunto en base64 (sin prefijo data:). */
+  mediaBase64?: string | null;
   location?: { latitude: number; longitude: number; name?: string; address?: string } | null;
 }
 
@@ -60,6 +62,8 @@ export interface WaProvider {
   /** Cierra la sesión en el proveedor. */
   disconnect(instance: WhatsAppInstance): Promise<void>;
   send(instance: WhatsAppInstance, message: OutgoingMessage): Promise<SendResult>;
+  /** Descarga el archivo de un mensaje RECIBIDO (imagen, documento, audio). Opcional. */
+  fetchMedia?(instance: WhatsAppInstance, externalId: string): Promise<{ base64: string; mime: string | null; name: string | null }>;
   /** Borra la sesión en el proveedor al eliminar la instancia (opcional). */
   remove?(instance: WhatsAppInstance): Promise<void>;
 }

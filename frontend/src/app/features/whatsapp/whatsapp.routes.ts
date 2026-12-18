@@ -2,7 +2,11 @@ import { Routes } from '@angular/router';
 import { PlaceholderPageComponent } from '../../shared/components/placeholder-page/placeholder-page.component';
 
 const routes: Routes = [
-  { path: '', component: PlaceholderPageComponent },
+  { path: '', pathMatch: 'full', redirectTo: 'conversaciones' },
+  {
+    path: 'conversaciones',
+    loadComponent: () => import('./conversaciones/conversations.component').then((m) => m.WaConversationsComponent),
+  },
   {
     path: 'instancias',
     loadComponent: () => import('./instancias/instances.component').then((m) => m.WaInstancesComponent),

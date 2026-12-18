@@ -2030,6 +2030,20 @@ model WaConversation {
 }
 
 /// Mensaje de WhatsApp (entrante o saliente). Es también el historial/auditoría de envíos.
+/// Archivo de WhatsApp (adjunto enviado por el PMS o copia de un archivo recibido). Máx. 5 MB.
+model WaMedia {
+  id        String   @id @default(uuid())
+  branchId  String
+  messageId String   @unique
+  mime      String
+  name      String?
+  size      Int
+  data      Bytes    @db.VarBinary(Max)
+  createdAt DateTime @default(now())
+
+  @@index([branchId])
+}
+
 model WaMessage {
   id               String    @id @default(uuid())
   branchId         String

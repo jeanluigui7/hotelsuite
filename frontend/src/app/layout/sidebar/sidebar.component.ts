@@ -5,6 +5,7 @@ import { MessageService } from 'primeng/api';
 import { ADMIN_MENU, menuForProfile, profileForRole, type MenuItem } from '../menu';
 import { AuthService } from '../../core/auth/auth.service';
 import { LayoutService } from '../layout.service';
+import { WaUnreadService } from '../../features/whatsapp/services/wa-unread.service';
 
 @Component({
   selector: 'app-sidebar',
@@ -47,6 +48,7 @@ import { LayoutService } from '../layout.service';
               <button type="button" class="menu-header" [class.active]="isOpen(item.route)" (click)="toggle(item.route)">
                 <i [class]="item.icon"></i>
                 <span class="label">{{ item.label }}</span>
+                @if (badgeOf(item.badge); as n) { <span class="cnt" [attr.aria-label]="n + ' sin leer'">{{ n }}</span> }
                 <i class="chevron pi" [class.pi-chevron-down]="isOpen(item.route)" [class.pi-chevron-right]="!isOpen(item.route)"></i>
               </button>
               @if (isOpen(item.route)) {
@@ -67,7 +69,7 @@ import { LayoutService } from '../layout.service';
                         }
                       </li>
                     } @else {
-                      <li><a [routerLink]="child.route" [queryParams]="child.queryParams ?? null" routerLinkActive="active" (click)="layout.closeSidebar()">{{ child.label }}</a></li>
+                      <li><a [routerLink]="child.route" [queryParams]="child.queryParams ?? null" routerLinkActive="active" (click)="layout.closeSidebar()">{{ child.label }}@if (badgeOf(child.badge); as n) { <span class="cnt">{{ n }}</span> }</a></li>
                     }
                   }
                 </ul>
@@ -77,6 +79,7 @@ import { LayoutService } from '../layout.service';
               <a class="menu-header link" [routerLink]="item.route" routerLinkActive="active" (click)="layout.closeSidebar()">
                 <i [class]="item.icon"></i>
                 <span class="label">{{ item.label }}</span>
+                @if (badgeOf(item.badge); as n) { <span class="cnt" [attr.aria-label]="n + ' sin leer'">{{ n }}</span> }
               </a>
             }
           </li>
@@ -167,6 +170,7 @@ import { LayoutService } from '../layout.service';
       }
       .menu-header.link.active i { color: #04130d; }
       .menu-header .label { flex: 1; }
+      .cnt { background: #ef4444; color: #fff; border-radius: 999px; font-size: 0.66rem; font-weight: 700; min-width: 18px; height: 18px; line-height: 18px; text-align: center; padding: 0 5px; margin-left: 0.35rem; display: inline-block; }
       .chevron { font-size: 0.7rem; opacity: 0.7; }
       .submenu { list-style: none; margin: 0 0 0.3rem; padding: 0; }
       .subgroup {
@@ -215,6 +219,7 @@ export class SidebarComponent {
   readonly layout = inject(LayoutService);
   private readonly router = inject(Router);
   private readonly messages = inject(MessageService);
+  private readonly waUnread = inject(WaUnreadService);
   private readonly openGroups = signal<Set<string>>(new Set(['/dashboard', '/operations']));
 
   readonly query = signal('');
@@ -227,13 +232,21 @@ export class SidebarComponent {
     const user = this.auth.user();
     const profile = profileForRole(user?.roleName, user?.isSuperAdmin ?? false);
     const menu = menuForProfile(profile);
-    if (profile !== 'admin') return menu;
+    // Ítems con módulo explícito (p. ej. WhatsApp) se ocultan sin permiso también en los menús curados.
+    if (profile !== 'admin') return menu.filter((item) => !item.module || this.auth.can(item.module, 'view'));
     // Administrador / fallback: oculta los módulos sin permiso de vista.
     return ADMIN_MENU.filter((item) => {
       const module = item.module ?? item.route.replace('/', '');
       return module === 'dashboard' || this.auth.can(module, 'view');
     });
   });
+
+  /** Contador en vivo de un ítem ('' si no hay nada que mostrar). */
+  badgeOf(kind: 'waUnread' | undefined): string {
+    if (kind !== 'waUnread') return '';
+    const n = this.waUnread.total();
+    return n > 0 ? (n > 99 ? '99+' : String(n)) : '';
+  }
 
   /** Filtra por el buscador de menú (hasta 2 niveles de hijos). */
   readonly filteredMenu = computed<MenuItem[]>(() => {

@@ -9,6 +9,7 @@ import { SelectModule } from 'primeng/select';
 import { TagModule } from 'primeng/tag';
 import { TextareaModule } from 'primeng/textarea';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
+import { waToHtml } from '../chat/wa-format';
 import {
   WhatsappApiService,
   type EventCatalogItem,
@@ -17,15 +18,6 @@ import {
   type WhatsAppInstance,
 } from '../services/whatsapp-api.service';
 
-/** Texto de WhatsApp → HTML seguro para la vista previa (*negrita*, _cursiva_, ~tachado~). */
-function waToHtml(text: string): string {
-  const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return esc
-    .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>')
-    .replace(/(^|[\s(])_([^_\n]+)_/g, '$1<em>$2</em>')
-    .replace(/~([^~\n]+)~/g, '<s>$1</s>')
-    .replace(/\n/g, '<br>');
-}
 
 const VAR_LABEL: Record<string, string> = {
   hotel_name: 'Hotel', guest_name: 'Huésped', guest_first_name: 'Nombre', guest_phone: 'Teléfono', guest_document: 'Documento',

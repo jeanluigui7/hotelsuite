@@ -23,6 +23,7 @@ import type { Product } from '../../inventory/services/inventory.models';
 import { FinanceApiService } from '../../finance/services/finance-api.service';
 import { OperationsApiService } from '../services/operations-api.service';
 import type { CheckInInput, RoomMapItem, Stay } from '../services/operations.models';
+import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
 
 type Tab = 'huesped' | 'adicionales' | 'venta' | 'pago';
 interface TicketByStay {
@@ -54,7 +55,7 @@ const PAY_TYPES = [
 @Component({
   selector: 'app-check-in-dialog',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, ToggleSwitchModule],
+  imports: [WaButtonComponent, DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, ToggleSwitchModule],
   template: `
     <p-dialog [visible]="visible" (visibleChange)="onVisibleChange($event)" [modal]="true"
               [style]="{ width: '960px', maxWidth: '97vw' }" [header]="blankMode() ? 'Registrar Check-in' : 'Cambiar Estado de Habitación'" styleClass="ci-dialog">
@@ -148,7 +149,7 @@ const PAY_TYPES = [
             </div>
           }
           <div class="fld"><label>Nombre del Huésped</label><input pInputText [(ngModel)]="guestName" placeholder="Nombre completo (se autocompleta)" /></div>
-          <div class="fld"><label>Teléfono</label><input pInputText [(ngModel)]="phone" placeholder="Número de contacto" /></div>
+          <div class="fld"><label>Teléfono</label><div class="ph-row"><input pInputText [(ngModel)]="phone" placeholder="Número de contacto" /><app-wa-button size="lg" [phone]="phone" [name]="guestName" [guestId]="foundGuestId" /></div></div>
           <div class="fld"><label>Placa de vehículo (opcional)</label><input pInputText [(ngModel)]="vehiclePlate" placeholder="ABC-123" style="text-transform:uppercase" /></div>
           <div class="fld"><label>Duración / Tarifa</label>
             <p-select [options]="rateOptions()" [(ngModel)]="selectedRateId" optionValue="id" (onChange)="onRate()" placeholder="Seleccionar tarifa" styleClass="w">
@@ -413,6 +414,8 @@ const PAY_TYPES = [
   styles: [
     `
       .bl-wrap { text-align: center; padding: 0.5rem 0.3rem; }
+      .ph-row { display: flex; gap: 0.4rem; align-items: stretch; }
+      .ph-row input { flex: 1; min-width: 0; }
       .bl-icon { width: 58px; height: 58px; margin: 0 auto 0.6rem; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(245,158,11,0.15); color: #fbbf24; font-size: 1.7rem; }
       .bl-wrap.block .bl-icon { background: rgba(248,113,113,0.16); color: #f87171; }
       .bl-wrap h3 { margin: 0 0 0.2rem; font-size: 1.1rem; letter-spacing: 0.5px; color: #fbbf24; }
@@ -608,7 +611,7 @@ export class CheckInDialogComponent {
   readonly saving = signal(false);
   // Lista negra del titular (si aplica): dispara el modal de alerta y, en modo BLOQUEO, impide el check-in.
   readonly blacklistInfo = signal<{ name: string; reason: string; mode: string } | null>(null);
-  private foundGuestId: string | null = null;
+  foundGuestId: string | null = null;
 
   targetRoomId: string | null = null;
   docType = 'DNI';

@@ -168,7 +168,7 @@ export const waWebhookService = {
         lastMessagePreview: previewOf(content.type, content.body),
         lastDirection: fromMe ? 'OUT' : 'IN',
         instanceId: instance.id,
-        ...(fromMe ? {} : { unreadCount: { increment: 1 }, status: conv.status === 'ARCHIVED' ? 'OPEN' : undefined }),
+        ...(fromMe ? {} : { unreadCount: { increment: 1 }, status: conv.status === 'ARCHIVED' || conv.status === 'ATTENDED' ? 'OPEN' : undefined }),
       });
     }
   },

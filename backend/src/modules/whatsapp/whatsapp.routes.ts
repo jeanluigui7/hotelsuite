@@ -5,6 +5,7 @@ import { tenant } from '../../middlewares/tenant.middleware';
 import { requireAnyPermission, requirePermission } from '../../middlewares/rbac.middleware';
 import { whatsappController as c } from './whatsapp.controller';
 import { waEventsController as ev } from './events/wa-events.controller';
+import { waConversationsController as conv } from './conversations/wa-conversations.controller';
 
 export const whatsappRouter = Router();
 
@@ -45,3 +46,14 @@ whatsappRouter.get('/whatsapp/events/config', requirePermission('whatsappadmin',
 whatsappRouter.put('/whatsapp/events/config', requirePermission('whatsappadmin', 'edit'), asyncHandler(ev.update));
 whatsappRouter.post('/whatsapp/events/preview', requirePermission('whatsappadmin', 'view'), asyncHandler(ev.preview));
 whatsappRouter.post('/whatsapp/events/test', requirePermission('whatsappadmin', 'edit'), asyncHandler(ev.test));
+
+// Conversaciones (bandeja + modal): ver = whatsapp:view · enviar = whatsapp:create · estado = whatsapp:edit
+whatsappRouter.get('/whatsapp/conversations', requirePermission('whatsapp', 'view'), asyncHandler(conv.list));
+whatsappRouter.get('/whatsapp/conversations/unread', requirePermission('whatsapp', 'view'), asyncHandler(conv.unread));
+whatsappRouter.get('/whatsapp/conversations/resolve', requirePermission('whatsapp', 'view'), asyncHandler(conv.resolve));
+whatsappRouter.post('/whatsapp/conversations/send', requirePermission('whatsapp', 'create'), asyncHandler(conv.send));
+whatsappRouter.get('/whatsapp/conversations/:id', requirePermission('whatsapp', 'view'), asyncHandler(conv.get));
+whatsappRouter.get('/whatsapp/conversations/:id/messages', requirePermission('whatsapp', 'view'), asyncHandler(conv.messages));
+whatsappRouter.post('/whatsapp/conversations/:id/read', requirePermission('whatsapp', 'view'), asyncHandler(conv.read));
+whatsappRouter.post('/whatsapp/conversations/:id/status', requirePermission('whatsapp', 'edit'), asyncHandler(conv.status));
+whatsappRouter.get('/whatsapp/messages/:id/media', requirePermission('whatsapp', 'view'), asyncHandler(conv.media));

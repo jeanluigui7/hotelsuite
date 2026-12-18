@@ -30,6 +30,8 @@ import { FrigobarRepositionComponent } from './frigobar-reposition.component';
 import { FrigobarInventoryComponent } from './frigobar-inventory.component';
 import { FrigobarInspectionComponent } from './frigobar-inspection.component';
 import { roomState } from './room-states';
+import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
+import { WaUnreadService } from '../../whatsapp/services/wa-unread.service';
 
 type ViewMode = 'normal' | 'compacta' | 'real';
 
@@ -49,7 +51,7 @@ interface FaultLineUI {
   // OnPush: evita que eventos ajenos (polls/HTTP/overlays de otras partes) re-rendericen este
   // tablero enorme. El reloj interno (nowTick, 1 s, señal) garantiza refresco ≤1 s de todo el estado.
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, FormsModule, ButtonModule, SelectModule, InputTextModule, InputNumberModule, DatePickerModule, TooltipModule, DialogModule, CheckInDialogComponent, VentaProductosComponent, ServiciosPenalidadesComponent, FolioEstanciaComponent, FrigobarRepositionComponent, FrigobarInspectionComponent, FrigobarInventoryComponent],
+  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, FormsModule, ButtonModule, SelectModule, InputTextModule, InputNumberModule, DatePickerModule, TooltipModule, DialogModule, CheckInDialogComponent, VentaProductosComponent, ServiciosPenalidadesComponent, FolioEstanciaComponent, FrigobarRepositionComponent, FrigobarInspectionComponent, FrigobarInventoryComponent, WaButtonComponent],
   template: `
     <section class="board">
       <header class="top">
@@ -162,7 +164,7 @@ interface FaultLineUI {
                 <span class="g-count clickable" (click)="toggleStayEdit(r.activeStay!.id)"><i class="pi pi-users"></i> {{ r.activeStay.guestCount || 1 }}</span>
                 @if (stayEditPencil() === r.activeStay.id) { <button class="pencil-y" (click)="openStayEdit(r)" pTooltip="Editar teléfono, placa y acompañantes"><i class="pi pi-pencil"></i></button> }
               </div>
-                <div class="g-meta"><span><i class="pi pi-id-card"></i> {{ docLabel(r.activeStay.documentType, r.activeStay.documentNumber) }}</span><span><i class="pi pi-phone"></i> {{ r.activeStay.phone || '—' }}</span></div>
+                <div class="g-meta"><span><i class="pi pi-id-card"></i> {{ docLabel(r.activeStay.documentType, r.activeStay.documentNumber) }}</span><span class="g-phone"><i class="pi pi-phone"></i> {{ r.activeStay.phone || '—' }}@if (r.activeStay.phone) { <app-wa-button [phone]="r.activeStay.phone" [name]="r.activeStay.guestName" [unread]="waUnread.forStay(r.activeStay.id)" /> }</span></div>
                 @if (r.activeStay.nationality || (r.activeStay.documentType && r.activeStay.documentType !== 'DNI' && r.activeStay.documentType !== 'RUC')) { <div class="g-meta nat"><span><i class="pi pi-flag"></i> {{ natLabel(r.activeStay.documentType, r.activeStay.nationality) }}</span></div> }
                 <div class="g-dates">
                   <div><span>Entrada</span><strong>{{ r.activeStay.checkInAt | date: 'dd/MM HH:mm' }}</strong></div>
@@ -1143,6 +1145,7 @@ interface FaultLineUI {
       .se-row.nw { border-color: #14633f; } .se-row small { color: #8aa0bd; }
       .se-x { background: transparent; border: 0; color: #f87171; cursor: pointer; }
       .g-meta { display: flex; gap: 1rem; font-size: 0.8rem; opacity: 0.9; margin-top: 0.3rem; flex-wrap: wrap; }
+      .g-phone { display: inline-flex; align-items: center; gap: 0.3rem; }
       .g-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.6rem; }
       .g-dates > div { background: rgba(0,0,0,0.25); border-radius: 8px; padding: 0.45rem 0.6rem; }
       .g-dates span { font-size: 0.68rem; opacity: 0.75; display: block; } .g-dates strong { font-size: 0.85rem; }
@@ -1219,6 +1222,7 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   readonly docLabel = docLabel;
   readonly natLabel = natLabel;
   private readonly ops = inject(OperationsApiService);
+  readonly waUnread = inject(WaUnreadService);
   private readonly toast = inject(MessageService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);

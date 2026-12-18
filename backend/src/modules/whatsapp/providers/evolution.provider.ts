@@ -193,14 +193,33 @@ export class EvolutionProvider implements WaProvider {
     await this.http('DELETE', `/instance/delete/${this.name(instance)}`);
   }
 
+  async fetchMedia(instance: WhatsAppInstance, externalId: string): Promise<{ base64: string; mime: string | null; name: string | null }> {
+    const r = await this.http<{ base64?: string; mimetype?: string; fileName?: string }>(
+      'POST',
+      `/chat/getBase64FromMediaMessage/${this.name(instance)}`,
+      { message: { key: { id: externalId } }, convertToMp4: false },
+    );
+    if (r.status < 300 && r.body?.base64) return { base64: r.body.base64, mime: r.body.mimetype ?? null, name: r.body.fileName ?? null };
+    throw new ProviderError(`No se pudo descargar el archivo${errorText(r.body) ? `: ${errorText(r.body)}` : '.'}`, r.status >= 500);
+  }
+
   async send(instance: WhatsAppInstance, message: OutgoingMessage): Promise<SendResult> {
-    if (message.type !== 'TEXT') {
-      throw new ProviderError('Por ahora solo se envían mensajes de texto por Evolution.', false);
+    let r: HttpResult<{ key?: { id?: string } }>;
+    if (message.type === 'TEXT') {
+      r = await this.http('POST', `/message/sendText/${this.name(instance)}`, { number: message.to, text: message.body ?? '' });
+    } else if (message.type === 'IMAGE' || message.type === 'DOCUMENT') {
+      if (!message.mediaBase64) throw new ProviderError('El archivo adjunto ya no está disponible.', false);
+      r = await this.http('POST', `/message/sendMedia/${this.name(instance)}`, {
+        number: message.to,
+        mediatype: message.type === 'IMAGE' ? 'image' : 'document',
+        mimetype: message.mediaMime ?? (message.type === 'IMAGE' ? 'image/jpeg' : 'application/pdf'),
+        caption: message.body ?? '',
+        media: message.mediaBase64,
+        fileName: message.mediaName ?? (message.type === 'IMAGE' ? 'imagen.jpg' : 'documento.pdf'),
+      });
+    } else {
+      throw new ProviderError('Este tipo de mensaje aún no se puede enviar por Evolution.', false);
     }
-    const r = await this.http<{ key?: { id?: string } }>('POST', `/message/sendText/${this.name(instance)}`, {
-      number: message.to,
-      text: message.body ?? '',
-    });
     if (r.status < 300 && r.body?.key?.id) {
       return { status: 'SENT', externalId: r.body.key.id, simulated: false };
     }

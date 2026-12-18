@@ -18,6 +18,7 @@ import type { RoomMapItem } from '../services/operations.models';
 import { CheckInDialogComponent } from '../habitaciones/check-in-dialog.component';
 import { ReservasDocumentoComponent } from './reservas-documento.component';
 import { ReservasStore } from './reservas-store.service';
+import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
 import {
   ASIGNACION_META,
   MODALIDAD_LABEL,
@@ -35,7 +36,7 @@ type Tab = 'resumen' | 'habitaciones' | 'pagos' | 'documentos' | 'historial';
 @Component({
   selector: 'app-reservas-detalle',
   standalone: true,
-  imports: [
+  imports: [WaButtonComponent, 
     DatePipe,
     DecimalPipe,
     FormsModule,

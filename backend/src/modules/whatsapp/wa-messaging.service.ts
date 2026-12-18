@@ -41,6 +41,8 @@ export interface EnqueueInput {
   stayId?: string | null;
   contactName?: string | null;
   guestId?: string | null;
+  /** Adjunto (IMAGE/DOCUMENT): se guarda en WaMedia y se envía desde ahí. */
+  media?: { mime: string; name: string | null; data: Buffer } | null;
 }
 
 /** Intentos máximos y espera entre ellos (ms) para errores reintentables. */
@@ -68,6 +70,7 @@ export const waMessagingService = {
     const deferred = opts.deferRenderMs !== undefined;
     if (deferred && !input.eventKey) throw new ValidationError('Un mensaje diferido necesita su evento.');
     if (!deferred && type === 'TEXT' && !(input.body ?? '').trim()) throw new ValidationError('El mensaje está vacío.');
+    if ((type === 'IMAGE' || type === 'DOCUMENT') && !input.media) throw new ValidationError('Falta el archivo adjunto.');
     const idempotencyKey = input.idempotencyKey ?? randomUUID();
 
     const existing = await waRepository.findByIdempotencyKey(idempotencyKey);
@@ -91,8 +94,8 @@ export const waMessagingService = {
         toPhone: to,
         body: input.body,
         mediaUrl: input.mediaUrl ?? null,
-        mediaName: input.mediaName ?? null,
-        mediaMime: input.mediaMime ?? null,
+        mediaName: input.media?.name ?? input.mediaName ?? null,
+        mediaMime: input.media?.mime ?? input.mediaMime ?? null,
         origin: input.origin,
         eventKey: input.eventKey ?? null,
         sourceRef: input.sourceRef ?? null,
@@ -108,6 +111,10 @@ export const waMessagingService = {
       const dup = await waRepository.findByIdempotencyKey(idempotencyKey);
       if (dup) return dup;
       throw err;
+    }
+
+    if (input.media) {
+      await waRepository.createMedia({ branchId: input.branchId, messageId: msg.id, mime: input.media.mime, name: input.media.name, data: input.media.data });
     }
 
     if (conversationId && !(deferred && !input.body)) {
@@ -167,7 +174,9 @@ export const waMessagingService = {
       }
 
       const provider = providerFor(instance.provider);
+      const media = msg.type === 'IMAGE' || msg.type === 'DOCUMENT' ? await waRepository.findMediaByMessage(msg.id) : null;
       const result = await provider.send(instance, {
+        mediaBase64: media ? Buffer.from(media.data).toString('base64') : null,
         to: msg.toPhone ?? '',
         type: msg.type as MessageType,
         body: msg.body,
@@ -197,7 +206,8 @@ export const waMessagingService = {
   async fail(msg: WaMessage, error: string, retryable: boolean, instanceId?: string): Promise<void> {
     const attempts = msg.attempts; // ya incrementado al reclamarlo
     // Un mensaje de PRUEBA informa el resultado en el momento: nunca se reintenta ni sale más tarde.
-    const willRetry = retryable && msg.origin !== 'TEST' && attempts < MAX_ATTEMPTS;
+    // Tampoco un mensaje MANUAL del chat: la recepción ve el error y decide reenviarlo (no sale "solo" horas después).
+    const willRetry = retryable && msg.origin !== 'TEST' && msg.origin !== 'MANUAL' && attempts < MAX_ATTEMPTS;
     await waRepository.updateMessage(msg.id, {
       ...(instanceId ? { instanceId } : {}),
       status: willRetry ? 'PENDING' : 'FAILED',

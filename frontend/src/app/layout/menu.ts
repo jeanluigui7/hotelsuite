@@ -9,6 +9,8 @@ export interface MenuLeaf {
   label: string;
   route: string;
   queryParams?: Record<string, string>;
+  /** Contador en vivo junto al ítem (p. ej. mensajes de WhatsApp sin leer). */
+  badge?: 'waUnread';
 }
 export interface MenuChild extends MenuLeaf {
   /** Subgrupo expandible (segundo nivel), p. ej. Inventario › Almacenes › … */
@@ -21,6 +23,7 @@ export interface MenuItem {
   /** Módulo RBAC para gatear visibilidad (override). Por defecto = primer segmento de `route`. */
   module?: string;
   children?: MenuChild[];
+  badge?: 'waUnread';
 }
 
 /** PERFIL LIMPIEZA (img. 1 del documento). */
@@ -55,6 +58,7 @@ export const RECEPCION_MENU: MenuItem[] = [
   { label: 'Folios Maestros', icon: 'pi pi-briefcase', route: '/operations/folios-maestros' },
   { label: 'Reservas', icon: 'pi pi-calendar', route: '/operations/reservas' },
   { label: 'Conserjería', icon: 'pi pi-bell', route: '/operations/conserjeria' },
+  { label: 'WhatsApp', icon: 'pi pi-whatsapp', route: '/whatsapp/conversaciones', module: 'whatsapp', badge: 'waUnread' },
   { label: 'Clientes', icon: 'pi pi-users', route: '/clientes' },
   { label: 'Pool WiFi', icon: 'pi pi-wifi', route: '/wifi/pool' },
   { label: 'Venta de Productos', icon: 'pi pi-shopping-cart', route: '/operations/frigobar' },
@@ -216,7 +220,9 @@ export const ADMIN_MENU: MenuItem[] = [
     label: 'WhatsApp',
     icon: 'pi pi-whatsapp',
     route: '/whatsapp',
+    badge: 'waUnread',
     children: [
+      { label: 'Conversaciones', route: '/whatsapp/conversaciones', badge: 'waUnread' },
       { label: 'Instancias', route: '/whatsapp/instancias' },
       { label: 'Configuración de Mensajes', route: '/whatsapp/mensajes' },
       { label: 'Notificaciones Internas', route: '/whatsapp/notificaciones' },
