@@ -118,6 +118,11 @@ export class OperationsApiService {
     return this.http.post<ApiResponse<Stay>>(`${this.api}/stays/check-in`, input);
   }
 
+  /** Cobro y vuelto ya registrados: el backend envía de inmediato los WhatsApp del check-in. */
+  notifyCheckIn(stayId: string): Observable<ApiResponse<{ queued: boolean }>> {
+    return this.http.post<ApiResponse<{ queued: boolean }>>(`${this.api}/stays/${stayId}/notify-checkin`, {});
+  }
+
   checkOut(stayId: string, roomStatus: 'CLEANING' | 'FREE' = 'CLEANING'): Observable<ApiResponse<Stay>> {
     return this.http.post<ApiResponse<Stay>>(`${this.api}/stays/${stayId}/check-out`, { roomStatus });
   }

@@ -58,14 +58,14 @@ export interface EventModel {
   template: `
     <article class="ev" [class.on]="model().enabled" [class.open]="open()">
       <header class="ev-head">
-        <p-toggleswitch [(ngModel)]="model().enabled" [disabled]="!canEdit()" (ngModelChange)="changed()" [attr.aria-label]="'Activar ' + model().title" />
+        <p-toggleswitch [(ngModel)]="model().enabled" [disabled]="!canEdit()" (ngModelChange)="toggled($event)" [attr.aria-label]="'Activar ' + model().title" />
         <button type="button" class="ev-title" (click)="open.set(!open())" [attr.aria-expanded]="open()">
           <span class="t">{{ model().title }}</span>
           <span class="d">{{ def().description }}</span>
         </button>
         <p-tag [value]="model().enabled ? 'Activo' : 'Apagado'" [severity]="model().enabled ? 'success' : 'secondary'" />
         @if (audience() === 'INTERNAL') {
-          <span class="count" title="Destinatarios"><i class="pi pi-users"></i> {{ model().recipients?.length ?? 0 }}</span>
+          <span class="count" [class.warn]="model().enabled && !totalRecipients()" title="Destinatarios (administrador / dueño + adicionales)"><i class="pi pi-users"></i> {{ totalRecipients() }}</span>
         }
         <button type="button" class="chev" (click)="open.set(!open())" [attr.aria-label]="open() ? 'Contraer' : 'Expandir'"><i class="pi" [class.pi-chevron-down]="!open()" [class.pi-chevron-up]="open()"></i></button>
       </header>
@@ -85,7 +85,7 @@ export interface EventModel {
             @if (audience() === 'INTERNAL') {
               <label>Instancia de envío</label>
               <p-select [options]="instanceOptions()" optionLabel="label" optionValue="value" [(ngModel)]="model().instanceId" [disabled]="!canEdit()" (ngModelChange)="changed()" styleClass="w-full" />
-              <label>Números destinatarios autorizados</label>
+              <label>{{ ownersCount() ? 'Números adicionales (además del administrador / dueño)' : 'Números destinatarios autorizados' }}</label>
               <div class="recips">
                 @for (r of model().recipients ?? []; track $index; let i = $index) {
                   <div class="recip">
@@ -94,7 +94,11 @@ export interface EventModel {
                     @if (canEdit()) { <button type="button" class="del" (click)="removeRecipient(i)" aria-label="Eliminar número"><i class="pi pi-trash"></i></button> }
                   </div>
                 } @empty {
-                  <p class="tiny">Sin destinatarios. Agrega al menos uno para activar esta notificación.</p>
+                  @if (ownersCount()) {
+                    <p class="tiny">Lo recibe{{ ownersCount() > 1 ? 'n' : '' }} el administrador / dueño ({{ ownersCount() }}). Opcional: agrega otros números solo para este aviso.</p>
+                  } @else {
+                    <p class="tiny">Sin destinatarios. Agrega un número aquí o en «Administrador / dueño» (arriba) para activar este aviso.</p>
+                  }
                 }
                 @if (canEdit()) { <button type="button" class="add" (click)="addRecipient()"><i class="pi pi-plus"></i> Agregar número</button> }
               </div>
@@ -164,6 +168,7 @@ export interface EventModel {
       .ev-title .t { font-weight: 700; }
       .ev-title .d { font-size: 0.8rem; color: var(--p-text-muted-color, #8aa0ba); }
       .count { font-size: 0.8rem; color: var(--p-text-muted-color, #8aa0ba); white-space: nowrap; }
+      .count.warn { color: #fbbf24; }
       .chev { background: none; border: 0; color: var(--p-text-muted-color, #8aa0ba); cursor: pointer; padding: 0.35rem; border-radius: 8px; }
       .chev:focus-visible, .ev-title:focus-visible, .chip:focus-visible, .lnk:focus-visible, .add:focus-visible, .del:focus-visible { outline: 2px solid #25d366; outline-offset: 2px; }
       .ev-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.25rem; padding: 0 1rem 1rem; border-top: 1px solid var(--p-content-border-color, #2b3a4f); padding-top: 1rem; }
@@ -216,6 +221,8 @@ export class WaEventEditorComponent implements OnInit, OnDestroy {
   readonly canEdit = input(false);
   readonly welcomeOptions = input<{ key: string; label: string }[]>([]);
   readonly instances = input<WhatsAppInstance[]>([]);
+  /** Cantidad de destinatarios principales (administrador / dueño) que reciben todos los avisos. */
+  readonly ownersCount = input(0);
   /** Avisa al padre que hay cambios sin guardar. */
   readonly edited = output<void>();
 
@@ -260,6 +267,20 @@ export class WaEventEditorComponent implements OnInit, OnDestroy {
 
   varLabel(v: string): string {
     return VAR_LABEL[v] ?? v;
+  }
+
+  /** Destinatarios efectivos: principales + los propios con número escrito. */
+  totalRecipients(): number {
+    return this.ownersCount() + (this.model().recipients ?? []).filter((r) => r.phone.trim()).length;
+  }
+
+  /** Al activar un aviso interno sin destinatarios, se abre para que se agregue el número ahí mismo. */
+  toggled(on: boolean): void {
+    if (on && this.audience() === 'INTERNAL' && !this.totalRecipients()) {
+      this.open.set(true);
+      if (!(this.model().recipients ?? []).length) this.addRecipient();
+    }
+    this.changed();
   }
 
   changed(refreshPreview = false): void {

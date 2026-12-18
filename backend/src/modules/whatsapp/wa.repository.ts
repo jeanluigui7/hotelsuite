@@ -81,6 +81,13 @@ export const waRepository = {
       select: { id: true },
     });
   },
+  /** Mensajes de evento de una estadía aún sin armar (esperando el render diferido). */
+  findDeferredForStay(stayId: string, eventKeys: string[]) {
+    return prisma.waMessage.findMany({
+      where: { stayId, status: 'PENDING', body: null, eventKey: { in: eventKeys } },
+      select: { id: true },
+    });
+  },
   /** Devuelve a PENDING los mensajes que quedaron en PROCESSING (caída del proceso a mitad de envío). */
   releaseStuck(olderThan: Date) {
     return prisma.waMessage.updateMany({

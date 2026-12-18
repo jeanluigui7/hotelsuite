@@ -1176,10 +1176,16 @@ export class CheckInDialogComponent {
         const payments = this.pays().filter((p) => (p.amount || 0) > 0).map((p) => ({ method: this.payMeta(p.type).backend, amount: Math.round(this.payNet(p) * 100) / 100, reference: p.reference?.trim() || undefined }));
         // Se registra SIEMPRE el cargo de la estancia (deja rastro en el folio), con o sin pago.
         if (stay?.id) {
+          // WhatsApp del check-in: se envían apenas el cobro y el vuelto quedan registrados.
+          this.waNotify = { stayId: stay.id, sale: false, vuelto: this.cashVuelto() <= 0, sent: false };
           this.afterCheckin(stay.id); // modal de vuelto (si aplica) → vista previa de la Comanda de Bienvenida
           this.finance.createSale({ stayId: stay.id, items, payments, sourceArea: 'RECEPTION' }).subscribe({
-            next: () => this.finish(payments.length ? 'Habitación ocupada. Pago registrado.' : 'Habitación ocupada. Cargo pendiente de cobro.'),
+            next: () => {
+              this.markWaStep('sale');
+              this.finish(payments.length ? 'Habitación ocupada. Pago registrado.' : 'Habitación ocupada. Cargo pendiente de cobro.');
+            },
             error: (e: HttpErrorResponse) => {
+              this.markWaStep('sale');
               // El check-in ya ocupó la habitación, pero el cargo/pago NO se registró. NO lo ocultamos:
               // aviso persistente para que recepción lo cobre desde la estancia (si no, queda deuda oculta).
               this.messages.add({
@@ -1225,6 +1231,20 @@ export class CheckInDialogComponent {
     return Math.round(this.pays().filter((p) => this.payMeta(p.type).value === 'CASH').reduce((a, p) => a + this.vuelto(p), 0) * 100) / 100;
   }
 
+  /** Estado del envío inmediato de WhatsApp del último check-in. */
+  private waNotify: { stayId: string; sale: boolean; vuelto: boolean; sent: boolean } | null = null;
+
+  /** Marca un paso del check-in como registrado; con cobro y vuelto listos, pide el envío inmediato. */
+  private markWaStep(step: 'sale' | 'vuelto'): void {
+    const w = this.waNotify;
+    if (!w || w.sent) return;
+    w[step] = true;
+    if (!w.sale || !w.vuelto) return;
+    w.sent = true;
+    // Si falla, el backend los envía igual a los 60 s (respaldo).
+    this.ops.notifyCheckIn(w.stayId).subscribe({ error: () => {} });
+  }
+
   /** Tras el check-in: si hay vuelto en efectivo, pregunta si se entregó; luego muestra la comanda. */
   private afterCheckin(stayId: string): void {
     const v = this.cashVuelto();
@@ -1235,6 +1255,7 @@ export class CheckInDialogComponent {
   /** "Sí, ya se entregó": el vuelto salió del cajón (no queda saldo). Continúa a la comanda. */
   vueltoDelivered(): void {
     this.vueltoVisible = false;
+    this.markWaStep('vuelto');
     this.showComanda(this.vueltoStayId);
   }
 
@@ -1244,6 +1265,7 @@ export class CheckInDialogComponent {
     this.http.post<ApiResponse<unknown>>(`${environment.apiUrl}/change-credits`, { stayId: this.vueltoStayId, amount: this.vueltoAmount }).subscribe({
       next: () => {
         this.savingVuelto.set(false); this.vueltoVisible = false;
+        this.markWaStep('vuelto');
         this.messages.add({ severity: 'info', summary: 'Vuelto pendiente', detail: `S/ ${this.vueltoAmount.toFixed(2)} quedó como saldo de la estancia.` });
         this.done.emit();
         this.showComanda(this.vueltoStayId);

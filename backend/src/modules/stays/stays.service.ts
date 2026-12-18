@@ -1225,6 +1225,14 @@ export const staysService = {
     return serialize(result as StayWithRelations);
   },
 
+  /** Envía ya la bienvenida / nuevo alquiler (si no, salen solos a los 60 s). */
+  async notifyCheckIn(scope: RequestScope, id: string) {
+    const stay = await staysRepository.findById(id);
+    if (!stay || stay.branchId !== requireActiveBranch(scope)) throw new NotFoundError('Estancia no encontrada');
+    waEvents.flushCheckIn(id);
+    return { queued: true };
+  },
+
   async getById(scope: RequestScope, id: string) {
     const stay = await staysRepository.findById(id);
     if (!stay || stay.branchId !== requireActiveBranch(scope)) {

@@ -81,6 +81,7 @@ export interface EventsConfig {
   autoSend: boolean;
   aiAgent: boolean;
   defaultInstanceId: string | null;
+  owners: Recipient[];
   guest: Record<string, GuestEventConfig>;
   internal: Record<string, InternalEventConfig>;
 }
@@ -92,6 +93,7 @@ export interface EventsConfigResponse {
 export interface EventsConfigUpdate {
   autoSend?: boolean;
   defaultInstanceId?: string | null;
+  owners?: Recipient[];
   guest?: Record<string, GuestEventConfig>;
   internal?: Record<string, InternalEventConfig>;
 }

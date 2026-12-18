@@ -17,6 +17,7 @@ staysRouter.post('/stays/checkout-backfill', requirePermission('settings', 'edit
 staysRouter.get('/stays/:id', requirePermission('operations', 'view'), asyncHandler(staysController.getById));
 staysRouter.get('/stays/:id/checkout-summary', requirePermission('operations', 'view'), asyncHandler(staysController.checkoutSummary));
 staysRouter.post('/stays/check-in', requirePermission('operations', 'create'), asyncHandler(staysController.checkIn));
+staysRouter.post('/stays/:id/notify-checkin', requirePermission('operations', 'create'), asyncHandler(staysController.notifyCheckIn));
 staysRouter.post('/stays/:id/check-out', requirePermission('operations', 'edit'), asyncHandler(staysController.checkOut));
 // Anular / revertir (check-out accidental, check-in, renovación): SOLO 'operations:approve'
 // (Encargado de Operaciones, Gerente y Super Admin). Se le quita a Recepción/Caja: aunque tienen

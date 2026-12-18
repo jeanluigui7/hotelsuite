@@ -12,8 +12,9 @@
 import type { WaMessage } from '@prisma/client';
 import { logger } from '../../../config/logger';
 import { waMessagingService } from '../wa-messaging.service';
+import { waRepository } from '../wa.repository';
 import { normalizePhone } from '../wa-phone';
-import { waEventsConfig, type EventsConfig } from './wa-events.config';
+import { internalRecipients, waEventsConfig, type EventsConfig } from './wa-events.config';
 import { waEventsRepository as repo } from './wa-events.repository';
 import { eventDef, renderEventTemplate, type EventKey, type GuestEventKey, type InternalEventKey, type WelcomeOption } from './wa-events.catalog';
 import { dateTimeText, durationText, money, readableDateTime } from './wa-format';
@@ -220,6 +221,20 @@ export const waEvents = {
     void this.emitStay('NEW_RENTAL', e);
   },
 
+  /**
+   * Recepción terminó el check-in (cobro y vuelto registrados): envía YA la bienvenida y el aviso de
+   * nuevo alquiler en vez de esperar el respaldo de 60 s. Nunca lanza.
+   */
+  flushCheckIn(stayId: string): void {
+    const run = async (retry: boolean): Promise<void> => {
+      const msgs = await waRepository.findDeferredForStay(stayId, ['CHECKIN_WELCOME', 'NEW_RENTAL']);
+      // El registro del mensaje corre en paralelo al check-in: si aún no aparece, un reintento breve.
+      if (!msgs.length && retry) return void setTimeout(() => void run(false).catch(() => undefined), 3000);
+      for (const m of msgs) await waMessagingService.dispatch(m.id);
+    };
+    void run(true).catch((err) => logger.warn({ err, stayId }, 'wa/events: envío inmediato del check-in falló'));
+  },
+
   renewal(i: { branchId: string; stayId: string; renewalId: string; userId?: string | null }): void {
     const ref = `renewal:${i.renewalId}`;
     void this.emitGuest('RENEWAL_CONFIRMED', i.branchId, i.stayId, ref, i.userId, RENEWAL_RENDER_DELAY_MS);
@@ -277,10 +292,11 @@ export const waEvents = {
     void (async () => {
       const cfg = await waEventsConfig.get(i.branchId);
       const ev = cfg.internal[key];
-      if (!ev?.enabled || !ev.recipients.length) return;
+      const recipients = internalRecipients(cfg, key);
+      if (!ev?.enabled || !recipients.length) return;
       const vars = { ...(await common(i.branchId, i.userId)), ...i.vars };
       const body = renderEventTemplate(ev.template, vars);
-      for (const r of ev.recipients) {
+      for (const r of recipients) {
         await waMessagingService
           .enqueue({
             branchId: i.branchId,
@@ -371,8 +387,9 @@ export const waEvents = {
     try {
       const cfg = await waEventsConfig.get(branchId);
       const ev = cfg.internal[key];
-      if (!ev?.enabled || !ev.recipients.length) return;
-      for (const r of ev.recipients) {
+      const recipients = internalRecipients(cfg, key);
+      if (!ev?.enabled || !recipients.length) return;
+      for (const r of recipients) {
         await waMessagingService.enqueue(
           {
             branchId,
@@ -412,7 +429,7 @@ export const waEvents = {
     } else {
       const ev = cfg.internal[key];
       if (!ev?.enabled) return { cancel: 'La notificación se desactivó antes del envío.' };
-      if (!ev.recipients.some((r) => r.phone === msg.toPhone)) return { cancel: 'El destinatario ya no está autorizado.' };
+      if (!internalRecipients(cfg, key).some((r) => r.phone === msg.toPhone)) return { cancel: 'El destinatario ya no está autorizado.' };
       template = ev.template;
     }
     const vars = await varsFor(key, parseRef(msg.sourceRef), msg.sentByUserId);

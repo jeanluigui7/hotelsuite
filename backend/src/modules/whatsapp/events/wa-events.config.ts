@@ -46,10 +46,12 @@ export interface InternalEventConfig {
 }
 
 export interface EventsConfig {
-  version: 1;
+  version: 2;
   autoSend: boolean;
   aiAgent: boolean;
   defaultInstanceId: string | null;
+  /** Destinatarios principales (administrador / dueño): reciben TODAS las notificaciones internas activas. */
+  owners: Recipient[];
   guest: Record<string, GuestEventConfig>;
   internal: Record<string, InternalEventConfig>;
 }
@@ -72,6 +74,7 @@ const internalSchema = z.object({
 });
 export const eventsConfigSchema = z.object({
   autoSend: z.boolean().optional(),
+  owners: z.array(recipientSchema).max(10).optional(),
   defaultInstanceId: z.string().uuid().nullable().optional(),
   guest: z.record(guestSchema).optional(),
   internal: z.record(internalSchema).optional(),
@@ -99,7 +102,7 @@ export function defaultEventsConfig(): EventsConfig {
       internal[e.key] = { enabled: false, title: e.title, template: e.template, instanceId: null, recipients: [] };
     }
   }
-  return { version: 1, autoSend: true, aiAgent: false, defaultInstanceId: null, guest, internal };
+  return { version: 2, autoSend: true, aiAgent: false, defaultInstanceId: null, owners: [], guest, internal };
 }
 
 /** Completa una configuración guardada con los eventos/campos nuevos del catálogo. */
@@ -113,11 +116,22 @@ function mergeWithDefaults(saved: Partial<EventsConfig>): EventsConfig {
   for (const [k, v] of Object.entries(saved.internal ?? {})) {
     if (internal[k]) internal[k] = { ...internal[k], ...v, recipients: v.recipients ?? [] };
   }
+  let owners = saved.owners ?? [];
+  if (saved.version !== 2) {
+    // v1: el número del administrador migrado vivía solo en «Solicitud de productos» → pasa a principal.
+    const pr = internal.PRODUCT_REQUEST;
+    const admins = pr ? pr.recipients.filter((r) => r.label === 'Administrador') : [];
+    if (pr && admins.length) {
+      owners = admins;
+      pr.recipients = pr.recipients.filter((r) => r.label !== 'Administrador');
+    }
+  }
   return {
-    version: 1,
+    version: 2,
     autoSend: saved.autoSend ?? base.autoSend,
     aiAgent: false,
     defaultInstanceId: saved.defaultInstanceId ?? null,
+    owners,
     guest,
     internal,
   };
@@ -166,14 +180,22 @@ async function migrateLegacy(branchId: string): Promise<EventsConfig> {
   const admin = await whatsappRepository.getSetting(branchId, ADMIN_PHONE_KEY);
   const adminPhone = admin?.value ? normalizePhone(admin.value) : null;
   if (adminPhone) {
-    const pr = cfg.internal.PRODUCT_REQUEST;
-    if (!pr.recipients.some((r) => r.phone === adminPhone)) pr.recipients.push({ phone: adminPhone, label: 'Administrador' });
-    pr.enabled = true;
+    cfg.owners = [{ phone: adminPhone, label: 'Administrador' }];
+    cfg.internal.PRODUCT_REQUEST.enabled = true;
   }
   return cfg;
 }
 
 type InternalEventKey = Extract<EventKey, 'NEW_RENTAL' | 'PRODUCT_REQUEST' | 'PRODUCT_WRITEOFF' | 'FAULT_REPORTED' | 'ROOM_MAINTENANCE'>;
+
+/** Destinatarios efectivos de un aviso interno: principales + los propios del aviso (sin repetir). */
+export function internalRecipients(cfg: EventsConfig, key: string): Recipient[] {
+  const ev = cfg.internal[key];
+  if (!ev) return [];
+  const out: Recipient[] = [];
+  for (const r of [...cfg.owners, ...ev.recipients]) if (!out.some((x) => x.phone === r.phone)) out.push(r);
+  return out;
+}
 
 export const waEventsConfig = {
   async get(branchId: string): Promise<EventsConfig> {
@@ -196,6 +218,15 @@ export const waEventsConfig = {
     const errors: string[] = [];
     if (dto.autoSend !== undefined) current.autoSend = dto.autoSend;
     if (dto.defaultInstanceId !== undefined) current.defaultInstanceId = dto.defaultInstanceId;
+    if (dto.owners !== undefined) {
+      const owners: Recipient[] = [];
+      for (const r of dto.owners) {
+        const phone = normalizePhone(r.phone);
+        if (!phone) errors.push(`Destinatarios principales: el número ${r.phone} no es válido.`);
+        else if (!owners.some((x) => x.phone === phone)) owners.push({ phone, label: r.label });
+      }
+      current.owners = owners;
+    }
 
     for (const [key, v] of Object.entries(dto.guest ?? {})) {
       const def = eventDef(key);
@@ -224,7 +255,9 @@ export const waEventsConfig = {
         if (!phone) errors.push(`«${v.title}»: el número ${r.phone} no es válido.`);
         else if (!recipients.some((x) => x.phone === phone)) recipients.push({ phone, label: r.label });
       }
-      if (v.enabled && !recipients.length) errors.push(`«${v.title}»: agrega al menos un número destinatario para activarlo.`);
+      if (v.enabled && !recipients.length && !current.owners.length) {
+        errors.push(`«${v.title}»: agrega un número en «Administrador / dueño» (arriba) o en el propio aviso para activarlo.`);
+      }
       current.internal[key] = { enabled: v.enabled, title: v.title, template: v.template, instanceId: v.instanceId ?? null, recipients };
     }
 

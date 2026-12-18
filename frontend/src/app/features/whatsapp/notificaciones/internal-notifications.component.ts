@@ -1,6 +1,8 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import type { HttpErrorResponse } from '@angular/common/http';
+import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
+import { InputTextModule } from 'primeng/inputtext';
 import { MessageService } from 'primeng/api';
 import { AuthService } from '../../../core/auth/auth.service';
 import { WaEventEditorComponent } from '../eventos/event-editor.component';
@@ -15,13 +17,13 @@ import {
 @Component({
   selector: 'app-wa-internal-notifications',
   standalone: true,
-  imports: [ButtonModule, WaEventEditorComponent],
+  imports: [FormsModule, ButtonModule, InputTextModule, WaEventEditorComponent],
   template: `
     <section class="wrap">
       <header class="head">
         <div>
           <h1><i class="pi pi-bell wa"></i> Notificaciones Internas</h1>
-          <p class="muted">Avisos para administración y operación (no van al huésped). Cada evento tiene sus propios destinatarios.</p>
+          <p class="muted">Avisos que el WhatsApp vinculado al PMS envía a la administración (no van al huésped).</p>
         </div>
         @if (canEdit) {
           <div class="head-actions">
@@ -36,6 +38,28 @@ import {
       } @else {
       @if (cfg(); as c) {
         <p class="note"><i class="pi pi-info-circle"></i><span>Los números se escriben sin código (se agrega +51) o con código de país. Una misma operación nunca genera dos avisos al mismo número. Si WhatsApp falla, la operación del PMS continúa y el aviso se reintenta.</span></p>
+        <div class="owners">
+          <div class="owners-head">
+            <i class="pi pi-user"></i>
+            <div>
+              <h2>Administrador / dueño</h2>
+              <p class="muted">Estos números reciben <strong>todos</strong> los avisos que actives abajo, desde el WhatsApp vinculado al PMS. En cada aviso puedes sumar números adicionales.</p>
+            </div>
+          </div>
+          <div class="recips">
+            @for (r of c.owners; track $index; let i = $index) {
+              <div class="recip">
+                <input pInputText class="ph" [(ngModel)]="r.phone" placeholder="987654321" inputmode="tel" [disabled]="!canEdit" (ngModelChange)="markDirty()" [attr.aria-label]="'Número principal ' + (i + 1)" />
+                <input pInputText class="lb" [(ngModel)]="r.label" placeholder="Etiqueta (ej. Dueño)" maxlength="60" [disabled]="!canEdit" (ngModelChange)="markDirty()" />
+                @if (canEdit) { <button type="button" class="del" (click)="removeOwner(i)" aria-label="Eliminar número"><i class="pi pi-trash"></i></button> }
+              </div>
+            } @empty {
+              <p class="tiny">Aún no hay números. Agrega el tuyo para recibir los avisos.</p>
+            }
+            @if (canEdit && c.owners.length < 10) { <button type="button" class="add" (click)="addOwner()"><i class="pi pi-plus"></i> Agregar número</button> }
+          </div>
+        </div>
+
         <div class="events">
           @for (d of events(); track d.key) {
             <app-wa-event-editor
@@ -44,6 +68,7 @@ import {
               audience="INTERNAL"
               [canEdit]="canEdit"
               [instances]="instances()"
+              [ownersCount]="ownerCount()"
               (edited)="markDirty()"
             />
           }
@@ -64,6 +89,19 @@ import {
       .muted { color: var(--p-text-muted-color, #8aa0ba); margin: 0.3rem 0 0; }
       .note { margin: 0 0 1rem; padding: 0.65rem 0.8rem; border-radius: 10px; font-size: 0.85rem; display: flex; gap: 0.5rem; align-items: flex-start;
               background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.35); color: #93c5fd; }
+      .owners { border: 1px solid rgba(37, 211, 102, 0.4); background: rgba(37, 211, 102, 0.06); border-radius: 12px; padding: 0.9rem 1rem; margin-bottom: 1rem; }
+      .owners-head { display: flex; gap: 0.7rem; align-items: flex-start; margin-bottom: 0.7rem; }
+      .owners-head > .pi { color: #25d366; font-size: 1.1rem; margin-top: 0.2rem; }
+      .owners-head h2 { margin: 0; font-size: 1rem; }
+      .recips { display: flex; flex-direction: column; gap: 0.45rem; max-width: 560px; }
+      .recip { display: flex; gap: 0.45rem; align-items: center; }
+      .recip .ph { width: 11rem; }
+      .recip .lb { flex: 1; min-width: 0; }
+      .del, .add { background: none; border: 1px solid transparent; cursor: pointer; color: var(--p-text-muted-color, #8aa0ba); border-radius: 8px; padding: 0.4rem 0.55rem; }
+      .del:hover { color: #f87171; }
+      .add { align-self: flex-start; border-color: rgba(37, 211, 102, 0.45); color: #25d366; font-size: 0.85rem; }
+      .del:focus-visible, .add:focus-visible { outline: 2px solid #25d366; outline-offset: 2px; }
+      .tiny { font-size: 0.8rem; color: var(--p-text-muted-color, #8aa0ba); margin: 0; }
       .events { display: flex; flex-direction: column; gap: 0.65rem; }
       @media (max-width: 640px) { .wrap { padding: 1rem; } }
     `,
@@ -98,6 +136,27 @@ export class WaInternalNotificationsComponent implements OnInit {
     });
   }
 
+  /** Principales con número escrito (las filas vacías no cuentan). */
+  ownerCount(): number {
+    return this.cfg()?.owners.filter((r) => r.phone.trim()).length ?? 0;
+  }
+
+  addOwner(): void {
+    const c = this.cfg();
+    if (!c) return;
+    c.owners = [...c.owners, { phone: '', label: c.owners.length ? '' : 'Administrador' }];
+    this.cfg.set({ ...c });
+    this.markDirty();
+  }
+
+  removeOwner(i: number): void {
+    const c = this.cfg();
+    if (!c) return;
+    c.owners = c.owners.filter((_, idx) => idx !== i);
+    this.cfg.set({ ...c });
+    this.markDirty();
+  }
+
   markDirty(): void {
     this.dirty.set(true);
   }
@@ -110,7 +169,8 @@ export class WaInternalNotificationsComponent implements OnInit {
       Object.entries(c.internal).map(([k, v]) => [k, { ...v, recipients: v.recipients.filter((r) => r.phone.trim()) }]),
     );
     this.saving.set(true);
-    this.api.saveEventsConfig({ internal }).subscribe({
+    const owners = c.owners.filter((r) => r.phone.trim());
+    this.api.saveEventsConfig({ owners, internal }).subscribe({
       next: (r) => {
         this.saving.set(false);
         this.cfg.set(structuredClone(r.data!.config));

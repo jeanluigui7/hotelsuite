@@ -12,6 +12,12 @@ export const staysController = {
     res.status(201).json(ok(await staysService.checkIn(req.scope, dto)));
   },
 
+  /** Recepción terminó el check-in (cobro + vuelto): dispara ya los WhatsApp del check-in. */
+  async notifyCheckIn(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await staysService.notifyCheckIn(req.scope, req.params.id)));
+  },
+
   async checkOut(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
     const dto = checkOutSchema.parse(req.body);
