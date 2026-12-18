@@ -362,6 +362,7 @@ export class WaInstancesComponent implements OnInit, OnDestroy {
       if (r.active && !connected && r.lastConnectedAt) items.push({ label: 'Reconectar', icon: 'pi pi-sync', command: () => this.reconnect(r) });
       items.push({ label: 'Actualizar estado', icon: 'pi pi-refresh', command: () => this.refreshOne(r) });
       if (r.active && connected) items.push({ label: 'Enviar mensaje de prueba', icon: 'pi pi-send', command: () => this.openTest(r) });
+      if (r.active && connected && r.provider === 'evolution') items.push({ label: 'Sincronizar mensajes', icon: 'pi pi-cloud-download', command: () => this.syncMessages(r) });
       if (r.status !== 'DISCONNECTED') items.push({ label: 'Desconectar', icon: 'pi pi-power-off', command: () => this.askDisconnect(r) });
       items.push(r.active
         ? { label: 'Desactivar', icon: 'pi pi-ban', command: () => this.askActive(r, false) }
@@ -477,6 +478,22 @@ export class WaInstancesComponent implements OnInit, OnDestroy {
     this.api.refresh(r.id).subscribe({
       next: (res) => { this.patch(res.data); this.messages.add({ severity: 'info', summary: 'Estado actualizado', detail: `${res.data.name}: ${this.statusLabel(res.data.status)}.` }); },
       error: (err: HttpErrorResponse) => this.error(err, 'No se pudo consultar el estado.'),
+    });
+  }
+  syncMessages(r: WhatsAppInstance): void {
+    this.messages.add({ severity: 'info', summary: 'Sincronizando…', detail: 'Buscando mensajes de los últimos 3 días que no llegaron al PMS.' });
+    this.api.sync(r.id, 72).subscribe({
+      next: (res) => {
+        const d = res.data;
+        this.messages.add({
+          severity: 'success',
+          summary: 'Sincronización completa',
+          detail: d.imported > 0
+            ? `Se recuperaron ${d.imported} mensaje(s) de ${d.scanned} revisados.`
+            : `Todo estaba al día (${d.scanned} mensajes revisados).`,
+        });
+      },
+      error: (err: HttpErrorResponse) => this.error(err, 'No se pudo sincronizar.'),
     });
   }
   reconnect(r: WhatsAppInstance): void {

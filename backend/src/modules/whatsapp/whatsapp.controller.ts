@@ -2,12 +2,14 @@ import type { Request, Response } from 'express';
 import { ok } from '../../shared/response';
 import { UnauthorizedError } from '../../shared/errors';
 import { whatsappService } from './whatsapp.service';
+import { waWebhookService } from './wa-webhook.service';
 import {
   createInstanceSchema,
   createTemplateSchema,
   notifyConfigSchema,
   sendSchema,
   setActiveSchema,
+  syncInstanceSchema,
   testMessageSchema,
   updateInstanceSchema,
   updateTemplateSchema,
@@ -43,6 +45,10 @@ export const whatsappController = {
   },
   async refreshInstance(req: Request, res: Response): Promise<void> {
     res.status(200).json(ok(await whatsappService.refreshInstance(scopeOf(req), req.params.id)));
+  },
+  async syncInstance(req: Request, res: Response): Promise<void> {
+    const { hours } = syncInstanceSchema.parse(req.body ?? {});
+    res.status(200).json(ok(await waWebhookService.syncForUser(scopeOf(req), req.params.id, hours)));
   },
   async reconnectInstance(req: Request, res: Response): Promise<void> {
     res.status(200).json(ok(await whatsappService.reconnectInstance(scopeOf(req), req.params.id)));

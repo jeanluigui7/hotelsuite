@@ -1999,6 +1999,9 @@ model WaContact {
   phone     String
   name      String?
   guestId   String?
+  // Identificador anónimo de WhatsApp (LID, solo dígitos). Mientras no se conoce el número real,
+  // `phone` guarda la dirección "<lid>@lid"; al resolverse, el contacto se fusiona con el del número.
+  lid       String?  @db.NVarChar(64)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -2006,6 +2009,7 @@ model WaContact {
 
   @@unique([branchId, phone])
   @@index([guestId])
+  @@index([branchId, lid])
 }
 
 /// Conversación: UNA por contacto y sucursal (no se duplica por cambio de habitación ni por estadía).

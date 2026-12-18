@@ -18,6 +18,8 @@ export function normalizeWaPhone(raw: string | null | undefined, countryCode = '
 
 export function formatWaPhone(phone: string | null | undefined): string {
   if (!phone) return '';
+  // Contacto que WhatsApp entrega con id anónimo (LID) y cuyo número aún no se conoce.
+  if (phone.endsWith('@lid')) return 'Número oculto por WhatsApp';
   if (phone.startsWith('51') && phone.length === 11) return `+51 ${phone.slice(2, 5)} ${phone.slice(5, 8)} ${phone.slice(8)}`;
   return `+${phone}`;
 }

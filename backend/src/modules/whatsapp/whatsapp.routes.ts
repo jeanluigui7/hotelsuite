@@ -20,6 +20,7 @@ whatsappRouter.put('/whatsapp/instances/:id', requirePermission('whatsappadmin',
 whatsappRouter.post('/whatsapp/instances/:id/link', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.linkInstance));
 whatsappRouter.post('/whatsapp/instances/:id/simulate-link', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.simulateLink));
 whatsappRouter.post('/whatsapp/instances/:id/refresh', requirePermission('whatsappadmin', 'view'), asyncHandler(c.refreshInstance));
+whatsappRouter.post('/whatsapp/instances/:id/sync', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.syncInstance));
 whatsappRouter.post('/whatsapp/instances/:id/reconnect', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.reconnectInstance));
 whatsappRouter.post('/whatsapp/instances/:id/disconnect', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.disconnectInstance));
 whatsappRouter.post('/whatsapp/instances/:id/active', requirePermission('whatsappadmin', 'edit'), asyncHandler(c.setActive));

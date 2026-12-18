@@ -152,6 +152,10 @@ export class WhatsappApiService {
   refresh(id: string): Observable<ApiResponse<WhatsAppInstance>> {
     return this.http.post<ApiResponse<WhatsAppInstance>>(`${this.api}/instances/${id}/refresh`, {});
   }
+  /** Recupera desde WhatsApp los mensajes de las últimas `hours` horas que no llegaron al PMS. */
+  sync(id: string, hours = 72): Observable<ApiResponse<{ scanned: number; imported: number; resolved: number; hours: number }>> {
+    return this.http.post<ApiResponse<{ scanned: number; imported: number; resolved: number; hours: number }>>(`${this.api}/instances/${id}/sync`, { hours });
+  }
   reconnect(id: string): Observable<ApiResponse<WhatsAppInstance>> {
     return this.http.post<ApiResponse<WhatsAppInstance>>(`${this.api}/instances/${id}/reconnect`, {});
   }

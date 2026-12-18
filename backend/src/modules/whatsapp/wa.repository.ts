@@ -15,7 +15,21 @@ export const waRepository = {
     });
   },
 
+  /** Instancias reales de Evolution conectadas (para la recuperación periódica de mensajes). */
+  connectedEvolutionInstances() {
+    return prisma.whatsAppInstance.findMany({ where: { provider: 'evolution', active: true, status: 'CONNECTED' } });
+  },
+  findActiveEvolutionInstance(branchId: string) {
+    return prisma.whatsAppInstance.findFirst({
+      where: { branchId, provider: 'evolution', active: true, status: 'CONNECTED' },
+      orderBy: { lastConnectedAt: 'desc' },
+    });
+  },
+
   // ── Contactos / conversaciones ──
+  findContact(branchId: string, phone: string) {
+    return prisma.waContact.findUnique({ where: { branchId_phone: { branchId, phone } } });
+  },
   async upsertContact(branchId: string, phone: string, name?: string | null, guestId?: string | null) {
     const existing = await prisma.waContact.findUnique({ where: { branchId_phone: { branchId, phone } } });
     if (existing) {
@@ -31,6 +45,65 @@ export const waRepository = {
       return prisma.waContact.findUniqueOrThrow({ where: { branchId_phone: { branchId, phone } } });
     }
   },
+  /** Contacto ya asociado a un LID (resuelto o todavía con la dirección "<lid>@lid"). */
+  findContactByLid(branchId: string, lid: string) {
+    return prisma.waContact.findFirst({ where: { branchId, lid }, orderBy: { createdAt: 'asc' } });
+  },
+  /** Contactos que siguen sin número real (dirección "<lid>@lid"), para reintentar resolverlos. */
+  unresolvedLidContacts(take = 50) {
+    return prisma.waContact.findMany({ where: { lid: { not: null }, phone: { endsWith: '@lid' } }, take, orderBy: { updatedAt: 'desc' } });
+  },
+  setContactLid(id: string, lid: string) {
+    return prisma.waContact.update({ where: { id }, data: { lid } });
+  },
+
+  /**
+   * El LID se resolvió a su número: el contacto provisional "<lid>@lid" pasa a ser el del número.
+   * Si el número ya tenía contacto, sus mensajes se MUEVEN a esa conversación (sin duplicar ni perder
+   * nada) y el provisional se elimina. Devuelve el contacto definitivo.
+   */
+  async mergeLidContact(branchId: string, lidContactId: string, phone: string) {
+    return prisma.$transaction(async (tx) => {
+      const lidContact = await tx.waContact.findUnique({ where: { id: lidContactId } });
+      if (!lidContact) return tx.waContact.findUnique({ where: { branchId_phone: { branchId, phone } } });
+      const address = lidContact.phone;
+      const target = await tx.waContact.findUnique({ where: { branchId_phone: { branchId, phone } } });
+      if (!target) {
+        return tx.waContact.update({ where: { id: lidContact.id }, data: { phone } }).then(async (c) => {
+          await tx.waMessage.updateMany({ where: { branchId, toPhone: address }, data: { toPhone: phone } });
+          await tx.waMessage.updateMany({ where: { branchId, fromPhone: address }, data: { fromPhone: phone } });
+          return c;
+        });
+      }
+      await tx.waContact.update({
+        where: { id: target.id },
+        data: { lid: lidContact.lid, ...(target.name ? {} : { name: lidContact.name }), ...(target.guestId ? {} : { guestId: lidContact.guestId }) },
+      });
+      const from = await tx.waConversation.findUnique({ where: { branchId_contactId: { branchId, contactId: lidContact.id } } });
+      if (from) {
+        let to = await tx.waConversation.findUnique({ where: { branchId_contactId: { branchId, contactId: target.id } } });
+        if (!to) to = await tx.waConversation.create({ data: { branchId, contactId: target.id } });
+        await tx.waMessage.updateMany({ where: { conversationId: from.id }, data: { conversationId: to.id } });
+        const newer = !to.lastMessageAt || (from.lastMessageAt && from.lastMessageAt > to.lastMessageAt);
+        await tx.waConversation.update({
+          where: { id: to.id },
+          data: {
+            unreadCount: { increment: from.unreadCount },
+            ...(newer
+              ? { lastMessageAt: from.lastMessageAt, lastMessagePreview: from.lastMessagePreview, lastDirection: from.lastDirection, instanceId: from.instanceId ?? to.instanceId }
+              : {}),
+            ...(from.unreadCount > 0 && to.status !== 'OPEN' && to.status !== 'PENDING' ? { status: 'OPEN' } : {}),
+          },
+        });
+        await tx.waConversation.delete({ where: { id: from.id } });
+      }
+      await tx.waMessage.updateMany({ where: { branchId, toPhone: address }, data: { toPhone: phone } });
+      await tx.waMessage.updateMany({ where: { branchId, fromPhone: address }, data: { fromPhone: phone } });
+      await tx.waContact.delete({ where: { id: lidContact.id } });
+      return tx.waContact.findUnique({ where: { id: target.id } });
+    });
+  },
+
   async upsertConversation(branchId: string, contactId: string) {
     const existing = await prisma.waConversation.findUnique({ where: { branchId_contactId: { branchId, contactId } } });
     if (existing) return existing;

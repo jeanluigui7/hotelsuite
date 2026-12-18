@@ -203,6 +203,35 @@ export class EvolutionProvider implements WaProvider {
     throw new ProviderError(`No se pudo descargar el archivo${errorText(r.body) ? `: ${errorText(r.body)}` : '.'}`, r.status >= 500);
   }
 
+  /**
+   * Evolution guarda cada mensaje con su clave original: si alguno del chat "<lid>@lid" trajo el número
+   * alternativo (remoteJidAlt), ese es el número real del contacto.
+   */
+  async resolveLid(instance: WhatsAppInstance, lid: string): Promise<string | null> {
+    type Rec = { key?: { remoteJid?: string; remoteJidAlt?: string } };
+    const r = await this.http<{ messages?: { records?: Rec[] } }>('POST', `/chat/findMessages/${this.name(instance)}`, {
+      where: { key: { remoteJid: `${lid}@lid` } },
+      offset: 100,
+      page: 1,
+    });
+    if (r.status >= 300) return null;
+    for (const rec of r.body?.messages?.records ?? []) {
+      const alt = rec.key?.remoteJidAlt;
+      if (alt && alt.endsWith('@s.whatsapp.net')) return jidToPhone(alt);
+    }
+    return null;
+  }
+
+  async fetchRecentMessages(instance: WhatsAppInstance, since: Date, page: number): Promise<{ records: unknown[]; pages: number }> {
+    const r = await this.http<{ messages?: { records?: unknown[]; pages?: number } }>('POST', `/chat/findMessages/${this.name(instance)}`, {
+      where: { messageTimestamp: { gte: since.toISOString(), lte: new Date(Date.now() + 60_000).toISOString() } },
+      offset: 100,
+      page,
+    });
+    if (r.status >= 300) throw new ProviderError(`Evolution no entregó el historial: ${errorText(r.body) || r.status}`, true);
+    return { records: r.body?.messages?.records ?? [], pages: r.body?.messages?.pages ?? 1 };
+  }
+
   async send(instance: WhatsAppInstance, message: OutgoingMessage): Promise<SendResult> {
     let r: HttpResult<{ key?: { id?: string } }>;
     if (message.type === 'TEXT') {

@@ -51,3 +51,6 @@ export type TestMessageDto = z.infer<typeof testMessageSchema>;
 export type CreateTemplateDto = z.infer<typeof createTemplateSchema>;
 export type UpdateTemplateDto = z.infer<typeof updateTemplateSchema>;
 export type SendDto = z.infer<typeof sendSchema>;
+
+/** Recuperación manual de mensajes desde el proveedor (1 h a 7 días). */
+export const syncInstanceSchema = z.object({ hours: z.coerce.number().int().min(1).max(168).default(72) });

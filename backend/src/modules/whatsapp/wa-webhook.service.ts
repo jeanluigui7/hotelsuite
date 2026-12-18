@@ -3,18 +3,25 @@
  *
  * - connection.update → estado real de la instancia (open/close). Única forma de enterarse de que
  *   se cerró la sesión desde el teléfono.
- * - messages.upsert   → mensajes ENTRANTES del huésped (y los escritos desde el propio teléfono),
- *   guardados en la conversación con contador de no leídos. Idempotente por id de WhatsApp.
+ * - messages.upsert   → mensajes ENTRANTES de cualquier número (y los escritos desde el propio teléfono
+ *   o dispositivos vinculados), guardados en la conversación con contador de no leídos. Idempotente
+ *   por id de WhatsApp. Un remitente que llega solo con su id anónimo (LID) NUNCA se descarta: se
+ *   intenta resolver su número y, si aún no se conoce, se conversa con "<lid>@lid" hasta resolverlo.
+ * - La misma ingesta sirve para RECUPERAR (sync) lo que no llegó por webhook (caída, red, LID).
  * - messages.update   → acuses (enviado / entregado / leído) de los mensajes salientes.
  *
  * Nunca lanza hacia Evolution: un evento malformado se ignora y se registra en el log.
  */
 import type { WhatsAppInstance } from '@prisma/client';
 import { logger } from '../../config/logger';
+import type { RequestScope } from '../../shared/context';
+import { ValidationError } from '../../shared/errors';
+import { recordActivity } from '../activity-log/activity.emitter';
 import { jidToPhone } from './providers/evolution.provider';
 import { waRepository } from './wa.repository';
 import { whatsappService } from './whatsapp.service';
-import type { MessageType } from './providers';
+import { isLidAddress, lidAddress } from './wa-phone';
+import { providerFor, type MessageType } from './providers';
 
 interface EvoEvent {
   event?: string;
@@ -46,14 +53,25 @@ const ACK_MAP: Record<string, 'SENT' | 'DELIVERED' | 'READ'> = {
   PLAYED: 'READ',
 };
 
-/** Solo chats individuales: se ignoran grupos, estados y difusiones. */
-function individualPhone(key: EvoKey | undefined): string | null {
-  const jid = key?.remoteJid ?? '';
-  if (!jid || jid.endsWith('@g.us') || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return null;
-  // WhatsApp puede entregar un "LID" (id anónimo) en lugar del número: se usa el alternativo si viene.
-  if (jid.endsWith('@lid')) return jidToPhone(key?.remoteJidAlt);
-  return jidToPhone(jid);
+/** Mensajes técnicos de WhatsApp que no son contenido de la conversación. */
+const SKIP_TYPES = new Set([
+  'protocolMessage', 'reactionMessage', 'senderKeyDistributionMessage', 'pollUpdateMessage',
+  'editedMessage', 'keepInChatMessage', 'pinInChatMessage', 'messageContextInfo', 'encReactionMessage',
+]);
+
+/** Contraparte de un chat individual: número real o, si aún no se conoce, su LID. */
+interface Party {
+  /** Número E.164 sin '+', o "<lid>@lid" mientras no se resuelve. */
+  address: string;
+  lid: string | null;
 }
+
+const lidDigits = (jid: string | undefined | null): string | null => (jid && jid.endsWith('@lid') ? jid.split('@')[0].split(':')[0].replace(/\D/g, '') || null : null);
+const pnOf = (jid: string | undefined | null): string | null => (jid && jid.endsWith('@s.whatsapp.net') ? jidToPhone(jid) : null);
+
+/** LIDs que el proveedor no supo resolver hace poco: no se le vuelve a preguntar en cada mensaje. */
+const lidMisses = new Map<string, number>();
+const LID_RETRY_MS = 2 * 60_000;
 
 function str(v: unknown): string | null {
   return typeof v === 'string' && v.trim() ? v : null;
@@ -123,54 +141,180 @@ export const waWebhookService = {
 
   async onMessages(instance: WhatsAppInstance, data: unknown): Promise<void> {
     const list = (Array.isArray(data) ? data : [data]) as EvoMessage[];
-    for (const m of list) {
-      const keyId = m?.key?.id;
-      const phone = individualPhone(m?.key);
-      if (!keyId || !phone) continue;
-      const fromMe = !!m.key?.fromMe;
+    for (const m of list) await this.ingest(instance, m, { live: true });
+  },
 
-      // Mensajes enviados por el PMS también llegan aquí: ya existen por externalId.
-      if (fromMe && (await waRepository.findByExternalId(keyId))) continue;
+  /**
+   * Número real (o LID provisional) de la contraparte del chat. Solo chats individuales: grupos,
+   * estados, difusiones y canales devuelven null.
+   */
+  async resolveParty(instance: WhatsAppInstance, key: EvoKey | undefined): Promise<Party | null> {
+    const jid = key?.remoteJid ?? '';
+    if (!jid || jid.endsWith('@g.us') || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return null;
+    const lid = lidDigits(jid) ?? lidDigits(key?.remoteJidAlt);
+    const pn = pnOf(jid) ?? pnOf(key?.remoteJidAlt);
+    if (pn) return { address: pn, lid };
+    if (!lid) return null;
 
-      const idempotencyKey = `wa:${instance.id}:${keyId}`;
-      if (await waRepository.findByIdempotencyKey(idempotencyKey)) continue;
+    // 1) Ya se conoce por un mensaje anterior.
+    const known = await waRepository.findContactByLid(instance.branchId, lid);
+    if (known && !isLidAddress(known.phone)) return { address: known.phone, lid };
+    // 2) Se busca en el historial del proveedor (algún mensaje del chat trajo el número).
+    const resolved = await this.lookupLid(instance, lid);
+    return { address: resolved ?? lidAddress(lid), lid };
+  },
 
-      const content = readContent(m);
-      const ts = Number(m.messageTimestamp);
-      const at = Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000) : new Date();
-      const contact = await waRepository.upsertContact(instance.branchId, phone, fromMe ? null : str(m.pushName));
-      const conv = await waRepository.upsertConversation(instance.branchId, contact.id);
-      try {
-        await waRepository.createMessage({
-          branchId: instance.branchId,
-          conversationId: conv.id,
-          instanceId: instance.id,
-          direction: fromMe ? 'OUT' : 'IN',
-          type: content.type,
-          toPhone: fromMe ? phone : instance.phoneNumber,
-          fromPhone: fromMe ? instance.phoneNumber : phone,
-          body: content.body,
-          mediaName: content.mediaName,
-          mediaMime: content.mediaMime,
-          origin: fromMe ? 'PHONE' : 'INBOUND',
-          idempotencyKey,
-          externalId: keyId,
-          status: fromMe ? 'SENT' : 'RECEIVED',
-          simulated: false,
-          sentAt: at,
-          createdAt: at,
-        });
-      } catch {
-        continue; // carrera con el mismo evento reenviado: ya se guardó
+  /** `force` ignora la pausa tras un intento fallido (la tarea periódica ya está espaciada). */
+  async lookupLid(instance: WhatsAppInstance, lid: string, force = false): Promise<string | null> {
+    const missKey = `${instance.id}:${lid}`;
+    const missAt = lidMisses.get(missKey);
+    if (!force && missAt && Date.now() - missAt < LID_RETRY_MS) return null;
+    const provider = providerFor(instance.provider);
+    const phone = provider.resolveLid ? await provider.resolveLid(instance, lid).catch(() => null) : null;
+    if (phone) lidMisses.delete(missKey);
+    else lidMisses.set(missKey, Date.now());
+    return phone;
+  },
+
+  /** Contacto de la contraparte; si el LID acaba de resolverse, fusiona el contacto provisional. */
+  async contactFor(instance: WhatsAppInstance, party: Party, pushName: string | null) {
+    const { branchId } = instance;
+    if (party.lid && !isLidAddress(party.address)) {
+      const provisional = await waRepository.findContact(branchId, lidAddress(party.lid));
+      if (provisional) {
+        await waRepository.mergeLidContact(branchId, provisional.id, party.address);
+        logger.info({ branchId }, 'wa/webhook: contacto LID resuelto y fusionado con su número');
       }
-      await waRepository.touchConversation(conv.id, {
-        lastMessageAt: at,
-        lastMessagePreview: previewOf(content.type, content.body),
-        lastDirection: fromMe ? 'OUT' : 'IN',
-        instanceId: instance.id,
-        ...(fromMe ? {} : { unreadCount: { increment: 1 }, status: conv.status === 'ARCHIVED' || conv.status === 'ATTENDED' ? 'OPEN' : undefined }),
-      });
     }
+    const contact = await waRepository.upsertContact(branchId, party.address, pushName);
+    if (party.lid && contact.lid !== party.lid) await waRepository.setContactLid(contact.id, party.lid);
+    return contact;
+  },
+
+  /**
+   * Guarda UN mensaje de WhatsApp (webhook en vivo o recuperado). Idempotente: devuelve true solo si
+   * lo agregó. `live`=false (recuperación) ignora los propios muy recientes: pueden ser envíos del PMS
+   * cuyo id todavía no se registró.
+   */
+  async ingest(instance: WhatsAppInstance, m: EvoMessage, opts: { live: boolean }): Promise<boolean> {
+    const keyId = m?.key?.id;
+    if (!keyId || (m.messageType && SKIP_TYPES.has(m.messageType))) return false;
+    const fromMe = !!m.key?.fromMe;
+    const idempotencyKey = `wa:${instance.id}:${keyId}`;
+    if (await waRepository.findByIdempotencyKey(idempotencyKey)) return false;
+    // Mensajes enviados por el PMS también llegan aquí: ya existen por externalId.
+    if (fromMe && (await waRepository.findByExternalId(keyId))) return false;
+
+    const ts = Number(m.messageTimestamp);
+    const at = Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000) : new Date();
+    if (fromMe) {
+      if (!opts.live && Date.now() - at.getTime() < 2 * 60_000) return false;
+      if (opts.live) {
+        // El acuse del envío del PMS puede llegar antes de que se guarde su id: se espera un instante.
+        await new Promise((r) => setTimeout(r, 2500));
+        if (await waRepository.findByExternalId(keyId)) return false;
+      }
+    }
+
+    const party = await this.resolveParty(instance, m.key);
+    if (!party) return false;
+    const content = readContent(m);
+    const contact = await this.contactFor(instance, party, fromMe ? null : str(m.pushName));
+    const conv = await waRepository.upsertConversation(instance.branchId, contact.id);
+    try {
+      await waRepository.createMessage({
+        branchId: instance.branchId,
+        conversationId: conv.id,
+        instanceId: instance.id,
+        direction: fromMe ? 'OUT' : 'IN',
+        type: content.type,
+        toPhone: fromMe ? party.address : instance.phoneNumber,
+        fromPhone: fromMe ? instance.phoneNumber : party.address,
+        body: content.body,
+        mediaName: content.mediaName,
+        mediaMime: content.mediaMime,
+        origin: fromMe ? 'PHONE' : 'INBOUND',
+        idempotencyKey,
+        externalId: keyId,
+        status: fromMe ? 'SENT' : 'RECEIVED',
+        simulated: false,
+        sentAt: at,
+        createdAt: at,
+      });
+    } catch {
+      return false; // carrera con el mismo evento reenviado: ya se guardó
+    }
+    // Un mensaje recuperado más antiguo que el último no cambia la vista previa de la conversación.
+    const newest = !conv.lastMessageAt || at >= conv.lastMessageAt;
+    await waRepository.touchConversation(conv.id, {
+      ...(newest
+        ? { lastMessageAt: at, lastMessagePreview: previewOf(content.type, content.body), lastDirection: fromMe ? 'OUT' : 'IN', instanceId: instance.id }
+        : {}),
+      ...(fromMe
+        ? {}
+        : { unreadCount: { increment: 1 }, status: conv.status === 'ARCHIVED' || conv.status === 'ATTENDED' ? 'OPEN' : undefined }),
+    });
+    return true;
+  },
+
+  /**
+   * RECUPERACIÓN: recorre los mensajes que Evolution guardó desde `since` y agrega los que faltan
+   * (webhook perdido, servidor caído, remitentes LID descartados antes). Idempotente.
+   */
+  async sync(instance: WhatsAppInstance, since: Date): Promise<{ scanned: number; imported: number }> {
+    const provider = providerFor(instance.provider);
+    if (!provider.fetchRecentMessages) return { scanned: 0, imported: 0 };
+    const records: EvoMessage[] = [];
+    for (let page = 1, pages = 1; page <= pages && page <= 30; page++) {
+      const r = await provider.fetchRecentMessages(instance, since, page);
+      pages = r.pages;
+      records.push(...(r.records as EvoMessage[]));
+    }
+    // Del más antiguo al más reciente, para que la vista previa quede con el último.
+    records.sort((a, b) => Number(a.messageTimestamp ?? 0) - Number(b.messageTimestamp ?? 0));
+    let imported = 0;
+    for (const m of records) {
+      try {
+        if (await this.ingest(instance, m, { live: false })) imported++;
+      } catch (err) {
+        logger.warn({ err }, 'wa/sync: mensaje no recuperado');
+      }
+    }
+    return { scanned: records.length, imported };
+  },
+
+  /** Recuperación manual (Instancias › Sincronizar mensajes): últimas `hours` horas. */
+  async syncForUser(scope: RequestScope, instanceId: string, hours: number) {
+    const instance = await whatsappService.findOwned(scope, instanceId);
+    if (instance.provider !== 'evolution') throw new ValidationError('La sincronización solo aplica a instancias de WhatsApp real (Evolution).');
+    if (instance.status !== 'CONNECTED') throw new ValidationError('La instancia debe estar conectada para sincronizar.');
+    let result: { scanned: number; imported: number };
+    try {
+      result = await this.sync(instance, new Date(Date.now() - hours * 3600_000));
+    } catch (err) {
+      throw new ValidationError(err instanceof Error ? err.message : 'No se pudo sincronizar.');
+    }
+    const resolved = await this.resolvePendingLids();
+    void recordActivity(scope, {
+      activity: 'WA_INSTANCE_SYNC', area: 'WHATSAPP', entityId: instance.id,
+      detail: `Sincronizó mensajes de «${instance.name}» (últimas ${hours} h): ${result.imported} recuperados de ${result.scanned} revisados.`,
+    });
+    return { ...result, resolved, hours };
+  },
+
+  /** Reintenta resolver los contactos que siguen con LID provisional y los fusiona con su número. */
+  async resolvePendingLids(): Promise<number> {
+    let resolved = 0;
+    for (const c of await waRepository.unresolvedLidContacts()) {
+      if (!c.lid) continue;
+      const instance = await waRepository.findActiveEvolutionInstance(c.branchId);
+      if (!instance) continue;
+      const phone = await this.lookupLid(instance, c.lid, true);
+      if (!phone) continue;
+      await waRepository.mergeLidContact(c.branchId, c.id, phone);
+      resolved++;
+    }
+    return resolved;
   },
 
   async onAcks(data: unknown): Promise<void> {

@@ -64,6 +64,16 @@ export interface WaProvider {
   send(instance: WhatsAppInstance, message: OutgoingMessage): Promise<SendResult>;
   /** Descarga el archivo de un mensaje RECIBIDO (imagen, documento, audio). Opcional. */
   fetchMedia?(instance: WhatsAppInstance, externalId: string): Promise<{ base64: string; mime: string | null; name: string | null }>;
+  /**
+   * Número real de un identificador anónimo (LID) de WhatsApp, buscándolo en los mensajes que el
+   * proveedor guardó con ambos datos. null si todavía no se conoce. Opcional.
+   */
+  resolveLid?(instance: WhatsAppInstance, lid: string): Promise<string | null>;
+  /**
+   * Mensajes que el proveedor recibió/envió desde `since` (más recientes primero, por páginas), con el
+   * mismo formato que el webhook. Sirve para recuperar lo que no llegó por webhook. Opcional.
+   */
+  fetchRecentMessages?(instance: WhatsAppInstance, since: Date, page: number): Promise<{ records: unknown[]; pages: number }>;
   /** Borra la sesión en el proveedor al eliminar la instancia (opcional). */
   remove?(instance: WhatsAppInstance): Promise<void>;
 }
