@@ -4,7 +4,9 @@ import { Observable } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
 
-export type ConversationFilter = 'all' | 'unread' | 'staying' | 'reservations' | 'nostay' | 'pending' | 'archived';
+export type ConversationFilter = 'all' | 'unread' | 'staying' | 'reservations' | 'lid' | 'pending' | 'archived';
+/** active = «Conversaciones» (estadía activa o reserva vigente) · inactive = «Sin estadía activa». */
+export type ConversationScope = 'active' | 'inactive' | 'all';
 export type ConversationStatus = 'OPEN' | 'PENDING' | 'ATTENDED' | 'ARCHIVED';
 
 export interface ChatStay {
@@ -22,8 +24,21 @@ export interface Conversation {
   id: string | null;
   phone: string;
   phoneDisplay: string;
+  /** Contacto que WhatsApp entrega solo con id anónimo (LID): número aún desconocido. */
+  lidOnly: boolean;
+  hasLid: boolean;
+  /** Nombre visible sin prefijo (WhatsApp → huésped → PMS → teléfono). */
   name: string;
+  /** Prefijo de habitación(es) activa(s) o «Reserva X», o null. */
+  prefix: string | null;
+  /** «108 | Carlos»: lo que se muestra en bandeja, encabezado y panel. */
+  displayName: string;
+  waName: string | null;
+  /** Nombre legal del huésped si difiere del visible. */
+  legalName: string | null;
   guestId: string | null;
+  link: { guestId: string; guestName: string | null; source: string | null; linkedAt: string | null } | null;
+  scope: 'active' | 'inactive';
   document: string | null;
   status: ConversationStatus;
   unreadCount: number;
@@ -56,10 +71,37 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+export interface RecentConversation {
+  id: string;
+  displayName: string;
+  prefix: string | null;
+  name: string;
+  scope: 'active' | 'inactive';
+  unreadCount: number;
+  preview: string | null;
+  at: string | null;
+}
+
 export interface UnreadSummary {
   total: number;
+  /** No leídos de «Conversaciones» (estadía/reserva vigente). */
+  active: number;
+  /** No leídos de «Sin estadía activa». */
+  inactive: number;
   conversations: number;
   byStay: Record<string, number>;
+  /** Conversación con no leídos de cada estadía (la card abre esa). */
+  convByStay: Record<string, string>;
+  recent: RecentConversation[];
+}
+
+export interface GuestMatch {
+  id: string;
+  fullName: string;
+  document: string;
+  phone: string | null;
+  activeRooms: string[];
+  blacklisted: boolean;
 }
 
 export interface SendChatInput {
@@ -78,8 +120,8 @@ export class WaChatApiService {
   private readonly http = inject(HttpClient);
   private readonly api = `${environment.apiUrl}/whatsapp`;
 
-  list(params: { q?: string; filter: ConversationFilter; page: number; pageSize: number }): Observable<ApiResponse<Conversation[]>> {
-    const p: Record<string, string> = { filter: params.filter, page: String(params.page), pageSize: String(params.pageSize) };
+  list(params: { q?: string; scope: ConversationScope; filter: ConversationFilter; page: number; pageSize: number }): Observable<ApiResponse<Conversation[]>> {
+    const p: Record<string, string> = { scope: params.scope, filter: params.filter, page: String(params.page), pageSize: String(params.pageSize) };
     if (params.q?.trim()) p['q'] = params.q.trim();
     return this.http.get<ApiResponse<Conversation[]>>(`${this.api}/conversations`, { params: p });
   }
@@ -110,6 +152,15 @@ export class WaChatApiService {
   }
   send(body: SendChatInput): Observable<ApiResponse<{ conversationId: string; message: ChatMessage | null }>> {
     return this.http.post<ApiResponse<{ conversationId: string; message: ChatMessage | null }>>(`${this.api}/conversations/send`, body);
+  }
+  searchGuests(q: string): Observable<ApiResponse<GuestMatch[]>> {
+    return this.http.get<ApiResponse<GuestMatch[]>>(`${this.api}/conversations/guest-search`, { params: { q } });
+  }
+  link(id: string, guestId: string): Observable<ApiResponse<{ conversation: Conversation; unified: boolean }>> {
+    return this.http.post<ApiResponse<{ conversation: Conversation; unified: boolean }>>(`${this.api}/conversations/${id}/link`, { guestId });
+  }
+  unlink(id: string): Observable<ApiResponse<Conversation>> {
+    return this.http.post<ApiResponse<Conversation>>(`${this.api}/conversations/${id}/unlink`, {});
   }
   media(messageId: string): Observable<Blob> {
     return this.http.get(`${this.api}/messages/${messageId}/media`, { responseType: 'blob' });

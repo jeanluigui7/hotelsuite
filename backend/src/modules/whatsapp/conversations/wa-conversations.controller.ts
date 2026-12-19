@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { ok } from '../../../shared/response';
 import { UnauthorizedError } from '../../../shared/errors';
 import { waConversationsService as svc } from './wa-conversations.service';
-import { listConversationsSchema, messagesQuerySchema, resolveSchema, sendConversationSchema, statusSchema } from './wa-conversations.schema';
+import { listConversationsSchema, messagesQuerySchema, resolveSchema, sendConversationSchema, statusSchema, guestSearchSchema, linkGuestSchema } from './wa-conversations.schema';
 
 function scopeOf(req: Request) {
   if (!req.scope) throw new UnauthorizedError();
@@ -43,6 +43,15 @@ export const waConversationsController = {
     res.status(201).json(ok(await svc.send(scopeOf(req), sendConversationSchema.parse(req.body))));
   },
   /** Archivo binario de un mensaje (imagen / PDF / audio). */
+  async searchGuests(req: Request, res: Response): Promise<void> {
+    res.json(ok(await svc.searchGuests(scopeOf(req), guestSearchSchema.parse(req.query).q)));
+  },
+  async link(req: Request, res: Response): Promise<void> {
+    res.json(ok(await svc.link(scopeOf(req), req.params.id, linkGuestSchema.parse(req.body).guestId)));
+  },
+  async unlink(req: Request, res: Response): Promise<void> {
+    res.json(ok(await svc.unlink(scopeOf(req), req.params.id)));
+  },
   async media(req: Request, res: Response): Promise<void> {
     const f = await svc.media(scopeOf(req), req.params.id);
     res.setHeader('Content-Type', f.mime);

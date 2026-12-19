@@ -78,7 +78,7 @@ export const waMessagingService = {
 
     let conversationId: string | null = null;
     if (CONVERSATIONAL.has(input.origin)) {
-      const contact = await waRepository.upsertContact(input.branchId, to, input.contactName, input.guestId);
+      const contact = await waRepository.upsertContact(input.branchId, to, { name: input.contactName, guestId: input.guestId });
       const conv = await waRepository.upsertConversation(input.branchId, contact.id);
       conversationId = conv.id;
     }

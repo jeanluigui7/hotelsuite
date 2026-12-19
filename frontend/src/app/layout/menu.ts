@@ -10,8 +10,12 @@ export interface MenuLeaf {
   route: string;
   queryParams?: Record<string, string>;
   /** Contador en vivo junto al ítem (p. ej. mensajes de WhatsApp sin leer). */
-  badge?: 'waUnread';
+  badge?: MenuBadge;
+  /** Módulo RBAC propio del subítem (se oculta sin permiso de vista). */
+  module?: string;
 }
+/** waUnread = total · waActive = «Conversaciones» · waInactive = «Sin estadía activa». */
+export type MenuBadge = 'waUnread' | 'waActive' | 'waInactive';
 export interface MenuChild extends MenuLeaf {
   /** Subgrupo expandible (segundo nivel), p. ej. Inventario › Almacenes › … */
   children?: MenuLeaf[];
@@ -23,7 +27,7 @@ export interface MenuItem {
   /** Módulo RBAC para gatear visibilidad (override). Por defecto = primer segmento de `route`. */
   module?: string;
   children?: MenuChild[];
-  badge?: 'waUnread';
+  badge?: MenuBadge;
 }
 
 /** PERFIL LIMPIEZA (img. 1 del documento). */
@@ -58,7 +62,17 @@ export const RECEPCION_MENU: MenuItem[] = [
   { label: 'Folios Maestros', icon: 'pi pi-briefcase', route: '/operations/folios-maestros' },
   { label: 'Reservas', icon: 'pi pi-calendar', route: '/operations/reservas' },
   { label: 'Conserjería', icon: 'pi pi-bell', route: '/operations/conserjeria' },
-  { label: 'WhatsApp', icon: 'pi pi-whatsapp', route: '/whatsapp/conversaciones', module: 'whatsapp', badge: 'waUnread' },
+  {
+    label: 'WhatsApp',
+    icon: 'pi pi-whatsapp',
+    route: '/whatsapp',
+    module: 'whatsapp',
+    badge: 'waUnread',
+    children: [
+      { label: 'Conversaciones', route: '/whatsapp/conversaciones', badge: 'waActive' },
+      { label: 'Sin estadía activa', route: '/whatsapp/sin-estadia', badge: 'waInactive' },
+    ],
+  },
   { label: 'Clientes', icon: 'pi pi-users', route: '/clientes' },
   { label: 'Pool WiFi', icon: 'pi pi-wifi', route: '/wifi/pool' },
   { label: 'Venta de Productos', icon: 'pi pi-shopping-cart', route: '/operations/frigobar' },
@@ -222,10 +236,11 @@ export const ADMIN_MENU: MenuItem[] = [
     route: '/whatsapp',
     badge: 'waUnread',
     children: [
-      { label: 'Conversaciones', route: '/whatsapp/conversaciones', badge: 'waUnread' },
-      { label: 'Instancias', route: '/whatsapp/instancias' },
-      { label: 'Configuración de Mensajes', route: '/whatsapp/mensajes' },
-      { label: 'Notificaciones Internas', route: '/whatsapp/notificaciones' },
+      { label: 'Conversaciones', route: '/whatsapp/conversaciones', badge: 'waActive' },
+      { label: 'Sin estadía activa', route: '/whatsapp/sin-estadia', badge: 'waInactive' },
+      { label: 'Instancias', route: '/whatsapp/instancias', module: 'whatsappadmin' },
+      { label: 'Configuración de Mensajes', route: '/whatsapp/mensajes', module: 'whatsappadmin' },
+      { label: 'Notificaciones Internas', route: '/whatsapp/notificaciones', module: 'whatsappadmin' },
     ],
   },
   {

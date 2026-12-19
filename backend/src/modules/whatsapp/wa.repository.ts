@@ -27,19 +27,46 @@ export const waRepository = {
   },
 
   // ── Contactos / conversaciones ──
+  /**
+   * Dirección de WhatsApp vinculada (de forma confirmada) a un huésped sin teléfono registrado:
+   * prefiere un número real; si solo hay LID, la dirección "<lid>@lid".
+   */
+  async linkedAddressForGuest(branchId: string, guestId: string): Promise<string | null> {
+    const rows = await prisma.waContact.findMany({
+      where: { branchId, guestId, linkSource: { in: ['MANUAL', 'AUTO_PHONE', 'AUTO_LID'] } },
+      select: { phone: true },
+      orderBy: { linkedAt: 'desc' },
+    });
+    return rows.find((r) => !r.phone.endsWith('@lid'))?.phone ?? rows[0]?.phone ?? null;
+  },
   findContact(branchId: string, phone: string) {
     return prisma.waContact.findUnique({ where: { branchId_phone: { branchId, phone } } });
   },
-  async upsertContact(branchId: string, phone: string, name?: string | null, guestId?: string | null) {
+  /**
+   * Contacto del número (o dirección LID). `name` = nombre que le da el PMS (solo si no tenía);
+   * `pushName` = nombre de perfil de WhatsApp (siempre el último); `guestId` = huésped al que el PMS
+   * le escribió a SU teléfono → vínculo automático (nunca para una dirección LID sin confirmar).
+   */
+  async upsertContact(branchId: string, phone: string, opts: { name?: string | null; pushName?: string | null; guestId?: string | null } = {}) {
+    const guestId = phone.endsWith('@lid') ? null : (opts.guestId ?? null);
     const existing = await prisma.waContact.findUnique({ where: { branchId_phone: { branchId, phone } } });
     if (existing) {
-      const data: Prisma.WaContactUpdateInput = {};
-      if (name && !existing.name) data.name = name;
-      if (guestId && !existing.guestId) data.guestId = guestId;
+      const data: Prisma.WaContactUncheckedUpdateInput = {};
+      if (opts.name && !existing.name) data.name = opts.name;
+      if (opts.pushName && opts.pushName !== existing.pushName) data.pushName = opts.pushName;
+      if (guestId && !existing.guestId) Object.assign(data, { guestId, linkSource: 'AUTO_PHONE', linkedAt: new Date() });
       return Object.keys(data).length ? prisma.waContact.update({ where: { id: existing.id }, data }) : existing;
     }
     try {
-      return await prisma.waContact.create({ data: { branchId, phone, name: name ?? null, guestId: guestId ?? null } });
+      return await prisma.waContact.create({
+        data: {
+          branchId,
+          phone,
+          name: opts.name ?? null,
+          pushName: opts.pushName ?? null,
+          ...(guestId ? { guestId, linkSource: 'AUTO_PHONE', linkedAt: new Date() } : {}),
+        },
+      });
     } catch {
       // Carrera: otro proceso lo creó a la vez → se reutiliza.
       return prisma.waContact.findUniqueOrThrow({ where: { branchId_phone: { branchId, phone } } });
@@ -52,6 +79,9 @@ export const waRepository = {
   /** Contactos que siguen sin número real (dirección "<lid>@lid"), para reintentar resolverlos. */
   unresolvedLidContacts(take = 50) {
     return prisma.waContact.findMany({ where: { lid: { not: null }, phone: { endsWith: '@lid' } }, take, orderBy: { updatedAt: 'desc' } });
+  },
+  setContactPushName(id: string, pushName: string) {
+    return prisma.waContact.update({ where: { id }, data: { pushName } });
   },
   setContactLid(id: string, lid: string) {
     return prisma.waContact.update({ where: { id }, data: { lid } });
@@ -77,7 +107,15 @@ export const waRepository = {
       }
       await tx.waContact.update({
         where: { id: target.id },
-        data: { lid: lidContact.lid, ...(target.name ? {} : { name: lidContact.name }), ...(target.guestId ? {} : { guestId: lidContact.guestId }) },
+        data: {
+          lid: lidContact.lid,
+          ...(target.name ? {} : { name: lidContact.name }),
+          ...(lidContact.pushName ? { pushName: lidContact.pushName } : {}),
+          // El huésped ya asociado al número manda; si no tenía, hereda el vínculo hecho sobre el LID.
+          ...(target.guestId || !lidContact.guestId
+            ? {}
+            : { guestId: lidContact.guestId, linkSource: lidContact.linkSource, linkedAt: lidContact.linkedAt, linkedByUserId: lidContact.linkedByUserId }),
+        },
       });
       const from = await tx.waConversation.findUnique({ where: { branchId_contactId: { branchId, contactId: lidContact.id } } });
       if (from) {
@@ -132,6 +170,14 @@ export const waRepository = {
   /** Mensaje por id de WhatsApp (externalId); opcionalmente solo salientes. */
   findByExternalId(externalId: string, direction?: 'IN' | 'OUT') {
     return prisma.waMessage.findFirst({ where: { externalId, ...(direction ? { direction } : {}) } });
+  },
+  /** Números (no LID) a los que el PMS envió los mensajes con esos ids del proveedor. */
+  async outPhonesByExternalIds(branchId: string, externalIds: string[]): Promise<string[]> {
+    const rows = await prisma.waMessage.findMany({
+      where: { branchId, direction: 'OUT', externalId: { in: externalIds.slice(0, 500) } },
+      select: { toPhone: true },
+    });
+    return [...new Set(rows.map((r) => r.toPhone).filter((p): p is string => !!p && !p.endsWith('@lid')))];
   },
   findByIdempotencyKey(idempotencyKey: string) {
     return prisma.waMessage.findUnique({ where: { idempotencyKey } });

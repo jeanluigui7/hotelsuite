@@ -16,8 +16,8 @@ import { normalizeWaPhone } from './wa-phone';
         type="button"
         class="wa-btn"
         [class.lg]="size() === 'lg'"
-        [disabled]="!phoneOk()"
-        [title]="phoneOk() ? 'Abrir conversación de WhatsApp' : 'Ingresa un número válido para abrir WhatsApp'"
+        [disabled]="!phoneOk() && !conversationId()"
+        [title]="phoneOk() || conversationId() ? 'Abrir conversación de WhatsApp' : 'Ingresa un número válido para abrir WhatsApp'"
         [attr.aria-label]="'Abrir conversación de WhatsApp' + (unread() ? ' (' + unread() + ' sin leer)' : '')"
         (click)="open($event)"
       >
@@ -51,6 +51,8 @@ export class WaButtonComponent {
   readonly name = input<string | null | undefined>(null);
   readonly guestId = input<string | null | undefined>(null);
   readonly unread = input(0);
+  /** Conversación concreta a abrir (p. ej. la de un WhatsApp vinculado con mensajes sin leer). */
+  readonly conversationId = input<string | null | undefined>(null);
   readonly size = input<'sm' | 'lg'>('sm');
 
   readonly visible = this.auth.can('whatsapp', 'view');
@@ -59,6 +61,11 @@ export class WaButtonComponent {
   open(ev: Event): void {
     ev.stopPropagation();
     ev.preventDefault();
+    const conv = this.conversationId();
+    if (conv) {
+      this.dialog.open({ conversationId: conv });
+      return;
+    }
     const phone = normalizeWaPhone(this.phone());
     if (phone) this.dialog.open({ phone, name: this.name() ?? null, guestId: this.guestId() ?? null });
   }

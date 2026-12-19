@@ -3,25 +3,37 @@ import { FormsModule } from '@angular/forms';
 import type { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute } from '@angular/router';
 import { AuthService } from '../../../core/auth/auth.service';
-import { WaChatApiService, type Conversation, type ConversationFilter } from '../services/wa-chat-api.service';
+import { WaChatApiService, type Conversation, type ConversationFilter, type ConversationScope } from '../services/wa-chat-api.service';
 import { WaUnreadService } from '../services/wa-unread.service';
 import { WaChatComponent, type ChatTarget } from '../chat/wa-chat.component';
 import { normalizeWaPhone } from '../chat/wa-phone';
 
-const FILTERS: { key: ConversationFilter; label: string }[] = [
-  { key: 'all', label: 'Todas' },
-  { key: 'unread', label: 'Sin leer' },
-  { key: 'staying', label: 'Alojados' },
-  { key: 'reservations', label: 'Reservas' },
-  { key: 'nostay', label: 'Sin estadía' },
-  { key: 'pending', label: 'Pendientes' },
-  { key: 'archived', label: 'Archivadas' },
-];
+/** Filtros de cada vista (sin redundancias: la vista ya separa con/sin estadía activa). */
+const FILTERS: Record<'active' | 'inactive', { key: ConversationFilter; label: string }[]> = {
+  active: [
+    { key: 'all', label: 'Todas' },
+    { key: 'unread', label: 'Sin leer' },
+    { key: 'staying', label: 'Alojados' },
+    { key: 'reservations', label: 'Reservas' },
+    { key: 'pending', label: 'Pendientes' },
+    { key: 'archived', label: 'Archivadas' },
+  ],
+  inactive: [
+    { key: 'all', label: 'Todas' },
+    { key: 'unread', label: 'Sin leer' },
+    { key: 'lid', label: 'Número oculto' },
+    { key: 'pending', label: 'Pendientes' },
+    { key: 'archived', label: 'Archivadas' },
+  ],
+};
 
 const STATUS_LABEL: Record<string, string> = { OPEN: 'Abierta', PENDING: 'Pendiente', ATTENDED: 'Atendida', ARCHIVED: 'Archivada' };
 const PAGE_SIZE = 40;
 
-/** WhatsApp › Conversaciones: bandeja general (lista + la misma conversación del modal). */
+/**
+ * Bandeja de WhatsApp (lista + la misma conversación del modal). Una sola pantalla para dos vistas
+ * del mismo motor: «Conversaciones» (estadía activa o reserva vigente) y «Sin estadía activa».
+ */
 @Component({
   selector: 'app-wa-conversations',
   standalone: true,
@@ -30,7 +42,7 @@ const PAGE_SIZE = 40;
     <section class="inbox" [class.has-sel]="!!target()">
       <aside class="list">
         <div class="l-head">
-          <h1><i class="pi pi-whatsapp"></i> Conversaciones</h1>
+          <h1><i class="pi pi-whatsapp"></i> {{ title }}</h1>
           @if (canSend) {
             <button type="button" class="new" (click)="newOpen.set(!newOpen())" [attr.aria-expanded]="newOpen()"><i class="pi pi-plus"></i> Nueva</button>
           }
@@ -51,7 +63,7 @@ const PAGE_SIZE = 40;
           @for (f of filters; track f.key) {
             <button type="button" role="tab" [class.on]="filter() === f.key" [attr.aria-selected]="filter() === f.key" (click)="setFilter(f.key)">
               {{ f.label }}
-              @if (f.key === 'unread' && unread.total()) { <span class="fb">{{ unread.total() > 99 ? '99+' : unread.total() }}</span> }
+              @if (f.key === 'unread' && scopeUnread()) { <span class="fb">{{ scopeUnread() > 99 ? '99+' : scopeUnread() }}</span> }
             </button>
           }
         </div>
@@ -62,23 +74,29 @@ const PAGE_SIZE = 40;
               <span class="av" aria-hidden="true">{{ initials(c) }}</span>
               <span class="mid">
                 <span class="r1">
-                  <strong>{{ c.name || c.phoneDisplay }}</strong>
+                  <strong [title]="c.displayName">
+                    @if (c.prefix) { <span class="pfx" [class.res]="!c.stays.length">{{ c.prefix }}</span><span class="sep">|</span> }{{ c.name }}
+                  </strong>
                   <time>{{ timeText(c.lastMessageAt) }}</time>
                 </span>
                 <span class="r2">
-                  @if (c.stays.length) { <span class="room">Hab. {{ roomsText(c) }}</span> }
-                  @else if (c.reservation) { <span class="res">Reserva</span> }
                   <span class="pv">{{ c.lastDirection === 'OUT' ? '✓ ' : '' }}{{ c.lastMessagePreview || 'Sin mensajes' }}</span>
                   @if (c.unreadCount) { <span class="ub">{{ c.unreadCount > 99 ? '99+' : c.unreadCount }}</span> }
                 </span>
                 <span class="r3">
-                  <span>{{ c.name ? c.phoneDisplay : '' }}</span>
+                  <span class="sub">{{ subline(c) }}</span>
                   @if (c.status !== 'OPEN') { <span class="st st-{{ c.status }}">{{ statusLabel(c.status) }}</span> }
                 </span>
               </span>
             </button>
           } @empty {
-            @if (!loading()) { <p class="msg">No hay conversaciones{{ q() ? ' que coincidan con la búsqueda' : ' en este filtro' }}.</p> }
+            @if (!loading()) {
+              <p class="msg">
+                @if (q()) { No hay conversaciones que coincidan con la búsqueda. }
+                @else if (scope === 'active') { No hay conversaciones de huéspedes con estadía activa o reserva vigente en este filtro. }
+                @else { No hay conversaciones sin estadía activa en este filtro. }
+              </p>
+            }
           }
           @if (loading()) { <p class="msg">Cargando…</p> }
           @if (hasMore() && !loading()) { <button type="button" class="more" (click)="loadMore()">Ver más</button> }
@@ -93,7 +111,7 @@ const PAGE_SIZE = 40;
           <div class="placeholder">
             <i class="pi pi-whatsapp"></i>
             <p>Selecciona una conversación para verla y responder.</p>
-            <small>Los mensajes nuevos de huéspedes aparecen arriba con su contador en rojo.</small>
+            <small>{{ scope === 'active' ? 'Huéspedes alojados y reservas vigentes. Los mensajes nuevos aparecen arriba con su contador.' : 'Números nuevos, huéspedes sin estadía, personal y proveedores. Vincula una conversación con un huésped desde el menú ⋮ del chat.' }}</small>
           </div>
         }
       </div>
@@ -133,8 +151,10 @@ const PAGE_SIZE = 40;
       .r1 strong { flex: 1; color: #e9edef; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .r1 time { font-size: 0.7rem; color: #8696a0; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
       .r2 .pv { flex: 1; color: #8696a0; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .room { font-size: 0.68rem; color: #4ade80; background: rgba(37, 211, 102, 0.14); border-radius: 5px; padding: 0 0.3rem; flex: 0 0 auto; font-weight: 600; }
-      .res { font-size: 0.68rem; color: #93c5fd; background: rgba(59, 130, 246, 0.15); border-radius: 5px; padding: 0 0.3rem; flex: 0 0 auto; }
+      .pfx { color: #4ade80; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .pfx.res { color: #93c5fd; font-weight: 600; }
+      .sep { color: #54656f; margin: 0 0.3rem; font-weight: 400; }
+      .r3 .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
       .ub { background: #25d366; color: #0b141a; border-radius: 999px; font-size: 0.68rem; font-weight: 700; min-width: 19px; height: 19px; line-height: 19px; text-align: center; padding: 0 0.3rem; flex: 0 0 auto; }
       .r3 { font-size: 0.7rem; color: #667781; justify-content: space-between; }
       .st { border-radius: 5px; padding: 0 0.35rem; font-weight: 600; }
@@ -167,8 +187,12 @@ export class WaConversationsComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   readonly unread = inject(WaUnreadService);
 
-  readonly filters = FILTERS;
+  /** Vista: «Conversaciones» (active) o «Sin estadía activa» (inactive). */
+  readonly scope: 'active' | 'inactive' = this.route.snapshot.data['scope'] === 'inactive' ? 'inactive' : 'active';
+  readonly title = this.scope === 'active' ? 'Conversaciones' : 'Sin estadía activa';
+  readonly filters = FILTERS[this.scope];
   readonly canSend = this.auth.can('whatsapp', 'create');
+  readonly scopeUnread = computed(() => (this.scope === 'active' ? this.unread.active() : this.unread.inactive()));
 
   readonly items = signal<Conversation[]>([]);
   readonly loading = signal(false);
@@ -221,7 +245,7 @@ export class WaConversationsComponent implements OnInit, OnDestroy {
       this.page = 1;
       this.loading.set(true);
     }
-    this.api.list({ q: this.q(), filter: this.filter(), page: 1, pageSize: PAGE_SIZE * pages }).subscribe({
+    this.api.list({ q: this.q(), scope: this.scope as ConversationScope, filter: this.filter(), page: 1, pageSize: PAGE_SIZE * pages }).subscribe({
       next: (r) => {
         this.loading.set(false);
         this.error.set(null);
@@ -238,7 +262,7 @@ export class WaConversationsComponent implements OnInit, OnDestroy {
   loadMore(): void {
     this.page++;
     this.loading.set(true);
-    this.api.list({ q: this.q(), filter: this.filter(), page: this.page, pageSize: PAGE_SIZE }).subscribe({
+    this.api.list({ q: this.q(), scope: this.scope as ConversationScope, filter: this.filter(), page: this.page, pageSize: PAGE_SIZE }).subscribe({
       next: (r) => {
         this.loading.set(false);
         const seen = new Set(this.items().map((i) => i.id));
@@ -293,7 +317,7 @@ export class WaConversationsComponent implements OnInit, OnDestroy {
 
   initials(c: Conversation): string {
     const n = (c.name || '').trim();
-    if (!n) return '#';
+    if (!n || n.startsWith('+') || (c.lidOnly && n === c.phoneDisplay)) return '#';
     return n
       .split(/\s+/)
       .slice(0, 2)
@@ -301,8 +325,9 @@ export class WaConversationsComponent implements OnInit, OnDestroy {
       .join('');
   }
 
-  roomsText(c: Conversation): string {
-    return c.stays.map((s) => s.roomNumber).join(', ');
+  /** Línea secundaria: número (o «Número oculto») y el nombre legal del huésped si difiere. */
+  subline(c: Conversation): string {
+    return [c.phoneDisplay, c.legalName].filter(Boolean).join(' · ');
   }
 
   statusLabel(s: string): string {

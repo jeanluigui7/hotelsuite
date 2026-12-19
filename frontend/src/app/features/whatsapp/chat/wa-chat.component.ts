@@ -24,6 +24,7 @@ import {
 } from '../services/wa-chat-api.service';
 import { WaUnreadService } from '../services/wa-unread.service';
 import { waToHtml } from './wa-format';
+import { WaLinkGuestComponent } from './wa-link-guest.component';
 
 /** Qué conversación mostrar: una existente o la de un número (se crea con el primer mensaje). */
 export type ChatTarget = { conversationId: string } | { phone: string; name?: string | null; guestId?: string | null };
@@ -130,15 +131,24 @@ async function readFile(file: File): Promise<PendingFile> {
 @Component({
   selector: 'app-wa-chat',
   standalone: true,
-  imports: [FormsModule, DatePipe],
+  imports: [FormsModule, DatePipe, WaLinkGuestComponent],
   template: `
+    @if (linkOpen() && conv(); as lc) {
+      <app-wa-link-guest [conversation]="lc" (cancel)="linkOpen.set(false)" (linked)="onLinked($event)" />
+    }
     <section class="chat">
       <header class="c-head">
         <span class="wa-ico" aria-hidden="true"><i class="pi pi-whatsapp"></i></span>
         <div class="who">
           @if (conv(); as c) {
-            <strong class="nm">{{ c.name || c.phoneDisplay }}</strong>
-            <span class="ph">{{ c.name ? c.phoneDisplay : '' }}</span>
+            <strong class="nm" [title]="c.displayName">
+              @if (c.prefix) { <span class="pfx" [class.res]="!c.stays.length">{{ c.prefix }}</span><span class="sep">|</span> }{{ c.name }}
+            </strong>
+            <span class="ph">
+              {{ c.phoneDisplay }}
+              @if (c.legalName) { · {{ c.legalName }} }
+              @if (c.link && !c.stays.length) { · <span class="lnk"><i class="pi pi-link"></i> {{ c.link.guestName || 'Huésped vinculado' }}</span> }
+            </span>
             <div class="stay">
               @if (c.stays.length) {
                 @for (s of c.stays; track s.stayId) {
@@ -170,6 +180,12 @@ async function readFile(file: File): Promise<PendingFile> {
                     @if (c.status !== 'ATTENDED' && c.status !== 'ARCHIVED') { <button type="button" role="menuitem" (click)="setStatus('ATTENDED')"><i class="pi pi-check-circle"></i> Marcar como atendida</button> }
                     @if (c.status !== 'ARCHIVED') { <button type="button" role="menuitem" (click)="setStatus('ARCHIVED')"><i class="pi pi-inbox"></i> Archivar</button> }
                     @if (c.status !== 'OPEN') { <button type="button" role="menuitem" (click)="setStatus('OPEN')"><i class="pi pi-replay"></i> Reabrir</button> }
+                    @if (!c.link) {
+                      <button type="button" role="menuitem" (click)="openLink()"><i class="pi pi-user-plus"></i> Vincular con huésped</button>
+                    } @else if (canCorrect) {
+                      <button type="button" role="menuitem" (click)="openLink()"><i class="pi pi-user-edit"></i> Corregir vínculo</button>
+                      <button type="button" role="menuitem" class="danger" (click)="unlink()"><i class="pi pi-times-circle"></i> Desvincular huésped</button>
+                    }
                   </div>
                 }
               </div>
@@ -182,6 +198,9 @@ async function readFile(file: File): Promise<PendingFile> {
       </header>
 
       <div class="c-body" #scroller (scroll)="onScroll()">
+        @if (notice()) {
+          <p class="banner note"><i class="pi pi-check-circle"></i> {{ notice() }}</p>
+        }
         @if (error()) {
           <p class="banner err"><i class="pi pi-exclamation-triangle"></i> {{ error() }}</p>
         }
@@ -297,6 +316,13 @@ async function readFile(file: File): Promise<PendingFile> {
       .chip.ok { background: rgba(34, 197, 94, 0.12); color: #86efac; }
       .chip.res { background: rgba(59, 130, 246, 0.15); color: #93c5fd; }
       .chip.muted { color: #8696a0; }
+      .pfx { color: #4ade80; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .pfx.res { color: #93c5fd; font-weight: 600; }
+      .sep { color: #54656f; margin: 0 0.35rem; font-weight: 400; }
+      .lnk { color: #93c5fd; }
+      .lnk .pi { font-size: 0.7rem; }
+      .menu .danger { color: #f87171; }
+      .banner.note { background: rgba(37, 211, 102, 0.1); color: #86efac; border: 1px solid rgba(37, 211, 102, 0.3); padding: 0.5rem 0.7rem; border-radius: 8px; font-size: 0.85rem; margin: 0 0 0.4rem; }
       .st { font-size: 0.72rem; padding: 0.15rem 0.5rem; border-radius: 6px; font-weight: 600; white-space: nowrap; }
       .st-OPEN { background: rgba(59, 130, 246, 0.16); color: #93c5fd; }
       .st-PENDING { background: rgba(251, 191, 36, 0.16); color: #fcd34d; }
@@ -373,6 +399,10 @@ export class WaChatComponent implements OnDestroy {
 
   readonly canSend = this.auth.can('whatsapp', 'create');
   readonly canEdit = this.auth.can('whatsapp', 'edit');
+  /** Corregir/desvincular un vínculo ya hecho: solo administración de WhatsApp. */
+  readonly canCorrect = this.auth.can('whatsappadmin', 'edit');
+  readonly linkOpen = signal(false);
+  readonly notice = signal<string | null>(null);
   readonly emojis = EMOJIS;
   readonly accept = ACCEPT;
 
@@ -434,7 +464,11 @@ export class WaChatComponent implements OnDestroy {
       next: (r) => {
         if (seq !== this.loadSeq) return;
         const c = r.data;
-        if ('phone' in t && c && !c.name && t.name) c.name = t.name;
+        // Conversación aún sin mensajes: el nombre que trae quien la abre (p. ej. la card) es mejor que el número.
+        if ('phone' in t && c && t.name && (!c.name || c.name === c.phoneDisplay)) {
+          c.name = t.name;
+          c.displayName = c.prefix ? `${c.prefix} | ${t.name}` : t.name;
+        }
         this.conv.set(c ?? null);
         if (c?.id) this.loadLatest(seq);
         else this.loading.set(false);
@@ -583,6 +617,42 @@ export class WaChatComponent implements OnDestroy {
         }
       },
       error: (e: HttpErrorResponse) => this.error.set(e.error?.error?.message ?? 'No se pudo cambiar el estado.'),
+    });
+  }
+
+  openLink(): void {
+    this.menuOpen.set(false);
+    this.linkOpen.set(true);
+  }
+
+  /** Vínculo guardado. Si WhatsApp confirmó que era el mismo número, la conversación se unificó con otra. */
+  onLinked(r: { conversation: Conversation; unified: boolean }): void {
+    this.linkOpen.set(false);
+    const before = this.conv()?.id;
+    this.notice.set(r.unified ? 'Vinculado y unificado con la conversación del número registrado del huésped.' : 'Conversación vinculada con el huésped.');
+    setTimeout(() => this.notice.set(null), 6000);
+    if (r.conversation.id && r.conversation.id !== before) {
+      this.open({ conversationId: r.conversation.id });
+    } else {
+      this.conv.set(r.conversation);
+    }
+    this.changed.emit(r.conversation);
+    this.unread.refresh();
+  }
+
+  unlink(): void {
+    const c = this.conv();
+    this.menuOpen.set(false);
+    if (!c?.id || !c.link) return;
+    if (!confirm(`¿Desvincular esta conversación de ${c.link.guestName ?? 'el huésped'}? Quedará registrado en la bitácora.`)) return;
+    this.api.unlink(c.id).subscribe({
+      next: (r) => {
+        if (!r.data) return;
+        this.conv.set(r.data);
+        this.changed.emit(r.data);
+        this.unread.refresh();
+      },
+      error: (e: HttpErrorResponse) => this.error.set(e.error?.error?.message ?? 'No se pudo desvincular.'),
     });
   }
 

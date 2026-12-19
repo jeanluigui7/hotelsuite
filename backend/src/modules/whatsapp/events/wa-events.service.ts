@@ -358,8 +358,10 @@ export const waEvents = {
       const cfg = await waEventsConfig.get(branchId);
       if (!this.guestEnabled(cfg, key)) return;
       const stay = await repo.stay(stayId);
-      const to = normalizePhone(stay?.guest.phone ?? '');
-      if (!stay || !to) return; // sin teléfono válido del huésped: no hay a quién escribir
+      // Destino ÚNICO: el teléfono del huésped; si no lo registró, la identidad de WhatsApp vinculada
+      // (confirmada) a su ficha — número o LID. Nunca a una identidad no vinculada.
+      const to = normalizePhone(stay?.guest.phone ?? '') ?? (stay ? await waRepository.linkedAddressForGuest(branchId, stay.guest.id) : null);
+      if (!stay || !to) return; // sin teléfono ni WhatsApp vinculado: no hay a quién escribir
       await waMessagingService.enqueue(
         {
           branchId,

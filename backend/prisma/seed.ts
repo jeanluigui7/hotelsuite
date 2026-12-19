@@ -44,7 +44,9 @@ const BASE_ROLES: {
     //   auditorías (eso es finance:create/edit). Encima, el servicio oculta las cajas AUDITADA a este rol.
     // NO incluye 'settings' (nunca toca tarifas ni configuración).
     // 'maintenance' le da RESOLVER fallas (approve); 'rooms' crear/editar habitaciones.
-    modules: ['dashboard', 'operations', 'inventory', 'logistics', 'hr', 'finance', 'reports', 'maintenance', 'rooms', 'whatsapp'],
+    // 'whatsappadmin' (Tanda 4.2): ve y gestiona Instancias / Configuración de Mensajes / Notificaciones
+    //   Internas / Plantillas y corrige vínculos de WhatsApp; SIN 'delete' (no elimina instancias).
+    modules: ['dashboard', 'operations', 'inventory', 'logistics', 'hr', 'finance', 'reports', 'maintenance', 'rooms', 'whatsapp', 'whatsappadmin'],
     // operations:approve = inspeccionar/aprobar limpiezas (housekeeping) Y anular check-in/renovación
     //   (ver stays.routes: requireAnyPermission finance:edit | operations:approve). Da la anulación al
     //   Encargado sin otorgarle 'finance:edit' (POS/caja) ni abrir la anulación a Limpieza/Mantenimiento.

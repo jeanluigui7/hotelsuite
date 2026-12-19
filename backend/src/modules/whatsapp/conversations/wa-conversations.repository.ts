@@ -90,7 +90,47 @@ export const waConversationsRepository = {
     if (!ids.length) return Promise.resolve([]);
     return prisma.guest.findMany({
       where: { id: { in: ids } },
-      select: { id: true, firstName: true, lastName: true, documentType: true, documentNumber: true },
+      select: { id: true, firstName: true, lastName: true, documentType: true, documentNumber: true, phone: true },
+    });
+  },
+
+  /**
+   * Buscador de huéspedes para «Vincular con huésped»: documento, teléfono o nombres/apellidos
+   * (cada palabra debe aparecer en el nombre o en el apellido). Los huéspedes son globales.
+   */
+  searchGuests(q: string, take = 15) {
+    const words = q.split(/\s+/).filter((w) => w.length >= 2).slice(0, 4);
+    const digits = q.replace(/\D/g, '');
+    const or: Prisma.GuestWhereInput[] = [{ documentNumber: { contains: q } }];
+    if (digits.length >= 5) or.push({ phone: { contains: digits.length > 9 ? digits.slice(-9) : digits } });
+    if (words.length) or.push({ AND: words.map((w) => ({ OR: [{ firstName: { contains: w } }, { lastName: { contains: w } }] })) });
+    return prisma.guest.findMany({
+      where: { OR: or },
+      select: { id: true, firstName: true, lastName: true, documentType: true, documentNumber: true, phone: true, blacklisted: true },
+      orderBy: { updatedAt: 'desc' },
+      take,
+    });
+  },
+
+  findGuest(id: string) {
+    return prisma.guest.findUnique({
+      where: { id },
+      select: { id: true, firstName: true, lastName: true, documentType: true, documentNumber: true, phone: true },
+    });
+  },
+
+  /** Vincula (o desvincula, guestId null) la identidad de WhatsApp con un huésped. */
+  setContactLink(contactId: string, data: { guestId: string | null; linkSource: string | null; linkedAt: Date | null; linkedByUserId: string | null }) {
+    return prisma.waContact.update({ where: { id: contactId }, data });
+  },
+
+  /** Últimas conversaciones con un mensaje ENTRANTE al final (panel del ícono superior). */
+  recentInbound(branchId: string, take: number) {
+    return prisma.waConversation.findMany({
+      where: { branchId, status: { not: 'ARCHIVED' }, lastDirection: 'IN' },
+      include: { contact: true },
+      orderBy: { lastMessageAt: 'desc' },
+      take,
     });
   },
 
@@ -116,7 +156,7 @@ export const waConversationsRepository = {
   activeReservations(branchId: string, from: Date) {
     return prisma.reservation.findMany({
       where: { branchId, status: { in: ['PENDING', 'CONFIRMED'] }, expectedCheckInAt: { gte: from } },
-      select: { id: true, code: true, phone: true, contactPhone: true, contactPhoneAlt: true, expectedCheckInAt: true, status: true },
+      select: { id: true, code: true, guestId: true, phone: true, contactPhone: true, contactPhoneAlt: true, expectedCheckInAt: true, status: true },
       orderBy: { expectedCheckInAt: 'asc' },
       take: 500,
     });
@@ -126,7 +166,7 @@ export const waConversationsRepository = {
   unreadConversations(branchId: string) {
     return prisma.waConversation.findMany({
       where: { branchId, unreadCount: { gt: 0 } },
-      select: { id: true, unreadCount: true, contact: { select: { phone: true } } },
+      select: { id: true, unreadCount: true, contact: { select: { phone: true, guestId: true } } },
     });
   },
 

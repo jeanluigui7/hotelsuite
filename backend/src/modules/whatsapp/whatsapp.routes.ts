@@ -53,7 +53,10 @@ whatsappRouter.get('/whatsapp/conversations', requirePermission('whatsapp', 'vie
 whatsappRouter.get('/whatsapp/conversations/unread', requirePermission('whatsapp', 'view'), asyncHandler(conv.unread));
 whatsappRouter.get('/whatsapp/conversations/resolve', requirePermission('whatsapp', 'view'), asyncHandler(conv.resolve));
 whatsappRouter.post('/whatsapp/conversations/send', requirePermission('whatsapp', 'create'), asyncHandler(conv.send));
+whatsappRouter.get('/whatsapp/conversations/guest-search', requirePermission('whatsapp', 'edit'), asyncHandler(conv.searchGuests));
 whatsappRouter.get('/whatsapp/conversations/:id', requirePermission('whatsapp', 'view'), asyncHandler(conv.get));
+whatsappRouter.post('/whatsapp/conversations/:id/link', requirePermission('whatsapp', 'edit'), asyncHandler(conv.link));
+whatsappRouter.post('/whatsapp/conversations/:id/unlink', requirePermission('whatsappadmin', 'edit'), asyncHandler(conv.unlink));
 whatsappRouter.get('/whatsapp/conversations/:id/messages', requirePermission('whatsapp', 'view'), asyncHandler(conv.messages));
 whatsappRouter.post('/whatsapp/conversations/:id/read', requirePermission('whatsapp', 'view'), asyncHandler(conv.read));
 whatsappRouter.post('/whatsapp/conversations/:id/status', requirePermission('whatsapp', 'edit'), asyncHandler(conv.status));

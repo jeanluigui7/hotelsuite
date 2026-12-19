@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { MessageService } from 'primeng/api';
-import { ADMIN_MENU, menuForProfile, profileForRole, type MenuItem } from '../menu';
+import { ADMIN_MENU, menuForProfile, profileForRole, type MenuBadge, type MenuItem } from '../menu';
 import { AuthService } from '../../core/auth/auth.service';
 import { LayoutService } from '../layout.service';
 import { WaUnreadService } from '../../features/whatsapp/services/wa-unread.service';
@@ -232,19 +232,22 @@ export class SidebarComponent {
     const user = this.auth.user();
     const profile = profileForRole(user?.roleName, user?.isSuperAdmin ?? false);
     const menu = menuForProfile(profile);
+    // Subítems con módulo propio (p. ej. administración de WhatsApp) se ocultan sin permiso.
+    const withChildren = (item: MenuItem): MenuItem =>
+      item.children ? { ...item, children: item.children.filter((c) => !c.module || this.auth.can(c.module, 'view')) } : item;
     // Ítems con módulo explícito (p. ej. WhatsApp) se ocultan sin permiso también en los menús curados.
-    if (profile !== 'admin') return menu.filter((item) => !item.module || this.auth.can(item.module, 'view'));
+    if (profile !== 'admin') return menu.filter((item) => !item.module || this.auth.can(item.module, 'view')).map(withChildren);
     // Administrador / fallback: oculta los módulos sin permiso de vista.
     return ADMIN_MENU.filter((item) => {
       const module = item.module ?? item.route.replace('/', '');
       return module === 'dashboard' || this.auth.can(module, 'view');
-    });
+    }).map(withChildren);
   });
 
   /** Contador en vivo de un ítem ('' si no hay nada que mostrar). */
-  badgeOf(kind: 'waUnread' | undefined): string {
-    if (kind !== 'waUnread') return '';
-    const n = this.waUnread.total();
+  badgeOf(kind: MenuBadge | undefined): string {
+    if (!kind) return '';
+    const n = this.waUnread.badge(kind);
     return n > 0 ? (n > 99 ? '99+' : String(n)) : '';
   }
 

@@ -112,7 +112,7 @@ export const waWebhookService = {
     try {
       if (event === 'connection.update') await this.onConnection(instance, payload.data);
       else if (event === 'messages.upsert') await this.onMessages(instance, payload.data);
-      else if (event === 'messages.update') await this.onAcks(payload.data);
+      else if (event === 'messages.update') await this.onAcks(instance, payload.data);
     } catch (err) {
       logger.warn({ err, event, instanceId }, 'wa/webhook: evento no procesado');
     }
@@ -164,13 +164,38 @@ export const waWebhookService = {
     return { address: resolved ?? lidAddress(lid), lid };
   },
 
+  /**
+   * Número y LID confirmados como la misma identidad: el contacto del número guarda el LID y la
+   * conversación provisional del LID (si existe) se une a la del número.
+   */
+  async learnLid(instance: WhatsAppInstance, lid: string, phone: string): Promise<void> {
+    const { branchId } = instance;
+    const contact = await waRepository.findContact(branchId, phone);
+    if (contact?.lid === lid && !(await waRepository.findContact(branchId, lidAddress(lid)))) return;
+    const provisional = await waRepository.findContact(branchId, lidAddress(lid));
+    if (provisional) {
+      await waRepository.mergeLidContact(branchId, provisional.id, phone);
+      logger.info({ branchId }, 'wa/webhook: LID confirmado por acuse de entrega y unificado');
+    } else if (contact && contact.lid !== lid) {
+      await waRepository.setContactLid(contact.id, lid);
+    }
+    lidMisses.delete(`${instance.id}:${lid}`);
+  },
+
   /** `force` ignora la pausa tras un intento fallido (la tarea periódica ya está espaciada). */
   async lookupLid(instance: WhatsAppInstance, lid: string, force = false): Promise<string | null> {
     const missKey = `${instance.id}:${lid}`;
     const missAt = lidMisses.get(missKey);
     if (!force && missAt && Date.now() - missAt < LID_RETRY_MS) return null;
     const provider = providerFor(instance.provider);
-    const phone = provider.resolveLid ? await provider.resolveLid(instance, lid).catch(() => null) : null;
+    let phone = provider.resolveLid ? await provider.resolveLid(instance, lid).catch(() => null) : null;
+    if (!phone && provider.lidReceiptIds) {
+      // Acuses de entrega del LID ↔ mensajes que el PMS envió a un número: si todos apuntan a UN
+      // mismo número, es ese (si hay más de uno, es ambiguo y no se adivina).
+      const ids = await provider.lidReceiptIds(instance, lid).catch(() => [] as string[]);
+      const phones = ids.length ? await waRepository.outPhonesByExternalIds(instance.branchId, ids) : [];
+      if (phones.length === 1) phone = phones[0];
+    }
     if (phone) lidMisses.delete(missKey);
     else lidMisses.set(missKey, Date.now());
     return phone;
@@ -186,7 +211,7 @@ export const waWebhookService = {
         logger.info({ branchId }, 'wa/webhook: contacto LID resuelto y fusionado con su número');
       }
     }
-    const contact = await waRepository.upsertContact(branchId, party.address, pushName);
+    const contact = await waRepository.upsertContact(branchId, party.address, { name: pushName, pushName });
     if (party.lid && contact.lid !== party.lid) await waRepository.setContactLid(contact.id, party.lid);
     return contact;
   },
@@ -280,6 +305,17 @@ export const waWebhookService = {
         logger.warn({ err }, 'wa/sync: mensaje no recuperado');
       }
     }
+    // Nombre de perfil de WhatsApp de contactos que ya existían (antes no se guardaba aparte).
+    const names = new Map<string, string>();
+    for (const m of records) {
+      const phone = pnOf(m.key?.remoteJid) ?? pnOf(m.key?.remoteJidAlt);
+      const name = str(m.pushName);
+      if (!m.key?.fromMe && phone && name) names.set(phone, name);
+    }
+    for (const [phone, name] of names) {
+      const c = await waRepository.findContact(instance.branchId, phone);
+      if (c && !c.pushName) await waRepository.setContactPushName(c.id, name);
+    }
     return { scanned: records.length, imported };
   },
 
@@ -317,12 +353,21 @@ export const waWebhookService = {
     return resolved;
   },
 
-  async onAcks(data: unknown): Promise<void> {
-    const list = (Array.isArray(data) ? data : [data]) as { keyId?: string; status?: string; fromMe?: boolean }[];
+  /**
+   * Acuses de los salientes. Además, cuando WhatsApp confirma la entrega con el LID del destinatario
+   * de un mensaje que el PMS envió a un NÚMERO, eso prueba técnicamente que número y LID son la misma
+   * identidad: se aprende y, si había una conversación provisional del LID, se unifican.
+   */
+  async onAcks(instance: WhatsAppInstance, data: unknown): Promise<void> {
+    const list = (Array.isArray(data) ? data : [data]) as { keyId?: string; status?: string; fromMe?: boolean; remoteJid?: string }[];
     for (const u of list) {
       const next = u?.status ? ACK_MAP[u.status] : undefined;
       if (!u?.keyId || !next || u.fromMe === false) continue;
       const msg = await waRepository.findByExternalId(u.keyId, 'OUT');
+      const ackLid = lidDigits(u.remoteJid);
+      if (msg && ackLid && msg.toPhone && !isLidAddress(msg.toPhone) && msg.branchId === instance.branchId) {
+        await this.learnLid(instance, ackLid, msg.toPhone).catch((err) => logger.warn({ err }, 'wa/webhook: no se pudo aprender el LID'));
+      }
       if (!msg || (STATUS_RANK[msg.status] ?? -1) >= STATUS_RANK[next] || msg.status === 'FAILED') continue;
       const now = new Date();
       await waRepository.updateMessage(msg.id, {

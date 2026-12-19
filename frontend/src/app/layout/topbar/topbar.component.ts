@@ -10,6 +10,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { LayoutService } from '../layout.service';
 import { ThemeService } from '../../core/theme/theme.service';
 import { FingerprintAuthModalComponent } from '../../shared/fingerprint-auth/fingerprint-auth-modal.component';
+import { WaTopbarComponent } from '../../features/whatsapp/chat/wa-topbar.component';
 
 /** Etiquetas legibles para construir el breadcrumb a partir de la URL. */
 const SEGMENT_LABELS: Record<string, string> = {
@@ -32,7 +33,7 @@ const SEGMENT_LABELS: Record<string, string> = {
 @Component({
   selector: 'app-topbar',
   standalone: true,
-  imports: [FormsModule, ButtonModule, TooltipModule, FingerprintAuthModalComponent],
+  imports: [FormsModule, ButtonModule, TooltipModule, FingerprintAuthModalComponent, WaTopbarComponent],
   template: `
     <header class="topbar">
       <div class="left">
@@ -75,6 +76,8 @@ const SEGMENT_LABELS: Record<string, string> = {
             </div>
           }
         </div>
+
+        <app-wa-topbar />
 
         <button type="button" class="icon-btn bell" pTooltip="Notificaciones" tooltipPosition="bottom">
           <i class="pi pi-bell"></i>

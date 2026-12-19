@@ -164,7 +164,7 @@ interface FaultLineUI {
                 <span class="g-count clickable" (click)="toggleStayEdit(r.activeStay!.id)"><i class="pi pi-users"></i> {{ r.activeStay.guestCount || 1 }}</span>
                 @if (stayEditPencil() === r.activeStay.id) { <button class="pencil-y" (click)="openStayEdit(r)" pTooltip="Editar teléfono, placa y acompañantes"><i class="pi pi-pencil"></i></button> }
               </div>
-                <div class="g-meta"><span><i class="pi pi-id-card"></i> {{ docLabel(r.activeStay.documentType, r.activeStay.documentNumber) }}</span><span class="g-phone"><i class="pi pi-phone"></i> {{ r.activeStay.phone || '—' }}@if (r.activeStay.phone) { <app-wa-button [phone]="r.activeStay.phone" [name]="r.activeStay.guestName" [unread]="waUnread.forStay(r.activeStay.id)" /> }</span></div>
+                <div class="g-meta"><span><i class="pi pi-id-card"></i> {{ docLabel(r.activeStay.documentType, r.activeStay.documentNumber) }}</span><span class="g-phone"><i class="pi pi-phone"></i> {{ r.activeStay.phone || '—' }}@if (r.activeStay.phone || waUnread.convForStay(r.activeStay.id)) { <app-wa-button [phone]="r.activeStay.phone" [name]="r.activeStay.guestName" [unread]="waUnread.forStay(r.activeStay.id)" [conversationId]="waUnread.convForStay(r.activeStay.id)" /> }</span></div>
                 @if (r.activeStay.nationality || (r.activeStay.documentType && r.activeStay.documentType !== 'DNI' && r.activeStay.documentType !== 'RUC')) { <div class="g-meta nat"><span><i class="pi pi-flag"></i> {{ natLabel(r.activeStay.documentType, r.activeStay.nationality) }}</span></div> }
                 <div class="g-dates">
                   <div><span>Entrada</span><strong>{{ r.activeStay.checkInAt | date: 'dd/MM HH:mm' }}</strong></div>

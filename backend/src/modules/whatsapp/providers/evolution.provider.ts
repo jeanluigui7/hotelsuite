@@ -222,6 +222,16 @@ export class EvolutionProvider implements WaProvider {
     return null;
   }
 
+  async lidReceiptIds(instance: WhatsAppInstance, lid: string): Promise<string[]> {
+    const r = await this.http<{ keyId?: string; fromMe?: boolean }[]>('POST', `/chat/findStatusMessage/${this.name(instance)}`, {
+      where: { remoteJid: `${lid}@lid` },
+      offset: 200,
+      page: 1,
+    });
+    if (r.status >= 300 || !Array.isArray(r.body)) return [];
+    return [...new Set(r.body.filter((u) => u.fromMe !== false && u.keyId).map((u) => u.keyId as string))];
+  }
+
   async fetchRecentMessages(instance: WhatsAppInstance, since: Date, page: number): Promise<{ records: unknown[]; pages: number }> {
     const r = await this.http<{ messages?: { records?: unknown[]; pages?: number } }>('POST', `/chat/findMessages/${this.name(instance)}`, {
       where: { messageTimestamp: { gte: since.toISOString(), lte: new Date(Date.now() + 60_000).toISOString() } },

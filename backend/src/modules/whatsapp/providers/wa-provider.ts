@@ -69,6 +69,8 @@ export interface WaProvider {
    * proveedor guardó con ambos datos. null si todavía no se conoce. Opcional.
    */
   resolveLid?(instance: WhatsAppInstance, lid: string): Promise<string | null>;
+  /** Ids de los mensajes propios cuyos acuses de entrega llegaron desde ese LID. Opcional. */
+  lidReceiptIds?(instance: WhatsAppInstance, lid: string): Promise<string[]>;
   /**
    * Mensajes que el proveedor recibió/envió desde `since` (más recientes primero, por páginas), con el
    * mismo formato que el webhook. Sirve para recuperar lo que no llegó por webhook. Opcional.

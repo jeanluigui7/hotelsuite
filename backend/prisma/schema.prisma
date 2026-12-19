@@ -1994,16 +1994,25 @@ model MessageLog {
 /// Contacto de WhatsApp (por sucursal). phone en E.164 sin '+' (ej. 51987654321).
 /// Sin FK a Branch a propósito (blindaje contra cascadas al borrar sucursal).
 model WaContact {
-  id        String   @id @default(uuid())
-  branchId  String
-  phone     String
-  name      String?
-  guestId   String?
+  id             String    @id @default(uuid())
+  branchId       String
+  phone          String
+  name           String?
+  guestId        String?
   // Identificador anónimo de WhatsApp (LID, solo dígitos). Mientras no se conoce el número real,
   // `phone` guarda la dirección "<lid>@lid"; al resolverse, el contacto se fusiona con el del número.
-  lid       String?  @db.NVarChar(64)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  lid            String?   @db.NVarChar(64)
+  // Nombre de perfil que la persona usa en WhatsApp (se actualiza con cada mensaje entrante).
+  // `name` es el nombre con que el PMS lo conoce (p. ej. el del huésped al enviarle un aviso).
+  pushName       String?   @db.NVarChar(200)
+  // Vínculo PERMANENTE identidad de WhatsApp ↔ huésped (guestId). La habitación NO se guarda: sale
+  // de la estadía activa del huésped. AUTO_PHONE (aviso enviado a su teléfono), AUTO_LID (LID
+  // confirmado técnicamente) o MANUAL (Vincular con huésped).
+  linkSource     String?   @db.NVarChar(20)
+  linkedAt       DateTime?
+  linkedByUserId String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   conversations WaConversation[]
 

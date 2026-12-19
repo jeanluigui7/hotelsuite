@@ -2,7 +2,9 @@ import { z } from 'zod';
 
 export const listConversationsSchema = z.object({
   q: z.string().trim().max(80).optional(),
-  filter: z.enum(['all', 'unread', 'staying', 'reservations', 'nostay', 'pending', 'archived']).default('all'),
+  /** active = «Conversaciones» (estadía/reserva vigente) · inactive = «Sin estadía activa». */
+  scope: z.enum(['active', 'inactive', 'all']).default('all'),
+  filter: z.enum(['all', 'unread', 'staying', 'reservations', 'lid', 'pending', 'archived']).default('all'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(5).max(100).default(30),
 });
@@ -40,3 +42,6 @@ export const sendConversationSchema = z
 
 export type ListConversationsDto = z.infer<typeof listConversationsSchema>;
 export type SendConversationDto = z.infer<typeof sendConversationSchema>;
+
+export const guestSearchSchema = z.object({ q: z.string().trim().min(2).max(80) });
+export const linkGuestSchema = z.object({ guestId: z.string().uuid() });

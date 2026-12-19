@@ -3,8 +3,15 @@ import { PlaceholderPageComponent } from '../../shared/components/placeholder-pa
 
 const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'conversaciones' },
+  // Un solo motor de conversaciones con dos vistas: estadía/reserva vigente y «Sin estadía activa».
   {
     path: 'conversaciones',
+    data: { scope: 'active' },
+    loadComponent: () => import('./conversaciones/conversations.component').then((m) => m.WaConversationsComponent),
+  },
+  {
+    path: 'sin-estadia',
+    data: { scope: 'inactive' },
     loadComponent: () => import('./conversaciones/conversations.component').then((m) => m.WaConversationsComponent),
   },
   {
