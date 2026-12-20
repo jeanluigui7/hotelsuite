@@ -6,6 +6,7 @@ import { requireAnyPermission, requirePermission } from '../../middlewares/rbac.
 import { whatsappController as c } from './whatsapp.controller';
 import { waEventsController as ev } from './events/wa-events.controller';
 import { waConversationsController as conv } from './conversations/wa-conversations.controller';
+import { waTemplatesController as tpl } from './templates/wa-templates.controller';
 
 export const whatsappRouter = Router();
 
@@ -61,3 +62,30 @@ whatsappRouter.get('/whatsapp/conversations/:id/messages', requirePermission('wh
 whatsappRouter.post('/whatsapp/conversations/:id/read', requirePermission('whatsapp', 'view'), asyncHandler(conv.read));
 whatsappRouter.post('/whatsapp/conversations/:id/status', requirePermission('whatsapp', 'edit'), asyncHandler(conv.status));
 whatsappRouter.get('/whatsapp/messages/:id/media', requirePermission('whatsapp', 'view'), asyncHandler(conv.media));
+
+// Plantillas y Atajos (Tanda 4.3): administra whatsappadmin:edit · usa el chat whatsapp:view/create.
+whatsappRouter.get('/whatsapp/library/variables', requireAnyPermission(['whatsapp', 'view'], ['whatsappadmin', 'view']), asyncHandler(tpl.variables));
+whatsappRouter.get('/whatsapp/library/categories', requirePermission('whatsappadmin', 'view'), asyncHandler(tpl.categories));
+whatsappRouter.post('/whatsapp/library/categories', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.createCategory));
+whatsappRouter.put('/whatsapp/library/categories/:id', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.updateCategory));
+whatsappRouter.delete('/whatsapp/library/categories/:id', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.removeCategory));
+whatsappRouter.get('/whatsapp/library/templates', requirePermission('whatsappadmin', 'view'), asyncHandler(tpl.list));
+whatsappRouter.post('/whatsapp/library/templates', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.create));
+whatsappRouter.get('/whatsapp/library/templates/:id', requirePermission('whatsappadmin', 'view'), asyncHandler(tpl.get));
+whatsappRouter.put('/whatsapp/library/templates/:id', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.update));
+whatsappRouter.post('/whatsapp/library/templates/:id/active', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.setActive));
+whatsappRouter.post('/whatsapp/library/templates/:id/duplicate', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.duplicate));
+whatsappRouter.delete('/whatsapp/library/templates/:id', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.remove));
+whatsappRouter.post('/whatsapp/library/templates/:id/assets', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.addAsset));
+whatsappRouter.put('/whatsapp/library/templates/:id/assets', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.setAssets));
+whatsappRouter.post('/whatsapp/library/templates/:id/test', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.test));
+whatsappRouter.get('/whatsapp/library/assets/:id', requireAnyPermission(['whatsapp', 'view'], ['whatsappadmin', 'view']), asyncHandler(tpl.asset));
+whatsappRouter.get('/whatsapp/library/shortcuts', requirePermission('whatsappadmin', 'view'), asyncHandler(tpl.shortcuts));
+whatsappRouter.get('/whatsapp/library/shortcut-options', requirePermission('whatsappadmin', 'view'), asyncHandler(tpl.shortcutOptions));
+whatsappRouter.post('/whatsapp/library/shortcuts', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.createShortcut));
+whatsappRouter.put('/whatsapp/library/shortcuts/order', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.reorderShortcuts));
+whatsappRouter.put('/whatsapp/library/shortcuts/:id', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.updateShortcut));
+whatsappRouter.delete('/whatsapp/library/shortcuts/:id', requirePermission('whatsappadmin', 'edit'), asyncHandler(tpl.removeShortcut));
+whatsappRouter.get('/whatsapp/conversations/:id/shortcuts', requirePermission('whatsapp', 'view'), asyncHandler(tpl.bar));
+whatsappRouter.get('/whatsapp/conversations/:id/shortcuts/:shortcutId', requirePermission('whatsapp', 'view'), asyncHandler(tpl.open));
+whatsappRouter.post('/whatsapp/conversations/:id/send-template', requirePermission('whatsapp', 'create'), asyncHandler(tpl.send));

@@ -52,6 +52,20 @@ const BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000];
 /** Orígenes que forman parte de una conversación con el huésped (las notificaciones internas y pruebas no). */
 const CONVERSATIONAL: ReadonlySet<MessageOrigin> = new Set(['MANUAL', 'AUTO']);
 
+/** Referencia a un archivo de plantilla («wa-asset:<id>»): el mensaje lo usa sin copiarlo. */
+export const ASSET_REF = 'wa-asset:';
+export function isAssetRef(url: string | null | undefined): url is string {
+  return !!url && url.startsWith(ASSET_REF);
+}
+
+/** Archivo de un mensaje: su copia en WaMedia o el archivo de plantilla al que apunta. */
+export async function mediaOf(msg: Pick<WaMessage, 'id' | 'mediaUrl'>): Promise<{ mime: string; name: string | null; data: Uint8Array } | null> {
+  const own = await waRepository.findMediaByMessage(msg.id);
+  if (own) return own;
+  if (isAssetRef(msg.mediaUrl)) return waRepository.findTemplateAsset(msg.mediaUrl.slice(ASSET_REF.length));
+  return null;
+}
+
 function preview(body: string | null, type: MessageType): string {
   if (type !== 'TEXT') return { IMAGE: '📷 Imagen', DOCUMENT: '📄 Documento', AUDIO: '🎤 Audio', LOCATION: '📍 Ubicación', TEXT: '' }[type];
   return (body ?? '').replace(/\s+/g, ' ').slice(0, 280);
@@ -62,7 +76,7 @@ export const waMessagingService = {
    * Registra un mensaje saliente y lo programa para envío. Si ya existe un mensaje con el mismo
    * idempotencyKey, devuelve ese (no duplica). Con `waitForDispatch`, espera el resultado del envío.
    */
-  async enqueue(input: EnqueueInput, opts: { waitForDispatch?: boolean; deferRenderMs?: number } = {}): Promise<WaMessage> {
+  async enqueue(input: EnqueueInput, opts: { waitForDispatch?: boolean; deferRenderMs?: number; holdDispatch?: boolean } = {}): Promise<WaMessage> {
     const to = normalizePhone(input.to, input.countryCode);
     if (!to) throw new ValidationError('El número de WhatsApp no es válido.');
     const type = input.type ?? 'TEXT';
@@ -70,7 +84,7 @@ export const waMessagingService = {
     const deferred = opts.deferRenderMs !== undefined;
     if (deferred && !input.eventKey) throw new ValidationError('Un mensaje diferido necesita su evento.');
     if (!deferred && type === 'TEXT' && !(input.body ?? '').trim()) throw new ValidationError('El mensaje está vacío.');
-    if ((type === 'IMAGE' || type === 'DOCUMENT') && !input.media) throw new ValidationError('Falta el archivo adjunto.');
+    if ((type === 'IMAGE' || type === 'DOCUMENT') && !input.media && !isAssetRef(input.mediaUrl)) throw new ValidationError('Falta el archivo adjunto.');
     const idempotencyKey = input.idempotencyKey ?? randomUUID();
 
     const existing = await waRepository.findByIdempotencyKey(idempotencyKey);
@@ -104,7 +118,12 @@ export const waMessagingService = {
         sentByUserId: input.userId ?? null,
         roomId: input.roomId ?? null,
         stayId: input.stayId ?? null,
-        nextAttemptAt: deferred && (opts.deferRenderMs ?? 0) > 0 ? new Date(Date.now() + (opts.deferRenderMs ?? 0)) : null,
+        // holdDispatch: lo envía quien lo registró (dispatchInOrder); el scheduler solo lo rescata si quedó colgado.
+        nextAttemptAt: opts.holdDispatch
+          ? new Date(Date.now() + 5 * 60_000)
+          : deferred && (opts.deferRenderMs ?? 0) > 0
+            ? new Date(Date.now() + (opts.deferRenderMs ?? 0))
+            : null,
       });
     } catch (err) {
       // Carrera con el mismo idempotencyKey: el otro proceso ganó → se devuelve ese mensaje.
@@ -126,6 +145,7 @@ export const waMessagingService = {
       });
     }
 
+    if (opts.holdDispatch) return msg;
     // Diferido con espera: lo despacha el scheduler cuando vence nextAttemptAt.
     if (deferred && (opts.deferRenderMs ?? 0) > 0) return msg;
     if (opts.waitForDispatch) {
@@ -174,7 +194,7 @@ export const waMessagingService = {
       }
 
       const provider = providerFor(instance.provider);
-      const media = msg.type === 'IMAGE' || msg.type === 'DOCUMENT' ? await waRepository.findMediaByMessage(msg.id) : null;
+      const media = msg.type === 'IMAGE' || msg.type === 'DOCUMENT' ? await mediaOf(msg) : null;
       const result = await provider.send(instance, {
         mediaBase64: media ? Buffer.from(media.data).toString('base64') : null,
         to: msg.toPhone ?? '',
@@ -231,6 +251,14 @@ export const waMessagingService = {
     });
     await this.dispatch(msg.id);
     return (await waRepository.findMessage(msg.id)) ?? msg;
+  },
+
+  /**
+   * Despacha EN ORDEN varios mensajes ya registrados (plantilla con varios archivos). Cada uno se
+   * envía recién cuando terminó el anterior; uno que falla no detiene a los demás (se reintenta aparte).
+   */
+  async dispatchInOrder(ids: string[]): Promise<void> {
+    for (const id of ids) await this.dispatch(id);
   },
 
   /** Una pasada del despachador: recupera atascados y envía los pendientes vencidos. */

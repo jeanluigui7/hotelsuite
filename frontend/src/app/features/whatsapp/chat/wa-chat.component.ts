@@ -25,6 +25,8 @@ import {
 import { WaUnreadService } from '../services/wa-unread.service';
 import { waToHtml } from './wa-format';
 import { WaLinkGuestComponent } from './wa-link-guest.component';
+import { WaShortcutBarComponent } from './wa-shortcut-bar.component';
+import { readFile, type PendingFile } from './wa-file';
 
 /** Qué conversación mostrar: una existente o la de un número (se crea con el primer mensaje). */
 export type ChatTarget = { conversationId: string } | { phone: string; name?: string | null; guestId?: string | null };
@@ -57,13 +59,6 @@ const EMOJIS = [
   '🧾', '📄', '📷', '🚗', '🅿️', '🛎️', '📞', '🙋', '😴', '🌙', '☀️', '🎂', '🤝', '😔', '😢', '🙈',
 ];
 
-interface PendingFile {
-  name: string;
-  mime: string;
-  data: string; // data URL
-  size: number;
-  isImage: boolean;
-}
 
 interface DayGroup {
   key: string;
@@ -86,41 +81,6 @@ function dayLabel(iso: string): string {
   return d.toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-/** Lee un archivo como data URL; las fotos grandes se reducen (máx. 1600 px, JPEG 80 %). */
-async function readFile(file: File): Promise<PendingFile> {
-  const asDataUrl = (blob: Blob) =>
-    new Promise<string>((res, rej) => {
-      const r = new FileReader();
-      r.onload = () => res(String(r.result));
-      r.onerror = () => rej(new Error('No se pudo leer el archivo.'));
-      r.readAsDataURL(blob);
-    });
-  const isImage = file.type.startsWith('image/');
-  if (isImage && file.size > 900 * 1024) {
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise<HTMLImageElement>((res, rej) => {
-        const i = new Image();
-        i.onload = () => res(i);
-        i.onerror = () => rej(new Error('Imagen no válida.'));
-        i.src = url;
-      });
-      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.8));
-      if (blob) {
-        const name = file.name.replace(/\.[a-z0-9]+$/i, '') + '.jpg';
-        return { name, mime: 'image/jpeg', data: await asDataUrl(blob), size: blob.size, isImage: true };
-      }
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-  return { name: file.name, mime: file.type, data: await asDataUrl(file), size: file.size, isImage };
-}
 
 /**
  * CONVERSACIÓN DE WHATSAPP reutilizable (modal y bandeja).
@@ -131,7 +91,7 @@ async function readFile(file: File): Promise<PendingFile> {
 @Component({
   selector: 'app-wa-chat',
   standalone: true,
-  imports: [FormsModule, DatePipe, WaLinkGuestComponent],
+  imports: [FormsModule, DatePipe, WaLinkGuestComponent, WaShortcutBarComponent],
   template: `
     @if (linkOpen() && conv(); as lc) {
       <app-wa-link-guest [conversation]="lc" (cancel)="linkOpen.set(false)" (linked)="onLinked($event)" />
@@ -196,6 +156,10 @@ async function readFile(file: File): Promise<PendingFile> {
           <button type="button" class="icon-btn close" (click)="closed.emit()" aria-label="Cerrar"><i class="pi pi-times"></i></button>
         }
       </header>
+
+      @if (canSend && conv()?.id) {
+        <app-wa-shortcut-bar [conversationId]="conv()!.id!" [recipient]="conv()!.displayName" [refreshKey]="barKey()" (sent)="onTemplateSent()" />
+      }
 
       <div class="c-body" #scroller (scroll)="onScroll()">
         @if (notice()) {
@@ -425,6 +389,12 @@ export class WaChatComponent implements OnDestroy {
   private atBottom = true;
   private polls = 0;
 
+  /** Cambia cuando cambia el contexto (estadía/reserva) → la barra de atajos se recalcula. */
+  readonly barKey = computed(() => {
+    const c = this.conv();
+    return c ? `${c.stays.map((x) => x.stayId).join(',')}|${c.reservation?.code ?? ''}` : '';
+  });
+
   readonly groups = computed<DayGroup[]>(() => {
     const out: DayGroup[] = [];
     for (const m of this.messages()) {
@@ -569,6 +539,13 @@ export class WaChatComponent implements OnDestroy {
     if (this.polls % 6 === 0) {
       this.api.get(c.id).subscribe({ next: (r) => seq === this.loadSeq && r.data && this.conv.set(r.data), error: () => undefined });
     }
+  }
+
+  /** Plantilla/atajo enviado: los mensajes salen en orden; se refresca enseguida y unos segundos después. */
+  onTemplateSent(): void {
+    this.atBottom = true;
+    this.poll();
+    setTimeout(() => this.poll(), 2500);
   }
 
   private merge(incoming: ChatMessage[]): void {

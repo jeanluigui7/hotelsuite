@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { PlaceholderPageComponent } from '../../shared/components/placeholder-page/placeholder-page.component';
+import { permissionGuard } from '../../core/auth/auth.guard';
 
 const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'conversaciones' },
@@ -26,6 +27,12 @@ const routes: Routes = [
     path: 'notificaciones',
     loadComponent: () =>
       import('./notificaciones/internal-notifications.component').then((m) => m.WaInternalNotificationsComponent),
+  },
+  {
+    path: 'plantillas',
+    canActivate: [permissionGuard],
+    data: { permission: { module: 'whatsappadmin', action: 'view' } },
+    loadComponent: () => import('./plantillas/library.component').then((m) => m.WaLibraryComponent),
   },
   { path: ':sub', component: PlaceholderPageComponent },
 ];

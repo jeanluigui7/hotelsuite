@@ -14,7 +14,7 @@ import { requireActiveBranch } from '../../../shared/scope';
 import { recordActivity } from '../../activity-log/activity.emitter';
 import { normalizePhone, formatPhone, isLidAddress } from '../wa-phone';
 import { waWebhookService } from '../wa-webhook.service';
-import { waMessagingService } from '../wa-messaging.service';
+import { mediaOf, waMessagingService } from '../wa-messaging.service';
 import { waRepository } from '../wa.repository';
 import { providerFor, type MessageType } from '../providers';
 import { waConversationsRepository as repo } from './wa-conversations.repository';
@@ -277,6 +277,26 @@ export const waConversationsService = {
     return c;
   },
 
+  /**
+   * Contexto de un chat para plantillas y atajos: estadías activas (número o huésped vinculado),
+   * reserva vigente y nombre con que se saluda. La estadía se consulta en el momento (datos vigentes).
+   */
+  async chatContext(scope: RequestScope, id: string) {
+    const c = await this.owned(scope, id);
+    const ctx = await loadContext(c.branchId);
+    const stays = staysOf(ctx, c.contact);
+    const reservation = stays.length ? null : reservationOf(ctx, c.contact);
+    const linked = c.contact.guestId ? (await linkedGuests([c])).get(c.contact.guestId) : undefined;
+    const name = guestFullName(stays[0]?.guest) || guestFullName(linked) || c.contact.pushName || c.contact.name || '';
+    return {
+      conversation: c,
+      stays: stays.map(stayInfo),
+      guestId: stays[0]?.guest.id ?? null,
+      reservation,
+      guestName: name,
+    };
+  },
+
   async get(scope: RequestScope, id: string) {
     const c = await this.owned(scope, id);
     const [ctx, guests] = await Promise.all([loadContext(c.branchId), linkedGuests([c])]);
@@ -453,7 +473,7 @@ export const waConversationsService = {
   async media(scope: RequestScope, messageId: string): Promise<{ mime: string; name: string | null; data: Buffer }> {
     const msg = await repo.findMessage(messageId);
     if (!msg || msg.branchId !== requireActiveBranch(scope) || !msg.conversationId) throw new NotFoundError('Archivo no encontrado');
-    const stored = await waRepository.findMediaByMessage(msg.id);
+    const stored = await mediaOf(msg);
     if (stored) return { mime: stored.mime, name: stored.name, data: Buffer.from(stored.data) };
     if (msg.direction !== 'IN' || !msg.externalId || !msg.instanceId) throw new NotFoundError('El archivo ya no está disponible.');
     const instance = await repo.findInstance(msg.instanceId);

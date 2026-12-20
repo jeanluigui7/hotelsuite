@@ -2102,6 +2102,88 @@ model WaMessage {
   @@index([externalId])
 }
 
+/// Categoría de la biblioteca de plantillas de WhatsApp (Tanda 4.3). Editable por administración.
+/// Sin FK a Branch a propósito (blindaje contra cascadas al borrar sucursal).
+model WaTemplateCategory {
+  id        String   @id @default(uuid())
+  branchId  String
+  name      String   @db.NVarChar(80)
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  templates WaTemplate[]
+
+  @@unique([branchId, name])
+}
+
+/// Plantilla de WhatsApp: texto con variables + archivos ordenados (cada uno con su texto).
+/// Se elimina en forma lógica (deletedAt) para que el historial del chat conserve sus archivos.
+model WaTemplate {
+  id              String    @id @default(uuid())
+  branchId        String
+  categoryId      String?
+  name            String    @db.NVarChar(120)
+  description     String?   @db.NVarChar(500) // descripción interna (no se envía)
+  body            String?   @db.NVarChar(Max)
+  context         String    @default("BOTH") // ACTIVE (con estadía) | INACTIVE (sin estadía) | BOTH
+  active          Boolean   @default(true)
+  createdByUserId String?
+  updatedByUserId String?
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  category WaTemplateCategory? @relation(fields: [categoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  assets   WaTemplateAsset[]
+
+  @@index([branchId, categoryId])
+}
+
+/// Archivo de una plantilla (imagen o documento, máx. 5 MB). Inmutable: los mensajes enviados lo
+/// referencian (WaMessage.mediaUrl = "wa-asset:<id>") en vez de copiarlo; al quitarlo de la plantilla
+/// solo se marca removedAt.
+model WaTemplateAsset {
+  id         String    @id @default(uuid())
+  branchId   String
+  templateId String
+  sortOrder  Int       @default(0)
+  caption    String?   @db.NVarChar(1000)
+  mime       String    @db.NVarChar(120)
+  name       String?   @db.NVarChar(180)
+  size       Int
+  data       Bytes     @db.VarBinary(Max)
+  removedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  template WaTemplate @relation(fields: [templateId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([templateId, sortOrder])
+}
+
+/// Atajo de la barra del chat: abre una plantilla, una categoría o una acción del PMS (WIFI | CHECKOUT |
+/// INVOICES). Nunca envía por sí solo. roleIds = JSON con los roles autorizados (vacío = todos).
+model WaShortcut {
+  id         String   @id @default(uuid())
+  branchId   String
+  context    String // ACTIVE (con estadía) | INACTIVE (sin estadía) | BOTH
+  label      String   @db.NVarChar(40)
+  icon       String   @db.NVarChar(40)
+  sortOrder  Int      @default(0)
+  inMore     Boolean  @default(false) // agrupado dentro de «Más»
+  active     Boolean  @default(true)
+  actionType String // TEMPLATE | CATEGORY | ACTION
+  templateId String?
+  categoryId String?
+  action     String?  @db.NVarChar(30)
+  roleIds    String?  @db.NVarChar(Max)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([branchId, context, sortOrder])
+}
+
 /// Recordatorio: plantilla + disparador.
 model Reminder {
   id         String   @id @default(uuid())

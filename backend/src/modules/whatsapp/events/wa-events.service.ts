@@ -70,13 +70,13 @@ function firstName(full: string | null | undefined): string {
   return (full ?? '').trim().split(/\s+/)[0] ?? '';
 }
 
-async function common(branchId: string, userId: string | null | undefined) {
+export async function common(branchId: string, userId: string | null | undefined) {
   const [b, u] = await Promise.all([repo.branchName(branchId), repo.userName(userId)]);
   return { hotel_name: b?.name ?? 'RIZZOS HOSPEDAJE', staff_name: u?.name ?? '—', date: dateTimeText(new Date()) };
 }
 
 /** Variables de una estadía. null si no existe o fue anulada. */
-async function stayVars(stayId: string, userId: string | null | undefined): Promise<Record<string, string> | null> {
+export async function stayVars(stayId: string, userId: string | null | undefined): Promise<Record<string, string> | null> {
   const stay = await repo.stay(stayId);
   if (!stay || stay.status === 'CANCELLED') return null;
   const [base, payments, pending, wifi] = await Promise.all([

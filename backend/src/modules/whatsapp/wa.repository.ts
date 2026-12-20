@@ -162,6 +162,10 @@ export const waRepository = {
   findMediaByMessage(messageId: string) {
     return prisma.waMedia.findUnique({ where: { messageId } });
   },
+  /** Archivo de plantilla (también los ya quitados: el historial los sigue mostrando). */
+  findTemplateAsset(id: string) {
+    return prisma.waTemplateAsset.findUnique({ where: { id }, select: { mime: true, name: true, data: true } });
+  },
 
   // ── Mensajes ──
   findMessage(id: string) {

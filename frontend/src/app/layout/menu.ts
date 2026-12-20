@@ -241,6 +241,7 @@ export const ADMIN_MENU: MenuItem[] = [
       { label: 'Instancias', route: '/whatsapp/instancias', module: 'whatsappadmin' },
       { label: 'Configuración de Mensajes', route: '/whatsapp/mensajes', module: 'whatsappadmin' },
       { label: 'Notificaciones Internas', route: '/whatsapp/notificaciones', module: 'whatsappadmin' },
+      { label: 'Plantillas y Atajos', route: '/whatsapp/plantillas', module: 'whatsappadmin' },
     ],
   },
   {
