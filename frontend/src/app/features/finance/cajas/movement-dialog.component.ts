@@ -14,7 +14,7 @@ import type { CashMovementRow, MovementInput } from '../services/finance.models'
 import { shiftOf } from '../services/cuadre-ticket';
 
 type Registro = 'MOVEMENT' | 'EXTRAORDINARY';
-type Metodo = 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'WALLET';
+type Metodo = 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'OTHER' | 'WALLET';
 
 const TURNO_RANGE: Record<string, string> = { 'MAÑANA': '06:00 - 14:00', TARDE: '14:00 - 22:30', NOCHE: '22:30 - 06:00' };
 
@@ -182,7 +182,7 @@ export class MovementDialogComponent implements OnChanges {
     { label: 'Transferencia', value: 'TRANSFER' },
     { label: 'Yape', value: 'YAPE' },
     { label: 'Plin', value: 'PLIN' },
-    { label: 'Billetera', value: 'WALLET' },
+    { label: 'Otros', value: 'OTHER' },
   ];
 
   get userName(): string { return this.auth.user()?.name ?? 'Usuario'; }

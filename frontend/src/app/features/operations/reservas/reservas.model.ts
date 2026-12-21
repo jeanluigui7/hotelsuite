@@ -21,7 +21,8 @@ export type ReservaEstado =
   | 'VENCIDA'
   | 'NO_SHOW';
 
-export type PagoEstado = 'SIN_PAGO' | 'PARCIAL' | 'PAGADO' | 'DESCONOCIDO';
+/** Estado de pago frente al adelanto mínimo de las Políticas de reservas. */
+export type PagoEstado = 'SIN_PAGO' | 'ABONO_INSUFICIENTE' | 'PARCIAL' | 'PAGADO' | 'DESCONOCIDO';
 export type AsignacionEstado = 'SIN_ASIGNAR' | 'PARCIAL' | 'ASIGNADA';
 export type Modalidad = 'HORAS' | 'PERNOCTE';
 export type Origen = 'RECEPCION' | 'WHATSAPP' | 'TELEFONO_FIJO' | 'CELULAR' | 'WEB' | 'OTA' | 'OTRO';
@@ -45,9 +46,10 @@ export const RESERVA_ESTADO_META: Record<ReservaEstado, Severity> = {
 };
 
 export const PAGO_ESTADO_META: Record<PagoEstado, Severity> = {
-  SIN_PAGO: { label: 'Sin pago', severity: 'secondary' },
+  SIN_PAGO: { label: 'Tentativa · sin abono', severity: 'secondary' },
+  ABONO_INSUFICIENTE: { label: 'Abono insuficiente', severity: 'danger' },
   PARCIAL: { label: 'Pago parcial', severity: 'warn' },
-  PAGADO: { label: 'Pagado', severity: 'success' },
+  PAGADO: { label: 'Pago total', severity: 'success' },
   DESCONOCIDO: { label: 'Sin conexión', severity: 'contrast' },
 };
 
@@ -131,6 +133,8 @@ export interface ReservaPago {
   id: string;
   importe: number;
   medio: string;
+  /** Etiqueta del medio según el catálogo del PMS (servidor). */
+  medioLabel?: string;
   destino?: string;
   fecha: string;
   operacion?: string;
@@ -171,6 +175,16 @@ export interface ReservaCondiciones {
   aceptacionAt?: string | null;
 }
 
+export interface AdelantoInfo {
+  minimoPct: number;
+  optimoPct: number;
+  minimo: number;
+  optimo: number;
+  faltaMinimo: number;
+  faltaOptimo: number;
+  nota: string;
+}
+
 export interface Reserva {
   id: string;
   codigo: string; // R-0158
@@ -191,6 +205,11 @@ export interface Reserva {
   pagosProgramados: ReservaPagoProgramado[];
   documentos: ReservaDocumento[];
   condiciones: ReservaCondiciones;
+  /** Adelanto mínimo/óptimo de las Políticas y cuánto falta para cada uno (solo reservas reales). */
+  adelanto?: AdelantoInfo | null;
+  /** Prepago ya acreditado a estancias y el disponible para el próximo check-in. */
+  prepagoAplicado?: number | null;
+  prepagoDisponible?: number | null;
   notaInterna?: string | null;
   observacionCliente?: string | null;
   createdAt: string;
@@ -231,7 +250,8 @@ export interface Anticipo {
 /** Cuerpo que el asistente envía al backend (ETAPA 2). */
 export interface ReservaApiInput {
   codigo?: string | null;
-  estado: 'TENTATIVA' | 'CONFIRMADA';
+  /** El servidor deriva el estado del abono vs. el adelanto mínimo; no se envía. */
+  estado?: 'TENTATIVA' | 'CONFIRMADA';
   modalidad: Modalidad;
   entradaAt: string;
   salidaAt: string;
@@ -289,16 +309,49 @@ export interface AvailabilityRoom {
   latestCheckIn?: string;
   /** Si está en limpieza y el ingreso es inminente: hora estimada en que quedaría habilitada. */
   availableFrom?: string;
+  /** Tentativas (sin abono) en el mismo horario: avisan, no bloquean (Políticas de reservas). */
+  tentativas?: string[];
 }
-/** Config de reservas de la sucursal (defaults que el asistente pre-carga — ETAPA 4B). */
+/** Políticas de reservas de la sucursal (Configuración › Políticas de reservas). */
 export interface ReservasConfigData {
   horarios: { checkinHora: string; checkoutHora: string; preparacionMin: number; margenMin: number };
-  tentativas: { vigenciaHoras: number; recordarHoras: number; autoVencer: boolean };
+  adelantos: { minimoPct: number; optimoPct: number; permitirPersonalizado: boolean; permitirPagoTotal: boolean; notaInterna: string };
+  tentativas: { bloqueaDisponibilidad: boolean; mostrarTiempoTranscurrido: boolean; requiereMotivoAlQuitar: boolean; vigenciaHoras: number; recordarHoras: number; autoVencer: boolean };
+  tolerancia: { porDefectoMin: number; acordarPorReserva: boolean };
+  ingreso: { exigirPagoTotalHoras: boolean; exigirPagoTotalPersonalizada: boolean; exigirPagoTotalUnaNoche: boolean };
+  variasNoches: { permitirSaldo: boolean; nochesMinimas: number; minimoPagadoPct: number };
   pagos: { adelantoPct: number; plazoPagoHoras: number; permitirParcial: boolean; mediosPermitidos: string[] };
-  cancelacion: { textoCancelacion: string; penalidadPct: number; ventanaSinPenalidadHoras: number; noShowPenalidadPct: number; textoNoShow: string };
+  cancelacion: { textoCancelacion: string; penalidadPct: number; ventanaSinPenalidadHoras: number; noShowPenalidadPct: number; textoNoShow: string; requiereMotivo: boolean };
+  devoluciones: { permitirTotal: boolean; permitirParcial: boolean; permitirSinDevolucion: boolean; permitirReprogramacion: boolean; reprogramacionRequiereAceptacion: boolean };
+  contacto: { whatsappTentativa: boolean; whatsappAbonoInsuficiente: boolean; whatsappPagoParcial: boolean; whatsappPagoTotal: boolean };
+  notificaciones: { confirmacion: boolean; cancelacion: boolean; recordatorio: boolean; retraso: boolean; pagoPendiente: boolean; reprogramacion: boolean };
   documentos: { mostrarLogo: boolean; formatoDefecto: 'A4' | 'TICKET'; textoLegal: string; pie: string };
-  promociones: unknown[];
+  promociones: { id: string; nombre: string; tipo: 'FIJO' | 'PORCENTAJE' | 'TIEMPO'; valor: number; desde: string; hasta: string; tarifas: string; condicionPago: string; compatible: boolean }[];
   politicas: { id: string; nombre: string; version: string; ambito: 'RESERVA' | 'ESTADIA'; vigenciaDesde: string; vigenciaHasta: string; textoCliente: string; reglas: string }[];
+}
+
+/** Porcentaje → importe (2 decimales), igual que el servidor. */
+export const pctOf = (total: number, p: number): number => Math.round(total * p) / 100;
+
+/** Estado de pago según el adelanto mínimo (misma regla que el servidor). */
+export function pagoEstadoOf(total: number, paid: number, minPct: number): Exclude<PagoEstado, 'DESCONOCIDO'> {
+  if (paid <= 0.009) return 'SIN_PAGO';
+  if (total > 0 && paid >= total - 0.009) return 'PAGADO';
+  if (paid + 0.009 < pctOf(total, minPct)) return 'ABONO_INSUFICIENTE';
+  return 'PARCIAL';
+}
+
+/** Número de WhatsApp válido (Perú por defecto: 9 dígitos que empiezan en 9; o internacional con +). */
+export function isValidWhatsapp(raw: string | null | undefined): boolean {
+  const t = (raw ?? '').trim();
+  if (!t) return false;
+  const hadPlus = t.startsWith('+') || t.startsWith('00');
+  let d = t.replace(/\D/g, '');
+  if (t.startsWith('00')) d = d.slice(2);
+  if (!hadPlus && d.length === 9 && d.startsWith('9')) d = '51' + d;
+  if (d.length < 8 || d.length > 15) return false;
+  if (d.startsWith('51') && !(d.length === 11 && d[2] === '9')) return false;
+  return true;
 }
 /** Snapshot congelado de un documento definitivo (ETAPA 4C). */
 export interface ReservaDocSnapshot {

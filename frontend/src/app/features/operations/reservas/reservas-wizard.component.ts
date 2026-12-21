@@ -16,10 +16,18 @@ import { CatalogApiService } from '../../settings/catalogs/catalog-api.service';
 import type { Guest, Rate, RoomAttribute, RoomType } from '../../settings/catalogs/catalog.models';
 import { OperationsApiService } from '../services/operations-api.service';
 import { ReservasStore } from './reservas-store.service';
+import { PAYMENT_METHOD_OPTIONS, paymentMethodLabel, paymentRequiresReference } from '../../../shared/payment-methods';
 import {
   MODALIDAD_LABEL,
   ORIGEN_LABEL,
+  PAGO_ESTADO_META,
   durationMinutesOf,
+  isValidWhatsapp,
+  pagoEstadoOf,
+  pctOf,
+  type PagoEstado,
+  type ReservasConfigData,
+  type ReservaPago,
   type AvailabilityResult,
   type AvailabilityRoom,
   type Modalidad,
@@ -30,12 +38,8 @@ import {
   type ReservaEstado,
 } from './reservas.model';
 
-const PAY_METHODS = [
-  { label: 'Efectivo', value: 'CASH' },
-  { label: 'Tarjeta', value: 'CARD' },
-  { label: 'Transferencia', value: 'TRANSFER' },
-  { label: 'Billetera', value: 'WALLET' },
-];
+/** Cómo se fija el importe del pago en el modal (Políticas › Adelantos). */
+type PagoModo = 'MINIMO' | 'OPTIMO' | 'PCT' | 'IMPORTE' | 'TOTAL';
 
 interface WHuesped {
   uid: string;
@@ -173,7 +177,15 @@ export class ReservasWizardComponent implements OnInit {
 
   readonly modalidadOpts = (Object.keys(MODALIDAD_LABEL) as Modalidad[]).map((v) => ({ label: MODALIDAD_LABEL[v], value: v }));
   readonly origenOpts = Object.entries(ORIGEN_LABEL).map(([value, label]) => ({ label, value }));
-  readonly payMethods = PAY_METHODS;
+  readonly payMethods = PAYMENT_METHOD_OPTIONS;
+  readonly methodLabel = paymentMethodLabel;
+  readonly pagoMeta = PAGO_ESTADO_META;
+  /** Políticas de reservas de la sucursal (adelanto mínimo/óptimo, contacto). */
+  readonly cfg = signal<ReservasConfigData | null>(null);
+  /** Pagos ya registrados (modo edición): solo lectura, se gestionan desde el detalle. */
+  pagosExistentes: ReservaPago[] = [];
+  pagoModo: PagoModo = 'OPTIMO';
+  pagoPct: number | null = null;
   readonly tipoOpts = [
     { label: 'Persona', value: 'PERSONA' },
     { label: 'Empresa', value: 'EMPRESA' },
@@ -191,18 +203,17 @@ export class ReservasWizardComponent implements OnInit {
   /** ETAPA 4B · pre-carga las condiciones (política/cancelación/no-show/vencimiento) desde la config
    *  de la sucursal para una reserva NUEVA, solo donde el usuario aún no escribió. El backend aplica
    *  los mismos defaults al guardar, así que esto es para que recepción los vea y pueda ajustarlos. */
-  private prefillFromConfig(): void {
+  private prefillFromConfig(fillTexts = true): void {
     this.ops.reservationsConfig().subscribe({
       next: (res) => {
         const cfg = res.data;
         if (!cfg) return;
+        this.cfg.set(cfg as ReservasConfigData);
+        if (!fillTexts) return;
         const active = cfg.politicas.find((p) => p.ambito === 'RESERVA') ?? null;
         if (!this.condiciones.politica && active) this.condiciones.politica = active.nombre;
         if (!this.condiciones.cancelacion && cfg.cancelacion.textoCancelacion) this.condiciones.cancelacion = cfg.cancelacion.textoCancelacion;
         if (!this.condiciones.noShow && cfg.cancelacion.textoNoShow) this.condiciones.noShow = cfg.cancelacion.textoNoShow;
-        if (!this.condiciones.venceTentativa && cfg.tentativas.vigenciaHoras > 0) {
-          this.condiciones.venceTentativa = this.toLocal(new Date(Date.now() + cfg.tentativas.vigenciaHoras * 3_600_000));
-        }
       },
       error: () => { /* sin config legible: el backend siembra los defaults igual al guardar */ },
     });
@@ -225,6 +236,7 @@ export class ReservasWizardComponent implements OnInit {
     if (id) {
       this.mode = 'edit';
       this.editId = id;
+      this.prefillFromConfig(false);
       this.store.load();
       const local = this.store.byId(id);
       if (local && local.origin === 'DEMO') {
@@ -298,6 +310,8 @@ export class ReservasWizardComponent implements OnInit {
     r.rateId = null;
     r.roomId = null;
     r.roomNumber = null;
+    // El precio del tipo anterior no aplica al nuevo tipo.
+    r.precio = null;
   }
   onRateChange(r: WRoom): void {
     const rate = this.ratesFor(r.roomTypeId).find((x) => x.id === r.rateId);
@@ -391,12 +405,43 @@ export class ReservasWizardComponent implements OnInit {
 
   // ── Pagos ──
   openPago(): void {
+    if (this.totalVal <= 0) {
+      this.messages.add({ severity: 'warn', summary: 'Falta el precio', detail: 'Indica el precio de las habitaciones (paso 1) antes de registrar un pago.' });
+      return;
+    }
     this.pagoForm = this.emptyPago();
+    this.pagoPct = null;
+    this.setPagoModo('OPTIMO');
     this.pagoDialog = true;
   }
+  get minPct(): number { return this.cfg()?.adelantos.minimoPct ?? 0; }
+  get optPct(): number { return this.cfg()?.adelantos.optimoPct ?? 0; }
+  get notaAdelanto(): string { return this.cfg()?.adelantos.notaInterna ?? ''; }
+  /** Importe que falta abonar para llegar al % indicado (descontando lo ya abonado). */
+  faltaPara(pct: number): number { return Math.max(0, Math.round((pctOf(this.totalVal, pct) - this.pagadoTotal) * 100) / 100); }
+  setPagoModo(m: PagoModo): void {
+    this.pagoModo = m;
+    const r = (n: number): number => Math.round(n * 100) / 100;
+    if (m === 'MINIMO') this.pagoForm.importe = this.faltaPara(this.minPct);
+    else if (m === 'OPTIMO') this.pagoForm.importe = this.faltaPara(this.optPct);
+    else if (m === 'TOTAL') this.pagoForm.importe = r(Math.max(0, this.saldoVal));
+    else if (m === 'PCT') this.pagoForm.importe = this.pagoPct != null ? this.faltaPara(this.pagoPct) : 0;
+  }
+  onPagoPct(): void { if (this.pagoModo === 'PCT') this.setPagoModo('PCT'); }
+  /** Estado de pago que resultaría tras agregar el pago del modal. */
+  get estadoTrasPago(): PagoEstado { return pagoEstadoOf(this.totalVal, this.pagadoTotal + (this.pagoForm.importe || 0), this.minPct); }
+  get saldoTrasPago(): number { return Math.round((this.totalVal - this.pagadoTotal - (this.pagoForm.importe || 0)) * 100) / 100; }
   savePago(): void {
     if (this.pagoForm.importe <= 0) {
       this.messages.add({ severity: 'warn', summary: 'Importe inválido', detail: 'El pago debe ser mayor a 0.' });
+      return;
+    }
+    if (this.saldoTrasPago < -0.009) {
+      this.messages.add({ severity: 'warn', summary: 'Sobrepago', detail: `El pago excede el saldo en S/ ${(-this.saldoTrasPago).toFixed(2)}.` });
+      return;
+    }
+    if (paymentRequiresReference(this.pagoForm.medio) && !this.pagoForm.operacion.trim()) {
+      this.messages.add({ severity: 'warn', summary: 'Falta el código de operación', detail: 'Los pagos con Yape, Plin, Transferencia, Tarjeta u Otros requieren el código de operación.' });
       return;
     }
     this.pagos = [...this.pagos, { ...this.pagoForm }];
@@ -426,8 +471,33 @@ export class ReservasWizardComponent implements OnInit {
   get pagadoVal(): number {
     return this.pagos.reduce((s, p) => s + (p.importe ?? 0), 0);
   }
+  /** Abonado total = pagos ya registrados (edición) + pagos nuevos del asistente. */
+  get pagadoTotal(): number {
+    return Math.round((this.pagosExistentes.reduce((s, p) => s + (p.importe ?? 0), 0) + this.pagadoVal) * 100) / 100;
+  }
   get saldoVal(): number {
-    return this.totalVal - this.pagadoVal;
+    return Math.round((this.totalVal - this.pagadoTotal) * 100) / 100;
+  }
+  /** Estado de pago con el que quedará la reserva al guardar. */
+  get estadoResultante(): PagoEstado {
+    return pagoEstadoOf(this.totalVal, this.pagadoTotal, this.minPct);
+  }
+  get estadoResultanteLabel(): string {
+    const st = this.estadoResultante;
+    return st === 'SIN_PAGO' ? 'Tentativa (sin abono) · no garantiza la habitación'
+      : st === 'ABONO_INSUFICIENTE' ? 'Pendiente de confirmación (abono insuficiente)'
+      : st === 'PARCIAL' ? 'Confirmada · pago parcial'
+      : 'Confirmada · pago total';
+  }
+  /** WhatsApp obligatorio según el estado resultante (Políticas › Requisitos de contacto). */
+  get whatsappObligatorio(): boolean {
+    const c = this.cfg()?.contacto;
+    if (!c) return true;
+    const st = this.estadoResultante;
+    return st === 'SIN_PAGO' ? c.whatsappTentativa : st === 'ABONO_INSUFICIENTE' ? c.whatsappAbonoInsuficiente : st === 'PARCIAL' ? c.whatsappPagoParcial : c.whatsappPagoTotal;
+  }
+  get whatsappValido(): boolean {
+    return isValidWhatsapp(this.contacto.telefono);
   }
   progImporte(p: WProg): number {
     if (p.modo === 'FIJO') return p.valor;
@@ -468,7 +538,7 @@ export class ReservasWizardComponent implements OnInit {
       id: this.editId ?? 'tmp-' + uid(),
       codigo: this.codigo,
       estadoReserva: estado,
-      estadoPago: this.pagadoVal <= 0 ? 'SIN_PAGO' : this.pagadoVal >= this.totalVal && this.totalVal > 0 ? 'PAGADO' : 'PARCIAL',
+      estadoPago: this.estadoResultante,
       estadoAsignacion: this.rooms.every((r) => r.roomId) ? 'ASIGNADA' : this.rooms.some((r) => r.roomId) ? 'PARCIAL' : 'SIN_ASIGNAR',
       modalidad: this.modalidad,
       entradaAt: entradaISO,
@@ -562,14 +632,30 @@ export class ReservasWizardComponent implements OnInit {
       hospedajeRoomUid: r.contacto.hospedajeRoomUid ?? null,
     };
     this.origen = r.origen;
-    this.pagos = r.pagos.map((p) => ({ id: p.id, importe: p.importe, medio: p.medio, destino: p.destino ?? '', fecha: this.toLocal(new Date(p.fecha)), operacion: p.operacion ?? '', observacion: p.observacion ?? '' }));
+    if (r.origin === 'DEMO') {
+      this.pagos = r.pagos.map((p) => ({ id: p.id, importe: p.importe, medio: p.medio, destino: p.destino ?? '', fecha: this.toLocal(new Date(p.fecha)), operacion: p.operacion ?? '', observacion: p.observacion ?? '' }));
+    } else {
+      // Reserva real: los pagos ya están en caja; se muestran sin poder editarlos ni duplicarlos.
+      this.pagosExistentes = r.pagos;
+      this.pagos = [];
+    }
+    this.condiciones = {
+      politica: r.condiciones.politicaNombre ?? '',
+      adelanto: r.condiciones.adelantoRequerido ?? null,
+      plazo: r.condiciones.plazoPago ?? '',
+      venceTentativa: r.condiciones.venceTentativaAt ? this.toLocal(new Date(r.condiciones.venceTentativaAt)) : '',
+      cancelacion: r.condiciones.cancelacion ?? '',
+      noShow: r.condiciones.noShow ?? '',
+      aceptacion: r.condiciones.aceptacion ?? 'PENDIENTE',
+    };
     this.programados = r.pagosProgramados.map((p) => ({ id: p.id, vence: p.vence ? this.toLocal(new Date(p.vence)) : '', modo: p.modo, valor: p.valor, base: p.base }));
     this.notaInterna = r.notaInterna ?? '';
     this.observacionCliente = r.observacionCliente ?? '';
   }
 
   // ── Guardado ──
-  guardar(estado: 'TENTATIVA' | 'CONFIRMADA'): void {
+  guardar(): void {
+    const estado: 'TENTATIVA' | 'CONFIRMADA' = this.estadoResultante === 'PARCIAL' || this.estadoResultante === 'PAGADO' ? 'CONFIRMADA' : 'TENTATIVA';
     if (!this.contacto.nombre && !this.contacto.guestId) {
       this.messages.add({ severity: 'warn', summary: 'Falta el contacto', detail: 'Indica quién reserva (paso 2).' });
       this.step.set(2);
@@ -578,6 +664,11 @@ export class ReservasWizardComponent implements OnInit {
     if (this.rooms.some((r) => !r.roomTypeId)) {
       this.messages.add({ severity: 'warn', summary: 'Falta tipo', detail: 'Cada habitación necesita un tipo (paso 1).' });
       this.step.set(1);
+      return;
+    }
+    if (this.contacto.telefono.trim() ? !this.whatsappValido : this.whatsappObligatorio) {
+      this.messages.add({ severity: 'warn', summary: 'WhatsApp del responsable', detail: this.contacto.telefono.trim() ? 'El número de WhatsApp no es válido (ej. 987 654 321 o +51 987 654 321).' : 'El número de WhatsApp es obligatorio para una tentativa, un abono insuficiente o un pago parcial.' });
+      this.step.set(2);
       return;
     }
     // En Modo demostración (o editando una reserva demo) se guarda aislado, sin tocar backend.
@@ -589,14 +680,13 @@ export class ReservasWizardComponent implements OnInit {
       this.router.navigate(['/operations/reservas', reserva.id], { queryParams: { doc: 1 } });
       return;
     }
-    this.realSave(estado);
+    this.realSave();
   }
 
-  private buildApiInput(estado: 'TENTATIVA' | 'CONFIRMADA'): ReservaApiInput {
+  private buildApiInput(): ReservaApiInput {
     const placas = this.cochera.placasText.split(',').map((s) => s.trim()).filter(Boolean);
     return {
       codigo: this.codigo,
-      estado,
       modalidad: this.modalidad,
       entradaAt: new Date(this.entradaAt).toISOString(),
       salidaAt: new Date(this.salidaAt).toISOString(),
@@ -624,7 +714,8 @@ export class ReservasWizardComponent implements OnInit {
         huespedes: r.huespedes.map((g) => ({ guestId: null, firstName: g.firstName, lastName: g.lastName, documentType: g.documentType, documentNumber: g.documentNumber, nationality: g.nationality, phone: g.phone })),
       })),
       cochera: { requiere: this.cochera.requiere, vehiculos: this.cochera.vehiculos, estado: this.cochera.estado, precio: this.cochera.precio, placas },
-      pagos: this.pagos.map((p) => ({ importe: p.importe, medio: p.medio, destino: p.destino, operacion: p.operacion, observacion: p.observacion, fecha: new Date(p.fecha).toISOString() })),
+      // En edición los pagos no se reenvían: el servidor los conserva intactos.
+      pagos: this.mode === 'edit' ? [] : this.pagos.map((p) => ({ importe: p.importe, medio: p.medio, destino: p.destino, operacion: p.operacion, observacion: p.observacion, fecha: new Date(p.fecha).toISOString() })),
       pagosProgramados: this.programados.map((p) => ({ vence: p.vence ? new Date(p.vence).toISOString() : null, modo: p.modo, valor: p.valor, base: p.base })),
       condiciones: {
         politicaNombre: this.condiciones.politica || null,
@@ -640,15 +731,16 @@ export class ReservasWizardComponent implements OnInit {
     };
   }
 
-  private realSave(estado: 'TENTATIVA' | 'CONFIRMADA'): void {
-    const dto = this.buildApiInput(estado);
+  private realSave(): void {
+    const dto = this.buildApiInput();
     this.saving.set(true);
     const req$ = this.mode === 'edit' && this.editId && !this.editingDemo ? this.ops.reservationUpdate(this.editId, dto) : this.ops.reservationCreate(dto);
     req$.subscribe({
       next: (res) => {
         this.saving.set(false);
         this.store.setSource('REAL');
-        this.messages.add({ severity: 'success', summary: estado === 'CONFIRMADA' ? 'Reserva confirmada' : 'Tentativa guardada', detail: 'Guardada en el sistema.' });
+        const st = (res.data as Reserva | undefined)?.estadoPago;
+        this.messages.add({ severity: 'success', summary: 'Reserva guardada', detail: st ? `Estado: ${PAGO_ESTADO_META[st]?.label ?? st}.` : 'Guardada en el sistema.' });
         const newId = res.data?.id ?? this.editId;
         if (newId && this.fromProformaId) this.ops.proformaConvert(this.fromProformaId, { reservationId: newId }).subscribe({ next: () => undefined, error: () => undefined });
         if (newId) this.router.navigate(['/operations/reservas', newId], { queryParams: { doc: 1 } });

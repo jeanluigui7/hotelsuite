@@ -24,6 +24,7 @@ import { FinanceApiService } from '../../finance/services/finance-api.service';
 import { OperationsApiService } from '../services/operations-api.service';
 import type { CheckInInput, RoomMapItem, Stay } from '../services/operations.models';
 import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
+import type { Reserva, ReservasConfigData } from '../reservas/reservas.model';
 
 type Tab = 'huesped' | 'adicionales' | 'venta' | 'pago';
 interface TicketByStay {
@@ -50,6 +51,7 @@ const PAY_TYPES = [
   { value: 'TRANSFER', label: 'Transferencia', commission: 0, ref: true, backend: 'TRANSFER' as const },
   { value: 'YAPE', label: 'Yape', commission: 0, ref: true, backend: 'YAPE' as const },
   { value: 'PLIN', label: 'Plin', commission: 0, ref: true, backend: 'PLIN' as const },
+  { value: 'OTHER', label: 'Otros', commission: 0, ref: true, backend: 'OTHER' as const },
 ];
 
 @Component({
@@ -298,6 +300,10 @@ const PAY_TYPES = [
               <h4>Resumen de Pago</h4>
               <div class="kv"><span>Tarifa seleccionada:</span><strong>{{ rateLabel() }}</strong></div>
               <div class="kv"><span>Precio base:</span><strong>S/ {{ precioBase() | number: '1.2-2' }}</strong></div>
+              @if (resvInfo(); as ri) {
+                <div class="kv resv"><span>Prepago de reserva {{ ri.codigo }}:</span><strong>− S/ {{ creditoReserva() | number: '1.2-2' }}</strong></div>
+                @if (ingresoRegla(); as rg) { <div class="status {{ rg.ok ? 'ok' : 'warn' }}"><i class="pi" [class.pi-info-circle]="rg.ok" [class.pi-lock]="!rg.ok"></i> {{ rg.texto }}</div> }
+              }
               @if (isPernoctaRate() && applyEarly) {
                 <div class="early-charge">
                   <div class="ec-head"><i class="pi pi-moon"></i> Early Check-in</div>
@@ -586,9 +592,71 @@ export class CheckInDialogComponent {
     if (value) this.init(value);
   }
   get room(): RoomMapItem | null { return this._room; }
-  @Input() prefillGuestId: string | null = null;
-  /** Si el check-in cumple una reserva, su id: exime el bloqueo por margen de esa reserva. */
-  @Input() reservationId: string | null = null;
+  private _prefillGuestId: string | null = null;
+  @Input() set prefillGuestId(v: string | null) {
+    this._prefillGuestId = v;
+    if (v && this._room) this.loadPrefillGuest();
+  }
+  get prefillGuestId(): string | null { return this._prefillGuestId; }
+  /** Si el check-in cumple una reserva, su id: exime el bloqueo por margen y acredita su prepago. */
+  private _reservationId: string | null = null;
+  @Input() set reservationId(v: string | null) {
+    this._reservationId = v;
+    if (this._room) this.loadReservation();
+  }
+  get reservationId(): string | null { return this._reservationId; }
+
+  /** Reserva que se cumple con este check-in (prepago disponible) y Políticas de ingreso. */
+  readonly resvInfo = signal<{ codigo: string; disponible: number } | null>(null);
+  readonly resvCfg = signal<ReservasConfigData | null>(null);
+  private loadReservation(): void {
+    this.resvInfo.set(null);
+    const id = this._reservationId;
+    if (!id) return;
+    this.ops.reservationGet(id).subscribe({
+      next: (res) => {
+        const r = res.data as unknown as Reserva | undefined;
+        if (r && this._reservationId === id) this.resvInfo.set({ codigo: r.codigo, disponible: Math.max(0, Number(r.prepagoDisponible ?? r.pagado ?? 0)) });
+      },
+      error: () => this.resvInfo.set(null),
+    });
+    this.ops.reservationsConfig().subscribe({ next: (res) => this.resvCfg.set((res.data as ReservasConfigData) ?? null), error: () => this.resvCfg.set(null) });
+  }
+  private loadPrefillGuest(): void {
+    if (!this._prefillGuestId) return;
+    this.catalog.guests.get(this._prefillGuestId).subscribe((res) => {
+      const g = res.data;
+      if (g) { this.docType = g.documentType; this.docNumber = g.documentNumber; this.guestName = `${g.firstName} ${g.lastName ?? ''}`.trim(); this.phone = g.phone ?? ''; }
+    });
+  }
+  /** Prepago de la reserva que se descuenta de la tarifa (una sola vez, sin reingreso de caja). */
+  creditoReserva(): number {
+    const ri = this.resvInfo();
+    if (!ri) return 0;
+    return Math.round(Math.min(ri.disponible, this.precioBase()) * 100) / 100;
+  }
+  /**
+   * Condiciones de ingreso (Políticas de reservas): por horas, personalizada y 1 noche exigen el pago
+   * completo; solo varias noches puede ingresar con saldo, con el mínimo pagado configurado.
+   */
+  ingresoRegla(): { ok: boolean; saldoPermitido: boolean; minimo: number; texto: string } | null {
+    if (!this.resvInfo()) return null;
+    const cfg = this.resvCfg();
+    const total = Math.round((this.precioBase() + this.totalProductos() + this.earlyCharge()) * 100) / 100;
+    const pagado = Math.round((this.creditoReserva() + this.pays().reduce((a, p) => a + this.payNet(p), 0)) * 100) / 100;
+    const varias = this.isPernoctaRate() && !this.isCustom() && this.nights >= (cfg?.variasNoches.nochesMinimas ?? 2);
+    const exige = this.isCustom() ? (cfg?.ingreso.exigirPagoTotalPersonalizada ?? true)
+      : !this.isPernoctaRate() ? (cfg?.ingreso.exigirPagoTotalHoras ?? true)
+      : this.nights <= 1 ? (cfg?.ingreso.exigirPagoTotalUnaNoche ?? true)
+      : !(cfg?.variasNoches.permitirSaldo ?? false);
+    if (exige || !varias) {
+      const ok = pagado >= total - 0.009;
+      return { ok, saldoPermitido: false, minimo: total, texto: ok ? 'Pago completo: puede ingresar.' : `Debe completar el pago antes del ingreso (faltan S/ ${(total - pagado).toFixed(2)}).` };
+    }
+    const minimo = Math.round(total * (cfg?.variasNoches.minimoPagadoPct ?? 0)) / 100;
+    const ok = pagado >= minimo - 0.009;
+    return { ok, saldoPermitido: true, minimo, texto: ok ? `Varias noches: puede ingresar con saldo (pagado S/ ${pagado.toFixed(2)} de S/ ${total.toFixed(2)}).` : `Varias noches: debe tener pagado al menos S/ ${minimo.toFixed(2)} para ingresar con saldo.` };
+  }
 
   readonly docTypes = DOC_TYPES;
   // Copia mutable: las comisiones POS se cargan desde Configuración Operativa (init).
@@ -672,12 +740,8 @@ export class CheckInDialogComponent {
     this.inventory.products.list({ pageSize: 300, status: 'active', area: 'RECEPTION' }).subscribe((res) => this.products.set(res.data ?? []));
     this.ops.map().subscribe((res) => this.freeRooms.set((res.data ?? []).filter((r) => r.status === 'FREE' || r.id === room.id)));
 
-    if (this.prefillGuestId) {
-      this.catalog.guests.get(this.prefillGuestId).subscribe((res) => {
-        const g = res.data;
-        if (g) { this.docType = g.documentType; this.docNumber = g.documentNumber; this.guestName = `${g.firstName} ${g.lastName ?? ''}`.trim(); this.phone = g.phone ?? ''; }
-      });
-    }
+    this.loadPrefillGuest();
+    this.loadReservation();
   }
 
   /**
@@ -704,7 +768,7 @@ export class CheckInDialogComponent {
     this.prodSearch = ''; this.categoryFilter = null; this.comprobante = false;
     this.nights = 1; this.manualNights = false;
     this.lines.set([]); this.addGuests.set([]); this.pays.set([]); this.debts.set({ items: [], total: 0 });
-    this.foundGuestId = null; this.blacklistInfo.set(null); this.reservationId = null;
+    this.foundGuestId = null; this.blacklistInfo.set(null); this._reservationId = null; this._prefillGuestId = null; this.resvInfo.set(null);
     // Sin habitación → sin tarifas hasta que se elija una (no hay autoselección de tarifa).
     this.rates.set([]);
     this.loadCommissions();
@@ -1067,7 +1131,8 @@ export class CheckInDialogComponent {
   /** Cargo manual de early check-in (0 si es cortesía o no aplica). */
   earlyCharge(): number { return this.isPernoctaRate() && this.applyEarly && !this.earlyCortesia ? Math.max(0, this.earlyAmount || 0) : 0; }
   onEarlyCortesia(): void { if (this.earlyCortesia) this.earlyAmount = 0; }
-  baseTotal(): number { return Math.round((this.precioBase() + this.totalProductos() + this.earlyCharge()) * 100) / 100; }
+  /** Lo que cobra recepción ahora: tarifa − prepago de la reserva + productos + early. */
+  baseTotal(): number { return Math.round((this.precioBase() - this.creditoReserva() + this.totalProductos() + this.earlyCharge()) * 100) / 100; }
   // Comisión = parte del bruto que corresponde a la comisión (monto − neto).
   commissionTotal(): number { return Math.round(this.pays().reduce((a, p) => a + ((p.amount || 0) - this.payNet(p)), 0) * 100) / 100; }
   totalAPagar(): number { return Math.round((this.baseTotal() + this.commissionTotal()) * 100) / 100; }
@@ -1107,7 +1172,12 @@ export class CheckInDialogComponent {
     }
     // La referencia (código/voucher) es OPCIONAL para los pagos virtuales.
     // Debe registrarse el pago del cliente antes de confirmar.
-    if (this.totalAPagar() > 0 && this.totalPagado() <= 0) {
+    // Check-in de una reserva: condiciones de ingreso de las Políticas (sin autorización que las omita).
+    const regla = this.ingresoRegla();
+    if (regla && !regla.ok) {
+      this.tab.set('pago'); this.messages.add({ severity: 'warn', summary: 'Condiciones de ingreso', detail: regla.texto, life: 8000 }); return;
+    }
+    if (!regla?.saldoPermitido && this.totalAPagar() > 0 && this.totalPagado() <= 0) {
       this.tab.set('pago'); this.messages.add({ severity: 'warn', summary: 'Falta el pago', detail: 'Agrega el método e ingresa con cuánto paga el cliente.' }); return;
     }
     // Efectivo: exige "con cuánto paga el cliente" (recibido) y que cubra el monto a cobrar.
@@ -1168,9 +1238,12 @@ export class CheckInDialogComponent {
     }
     this.ops.checkIn(input).subscribe({
       next: (res) => {
-        const stay = res.data as Stay | undefined;
+        const stay = res.data as (Stay & { reservationCreditApplied?: number }) | undefined;
+        // El servidor ya registró la parte prepagada de la tarifa (venta RESERVA); aquí va solo el saldo.
+        const credit = Math.round(Number(stay?.reservationCreditApplied ?? 0) * 100) / 100;
+        const tarifaSaldo = Math.max(0, Math.round((this.precioBase() - credit) * 100) / 100);
         const items = [
-          { description: `Tarifa: ${this.rateLabel()}`, unitPrice: this.precioBase(), quantity: 1 },
+          ...(tarifaSaldo > 0 || credit <= 0 ? [{ description: `Tarifa: ${this.rateLabel()}${credit > 0 ? ' · saldo' : ''}`, unitPrice: tarifaSaldo, quantity: 1 }] : []),
           ...(this.earlyCharge() > 0 ? [{ description: 'Early Check-in', unitPrice: this.earlyCharge(), quantity: 1 }] : []),
           ...this.lines().map((l) => ({ productId: l.product.id, quantity: l.quantity })),
         ];
@@ -1178,7 +1251,13 @@ export class CheckInDialogComponent {
         // se cobra en el POS), pero al sistema se envía el NETO (payNet) sin la comisión.
         const payments = this.pays().filter((p) => (p.amount || 0) > 0).map((p) => ({ method: this.payMeta(p.type).backend, amount: Math.round(this.payNet(p) * 100) / 100, reference: p.reference?.trim() || undefined }));
         // Se registra SIEMPRE el cargo de la estancia (deja rastro en el folio), con o sin pago.
-        if (stay?.id) {
+        if (stay?.id && items.length === 0 && payments.length === 0) {
+          // Tarifa cubierta por completo con el prepago de la reserva y sin consumos: nada que cobrar.
+          this.waNotify = { stayId: stay.id, sale: false, vuelto: true, sent: false };
+          this.afterCheckin(stay.id);
+          this.markWaStep('sale');
+          this.finish('Habitación ocupada. Tarifa cubierta con el prepago de la reserva.');
+        } else if (stay?.id) {
           // WhatsApp del check-in: se envían apenas el cobro y el vuelto quedan registrados.
           this.waNotify = { stayId: stay.id, sale: false, vuelto: this.cashVuelto() <= 0, sent: false };
           this.afterCheckin(stay.id); // modal de vuelto (si aplica) → vista previa de la Comanda de Bienvenida

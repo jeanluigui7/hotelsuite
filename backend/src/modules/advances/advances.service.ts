@@ -5,6 +5,7 @@ import { requireActiveBranch } from '../../shared/scope';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { cashRepository } from '../cash/cash.repository';
 import { reservationsRepository } from '../reservations/reservations.repository';
+import { reservationsService } from '../reservations/reservations.service';
 import { advancesRepository } from './advances.repository';
 import type { ApplyAdvanceDto, CreateAdvanceDto } from './advances.schema';
 
@@ -110,6 +111,8 @@ export const advancesService = {
       // El dinero ya ingresó a caja al crear el anticipo; aplicarlo no es un segundo ingreso.
       conciliated: true,
     });
+    // Recalcula estado de pago / confirmación según el adelanto mínimo de las Políticas.
+    await reservationsService.syncMoneyState(scope, dto.reservationId);
     const updated = await advancesRepository.applyAmount(advanceId, dto.importe);
     void recordActivity(scope, {
       activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: advanceId, reference: `Anticipo ${adv.code ?? advanceId.slice(0, 6)}`,

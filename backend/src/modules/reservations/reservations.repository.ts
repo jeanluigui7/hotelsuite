@@ -32,7 +32,8 @@ export interface RichReservationInput {
 
 type Tx = Prisma.TransactionClient;
 
-async function deleteChildren(tx: Tx, reservationId: string): Promise<void> {
+/** Borra los hijos de la reserva. Los PAGOS solo se borran si se pide (nunca al editar: son dinero real). */
+async function deleteChildren(tx: Tx, reservationId: string, opts: { payments: boolean } = { payments: true }): Promise<void> {
   const rooms = await tx.reservationRoom.findMany({ where: { reservationId }, select: { id: true } });
   const roomIds = rooms.map((r) => r.id);
   if (roomIds.length) {
@@ -40,7 +41,7 @@ async function deleteChildren(tx: Tx, reservationId: string): Promise<void> {
     await tx.reservationGuest.deleteMany({ where: { reservationRoomId: { in: roomIds } } });
     await tx.reservationRoom.deleteMany({ where: { reservationId } });
   }
-  await tx.reservationPayment.deleteMany({ where: { reservationId } });
+  if (opts.payments) await tx.reservationPayment.deleteMany({ where: { reservationId } });
   await tx.reservationScheduledPayment.deleteMany({ where: { reservationId } });
 }
 
@@ -84,11 +85,13 @@ export const reservationsRepository = {
     return (await this.findById(id))!;
   },
 
+  /** Reescribe cabecera, habitaciones y pagos programados. Los pagos recibidos se CONSERVAN intactos
+   *  (con su vínculo a caja, conciliación y anticipo): editar una reserva no toca el dinero. */
   async updateFull(id: string, reservationData: Prisma.ReservationUncheckedUpdateInput, input: RichReservationInput): Promise<ReservationFull> {
     await prisma.$transaction(async (tx) => {
-      await deleteChildren(tx, id);
+      await deleteChildren(tx, id, { payments: false });
       await tx.reservation.update({ where: { id }, data: reservationData });
-      await writeChildren(tx, id, input);
+      await writeChildren(tx, id, { ...input, payments: [] });
     });
     return (await this.findById(id))!;
   },
@@ -99,18 +102,36 @@ export const reservationsRepository = {
     return (await this.findById(id))!;
   },
 
-  /** Agrega un pago y recalcula pagado/saldo/estado de la reserva (transaccional). */
-  async addPayment(reservationId: string, payment: Omit<Prisma.ReservationPaymentUncheckedCreateInput, 'reservationId'>): Promise<ReservationFull> {
-    await prisma.$transaction(async (tx) => {
+  /** Agrega un pago y recalcula pagado/saldo (transaccional). El estado de pago y de la reserva lo
+   *  fija el service según las Políticas (adelanto mínimo). Devuelve total y pagado resultantes. */
+  async addPayment(reservationId: string, payment: Omit<Prisma.ReservationPaymentUncheckedCreateInput, 'reservationId'>): Promise<{ total: number; paid: number }> {
+    return prisma.$transaction(async (tx) => {
       await tx.reservationPayment.create({ data: { ...payment, reservationId } });
       const agg = await tx.reservationPayment.aggregate({ where: { reservationId }, _sum: { amount: true } });
       const paid = Number(agg._sum.amount ?? 0);
       const r = await tx.reservation.findUnique({ where: { id: reservationId }, select: { total: true } });
       const total = Number(r?.total ?? 0);
-      const paymentStatus = paid <= 0 ? 'SIN_PAGO' : total > 0 && paid >= total ? 'PAGADO' : 'PARCIAL';
-      await tx.reservation.update({ where: { id: reservationId }, data: { paid, balance: total - paid, paymentStatus } });
+      await tx.reservation.update({ where: { id: reservationId }, data: { paid, balance: total - paid } });
+      return { total, paid };
     });
-    return (await this.findById(reservationId))!;
+  },
+
+  /**
+   * Prepago de la reserva YA acreditado a estancias (pagos método RESERVA de ventas no anuladas de
+   * estancias de esta reserva). Disponible para un nuevo check-in = pagado − acreditado.
+   */
+  async appliedPrepaid(reservationId: string): Promise<number> {
+    const stays = await prisma.stay.findMany({ where: { reservationId }, select: { id: true } });
+    if (!stays.length) return 0;
+    const agg = await prisma.payment.aggregate({
+      where: { method: 'RESERVA', sale: { status: { not: 'CANCELLED' }, stayId: { in: stays.map((s) => s.id) } } },
+      _sum: { amount: true },
+    });
+    return Number(agg._sum.amount ?? 0);
+  },
+
+  countPayments(reservationId: string): Promise<number> {
+    return prisma.reservationPayment.count({ where: { reservationId } });
   },
 
   /** Emite un documento (nueva versión) y marca los anteriores como no vigentes.

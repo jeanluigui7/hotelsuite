@@ -17,7 +17,7 @@ import { MovementDialogComponent } from '../../finance/cajas/movement-dialog.com
 /** Denominaciones de soles (billetes y monedas) para el conteo de cierre. */
 const DENOMS = [200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05];
 
-const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta', TRANSFER: 'Transferencia', WALLET: 'Yape/Plin' };
+const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta', TRANSFER: 'Transferencia', YAPE: 'Yape', PLIN: 'Plin', OTHER: 'Otros', WALLET: 'Yape/Plin (hasta ago-2026)' };
 
 @Component({
   selector: 'app-cajas',

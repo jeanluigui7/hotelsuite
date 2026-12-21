@@ -10,7 +10,7 @@ import { prisma } from '../../config/prisma';
  * Los pagos virtuales NO afectan el arqueo físico de efectivo. Estado por pago en `Payment.verifyState`
  * (PENDIENTE/VERIFICADO/EN_REVISION; SIN_CODIGO se deriva cuando no hay `reference`).
  */
-const VIRTUAL = ['CARD', 'TRANSFER', 'YAPE', 'PLIN', 'WALLET'];
+const VIRTUAL = ['CARD', 'TRANSFER', 'YAPE', 'PLIN', 'OTHER', 'WALLET'];
 const round = (n: number): number => Math.round(n * 100) / 100;
 
 type AuditState = 'VERIFICADO' | 'PENDIENTE' | 'SIN_CODIGO' | 'EN_REVISION' | 'NO_EXISTE';

@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import { SELECTABLE_PAYMENT_METHODS, PAYMENT_REFERENCE_REQUIRED, requiresReference } from '../../shared/payments';
+
+/** Medio de pago del catálogo único del PMS (mismo que Caja). */
+const medioSchema = z.enum(SELECTABLE_PAYMENT_METHODS, { errorMap: () => ({ message: 'Medio de pago inválido' }) });
+const refOk = (p: { medio: string; operacion?: string | null }): boolean => !requiresReference(p.medio) || !!(p.operacion && p.operacion.trim());
 
 const huespedSchema = z.object({
   guestId: z.string().optional().nullable(),
@@ -43,14 +48,16 @@ const cocheraSchema = z.object({
   placas: z.array(z.string().max(20)).default([]),
 });
 
-const pagoSchema = z.object({
-  importe: z.coerce.number().positive(),
-  medio: z.string().min(1).max(40),
-  destino: z.string().max(120).optional().nullable(),
-  operacion: z.string().max(120).optional().nullable(),
-  observacion: z.string().max(300).optional().nullable(),
-  fecha: z.coerce.date().optional(),
-});
+const pagoSchema = z
+  .object({
+    importe: z.coerce.number().positive(),
+    medio: medioSchema,
+    destino: z.string().max(120).optional().nullable(),
+    operacion: z.string().max(120).optional().nullable(),
+    observacion: z.string().max(300).optional().nullable(),
+    fecha: z.coerce.date().optional(),
+  })
+  .refine(refOk, { message: PAYMENT_REFERENCE_REQUIRED, path: ['operacion'] });
 
 const programadoSchema = z.object({
   vence: z.coerce.date().optional().nullable(),
@@ -72,7 +79,8 @@ const condicionesSchema = z.object({
 
 export const createReservationSchema = z.object({
   codigo: z.string().max(40).optional().nullable(),
-  estado: z.enum(['TENTATIVA', 'CONFIRMADA']).default('TENTATIVA'),
+  // El estado lo DERIVA el servidor del abono vs. el adelanto mínimo (Políticas); se acepta por compatibilidad.
+  estado: z.enum(['TENTATIVA', 'CONFIRMADA']).optional(),
   modalidad: z.enum(['HORAS', 'PERNOCTE']).default('PERNOCTE'),
   entradaAt: z.coerce.date(),
   salidaAt: z.coerce.date(),
@@ -90,14 +98,7 @@ export const createReservationSchema = z.object({
 export const updateReservationSchema = createReservationSchema;
 
 /** Alta de un pago recibido a una reserva existente (desde el detalle). */
-export const addPaymentSchema = z.object({
-  importe: z.coerce.number().positive(),
-  medio: z.string().min(1).max(40),
-  destino: z.string().max(120).optional().nullable(),
-  operacion: z.string().max(120).optional().nullable(),
-  observacion: z.string().max(300).optional().nullable(),
-  fecha: z.coerce.date().optional(),
-});
+export const addPaymentSchema = pagoSchema;
 export type AddPaymentDto = z.infer<typeof addPaymentSchema>;
 
 /** Cambios de estado puntuales desde el detalle. */

@@ -891,7 +891,7 @@ export const cashService = {
     feed.sort((a, b) => b.time.getTime() - a.time.getTime());
 
     // Detalle de pagos virtuales (para el ticket físico: MEDIO/HORA/MONTO/CLI/CONC/COD y marca de pago mixto).
-    const VIRTUAL = new Set(['CARD', 'TRANSFER', 'YAPE', 'PLIN', 'WALLET']);
+    const VIRTUAL = new Set(['CARD', 'TRANSFER', 'YAPE', 'PLIN', 'OTHER', 'WALLET']);
     const virtualPayments: {
       method: string; time: Date; amount: number; commission: number; gross: number; client: string; concept: string; code: string; mixed: boolean;
     }[] = [];

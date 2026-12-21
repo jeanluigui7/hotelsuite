@@ -20,7 +20,7 @@ import type { Product } from '../../inventory/services/inventory.models';
 import { OperationsApiService } from '../services/operations-api.service';
 import type { Stay } from '../services/operations.models';
 
-interface Pay { method: 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'WALLET' | 'VUELTO'; amount: number; reference?: string; }
+interface Pay { method: 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'OTHER' | 'WALLET' | 'VUELTO'; amount: number; reference?: string; }
 
 const METHODS = [
   { label: 'Efectivo', value: 'CASH' },
@@ -28,6 +28,7 @@ const METHODS = [
   { label: 'Transferencia', value: 'TRANSFER' },
   { label: 'Yape', value: 'YAPE' },
   { label: 'Plin', value: 'PLIN' },
+  { label: 'Otros', value: 'OTHER' },
 ];
 const DOC_TYPES = [
   { label: 'DNI', value: 'DNI' },

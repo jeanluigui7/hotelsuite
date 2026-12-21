@@ -8,9 +8,61 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { cashRepository } from '../cash/cash.repository';
 import { reservationsRepository, type ReservationFull, type ReservationListRow, type RichReservationInput } from './reservations.repository';
 import { availabilityService } from './availability.service';
-import { reservationsConfigService } from '../reservations-config/reservations-config.service';
+import { reservationsConfigService, pctOf, type ReservasConfigDto } from '../reservations-config/reservations-config.service';
 import type { AddPaymentDto, ChangeStatusDto, CreateReservationDto, ShareReservationDto, UpdateReservationDto } from './reservations.schema';
 import { waEvents } from '../whatsapp/events/wa-events.service';
+import { normalizePhone } from '../whatsapp/wa-phone';
+import { guestsRepository } from '../guests/guests.repository';
+import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
+
+/**
+ * Estado de pago de una reserva frente a las Políticas de reservas:
+ * - SIN_PAGO: tentativa (sin ningún abono).
+ * - ABONO_INSUFICIENTE: abonó menos del adelanto mínimo → sigue pendiente de confirmación.
+ * - PARCIAL: abono ≥ mínimo y < total → confirmada.
+ * - PAGADO: pagada por completo → confirmada.
+ */
+export type PayState = 'SIN_PAGO' | 'ABONO_INSUFICIENTE' | 'PARCIAL' | 'PAGADO';
+const EPS = 0.009;
+export function paymentStateOf(total: number, paid: number, minPct: number): PayState {
+  if (paid <= EPS) return 'SIN_PAGO';
+  if (total > 0 && paid >= total - EPS) return 'PAGADO';
+  if (paid + EPS < pctOf(total, minPct)) return 'ABONO_INSUFICIENTE';
+  return 'PARCIAL';
+}
+const statusForState = (st: PayState): 'PENDING' | 'CONFIRMED' => (st === 'SIN_PAGO' || st === 'ABONO_INSUFICIENTE' ? 'PENDING' : 'CONFIRMED');
+const STATE_LABEL: Record<PayState, string> = { SIN_PAGO: 'una tentativa', ABONO_INSUFICIENTE: 'una reserva con abono insuficiente', PARCIAL: 'una reserva con pago parcial', PAGADO: 'una reserva pagada' };
+const r2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** Importes de adelanto según Políticas: mínimo/óptimo y cuánto falta para cada uno. */
+function advanceInfo(total: number, paid: number, cfg: ReservasConfigDto) {
+  const minimo = pctOf(total, cfg.adelantos.minimoPct);
+  const optimo = pctOf(total, cfg.adelantos.optimoPct);
+  return {
+    minimoPct: cfg.adelantos.minimoPct,
+    optimoPct: cfg.adelantos.optimoPct,
+    minimo,
+    optimo,
+    faltaMinimo: r2(Math.max(0, minimo - paid)),
+    faltaOptimo: r2(Math.max(0, optimo - paid)),
+    nota: cfg.adelantos.notaInterna,
+  };
+}
+
+/** WhatsApp del responsable: obligatorio según el estado de pago (Políticas › Requisitos de contacto). */
+function assertContactPhone(cfg: ReservasConfigDto, st: PayState, phone: string | null | undefined): void {
+  const raw = (phone ?? '').trim();
+  const required =
+    st === 'SIN_PAGO' ? cfg.contacto.whatsappTentativa :
+    st === 'ABONO_INSUFICIENTE' ? cfg.contacto.whatsappAbonoInsuficiente :
+    st === 'PARCIAL' ? cfg.contacto.whatsappPagoParcial :
+    cfg.contacto.whatsappPagoTotal;
+  if (!raw) {
+    if (required) throw new ValidationError(`El número de WhatsApp del responsable es obligatorio para ${STATE_LABEL[st]}.`);
+    return;
+  }
+  if (!normalizePhone(raw)) throw new ValidationError('El número de WhatsApp del responsable no es válido (ej. 987 654 321 o +51 987 654 321).');
+}
 
 /** WhatsApp: confirmación de reserva al contacto (idempotente por reserva: se envía una sola vez). */
 function notifyConfirmed(branchId: string, userId: string, r: { id: string; contactPhone: string | null; phone: string | null; contactName: string | null; guestName: string | null; guestId: string | null }): void {
@@ -32,13 +84,10 @@ const ESTADO_FROM_STATUS: Record<string, string> = { PENDING: 'TENTATIVA', CONFI
 const num = (d: Prisma.Decimal | number | null | undefined): number | null => (d == null ? null : Number(d));
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
-function paymentStatusOf(total: number, paid: number): string {
-  if (paid <= 0) return 'SIN_PAGO';
-  if (total > 0 && paid >= total) return 'PAGADO';
-  return 'PARCIAL';
-}
 
-function serialize(r: ReservationFull) {
+interface SerializeCtx { cfg?: ReservasConfigDto; prepagoAplicado?: number }
+
+function serialize(r: ReservationFull, ctx: SerializeCtx = {}) {
   const rooms = r.rooms.map((h) => ({
     uid: h.id,
     roomTypeId: h.roomTypeId,
@@ -88,7 +137,10 @@ function serialize(r: ReservationFull) {
     total: num(r.total),
     pagado: num(r.paid),
     saldo: num(r.balance),
-    pagos: r.payments.map((p) => ({ id: p.id, importe: num(p.amount) ?? 0, medio: p.method, destino: p.destination ?? undefined, fecha: p.paidAt.toISOString(), operacion: p.reference ?? undefined, observacion: p.note ?? undefined, tipo: p.kind, conciliado: p.conciliated })),
+    adelanto: ctx.cfg ? advanceInfo(Number(r.total ?? 0), Number(r.paid ?? 0), ctx.cfg) : null,
+    prepagoAplicado: ctx.prepagoAplicado ?? null,
+    prepagoDisponible: ctx.prepagoAplicado != null ? r2(Math.max(0, Number(r.paid ?? 0) - ctx.prepagoAplicado)) : null,
+    pagos: r.payments.map((p) => ({ id: p.id, importe: num(p.amount) ?? 0, medio: p.method, medioLabel: PAYMENT_METHOD_LABELS[p.method] ?? p.method, destino: p.destination ?? undefined, fecha: p.paidAt.toISOString(), operacion: p.reference ?? undefined, observacion: p.note ?? undefined, tipo: p.kind, conciliado: p.conciliated })),
     pagosProgramados: r.scheduledPayments.map((s) => ({ id: s.id, vence: iso(s.dueAt) ?? '', modo: s.mode, valor: num(s.value) ?? 0, base: s.base, importeCalculado: num(s.amount) ?? 0 })),
     documentos: r.documents.map((d) => ({ id: d.id, tipo: d.type, version: d.version, vigente: d.current, final: d.final, emitidoAt: d.issuedAt.toISOString() })),
     condiciones: {
@@ -174,7 +226,24 @@ async function assertRefs(branchId: string, dto: CreateReservationDto): Promise<
   }
 }
 
-async function buildInput(branchId: string, scope: RequestScope, dto: CreateReservationDto, code: string): Promise<{ input: RichReservationInput; total: number; paid: number }> {
+/** Total de la reserva (habitaciones + cochera) según el DTO. */
+function totalOf(dto: CreateReservationDto): number {
+  const roomsTotal = dto.habitaciones.reduce((acc, h) => acc + (h.precio ?? 0), 0);
+  const parkingTotal = dto.cochera?.requiere ? dto.cochera.precio ?? 0 : 0;
+  return r2(roomsTotal + parkingTotal);
+}
+
+/**
+ * Arma la reserva a persistir. NO incluye pagos: el dinero se registra aparte (registerPayment) para que
+ * pase por Caja; editar nunca reescribe pagos. Estado y estado de pago vienen calculados por el caller.
+ */
+async function buildInput(
+  branchId: string,
+  scope: RequestScope,
+  dto: CreateReservationDto,
+  code: string,
+  money: { paid: number; status: string; paymentStatus: string; cfg: ReservasConfigDto },
+): Promise<{ input: RichReservationInput; total: number }> {
   const typeIds = [...new Set(dto.habitaciones.map((h) => h.roomTypeId))];
   const types = await prisma.roomType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true } });
   const typeName = new Map(types.map((t) => [t.id, t.name]));
@@ -182,20 +251,16 @@ async function buildInput(branchId: string, scope: RequestScope, dto: CreateRese
   const rooms = roomIds.length ? await prisma.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, number: true } }) : [];
   const roomNumber = new Map(rooms.map((r) => [r.id, r.number]));
 
-  const roomsTotal = dto.habitaciones.reduce((s, h) => s + (h.precio ?? 0), 0);
-  const parkingTotal = dto.cochera?.requiere ? dto.cochera.precio ?? 0 : 0;
-  const total = roomsTotal + parkingTotal;
-  const paid = dto.pagos.reduce((s, p) => s + p.importe, 0);
-  const balance = total - paid;
+  const total = totalOf(dto);
+  const paid = money.paid;
+  const balance = r2(total - paid);
   const durationMinutes = Math.max(1, Math.round((dto.salidaAt.getTime() - dto.entradaAt.getTime()) / 60000));
   const primary = dto.habitaciones[0];
 
   // ETAPA 4B · defaults de política desde la config de la sucursal. El DTO manda; donde el asistente
   // no fija condiciones, se siembran (y se congelan en la reserva) desde /settings/reservas.
   const now = new Date();
-  const statusComputed = STATUS_FROM_ESTADO[dto.estado] ?? 'PENDING';
-  const cfg = await reservationsConfigService.getForBranch(branchId);
-  const r2 = (n: number): number => Math.round(n * 100) / 100;
+  const cfg = money.cfg;
   const inRange = (desde: string, hasta: string): boolean => {
     const t = now.getTime();
     const from = desde ? new Date(desde).getTime() : NaN;
@@ -223,8 +288,8 @@ async function buildInput(branchId: string, scope: RequestScope, dto: CreateRese
     durationMinutes,
     adults: dto.habitaciones.reduce((s, h) => s + h.adults, 0),
     children: dto.habitaciones.reduce((s, h) => s + h.children, 0),
-    status: statusComputed,
-    paymentStatus: paymentStatusOf(total, paid),
+    status: money.status,
+    paymentStatus: money.paymentStatus,
     origin: dto.origen,
     contactType: dto.contacto.tipo,
     contactDocType: dto.contacto.documentType ?? null,
@@ -238,8 +303,10 @@ async function buildInput(branchId: string, scope: RequestScope, dto: CreateRese
     balance,
     policyName: dto.condiciones?.politicaNombre ?? activePolicy?.nombre ?? null,
     policyVersion: dto.condiciones?.politicaVersion ?? activePolicy?.version ?? null,
-    advanceRequired: dto.condiciones?.adelantoRequerido ?? (cfg.pagos.adelantoPct > 0 ? r2(total * cfg.pagos.adelantoPct / 100) : null),
-    tentativeDueAt: dto.condiciones?.venceTentativaAt ?? (statusComputed === 'PENDING' && cfg.tentativas.vigenciaHoras > 0 ? new Date(now.getTime() + cfg.tentativas.vigenciaHoras * 3_600_000) : null),
+    // Adelanto mínimo de las Políticas (se congela en la reserva).
+    advanceRequired: pctOf(total, cfg.adelantos.minimoPct),
+    // Sin vencimiento obligatorio de tentativas (Políticas 2026-12): solo si recepción lo fija.
+    tentativeDueAt: dto.condiciones?.venceTentativaAt ?? null,
     cancellationTerms: dto.condiciones?.cancelacion ?? (cfg.cancelacion.textoCancelacion || null),
     noShowTerms: dto.condiciones?.noShow ?? (cfg.cancelacion.textoNoShow || null),
     acceptance: dto.condiciones?.aceptacion ?? 'PENDIENTE',
@@ -273,21 +340,78 @@ async function buildInput(branchId: string, scope: RequestScope, dto: CreateRese
     guests: h.huespedes.map((g) => ({ guestId: g.guestId ?? null, firstName: g.firstName, lastName: g.lastName ?? null, documentType: g.documentType ?? null, documentNumber: g.documentNumber ?? null, nationality: g.nationality ?? null, phone: g.phone ?? null })),
   }));
 
-  const payments = dto.pagos.map((p) => ({ amount: p.importe, method: p.medio, destination: p.destino ?? null, reference: p.operacion ?? null, note: p.observacion ?? null, kind: 'RECIBIDO', paidAt: p.fecha ?? new Date(), createdByUserId: scope.userId }));
   const scheduled = dto.pagosProgramados.map((s) => {
     const base = s.base === 'TOTAL' ? total : balance;
     const amount = s.modo === 'FIJO' ? s.valor : Math.round(base * (s.valor / 100) * 100) / 100;
     return { dueAt: s.vence ?? null, mode: s.modo, value: s.valor, base: s.base, amount };
   });
 
-  return { input: { reservation, rooms: inputRooms, payments, scheduled }, total, paid };
+  return { input: { reservation, rooms: inputRooms, payments: [], scheduled }, total };
 }
+
+type ResvRef = { id: string; code: string | null; contactName: string | null; guestName: string | null };
+type PaymentInputDto = AddPaymentDto;
+
+/**
+ * Registra un pago recibido de una reserva. Es dinero que entra: con caja abierta genera un
+ * CashMovement IN (método real del catálogo) y queda conciliado; sin caja abierta se registra igual y
+ * queda "pendiente de conciliar". Nunca se borra ni se reescribe al editar la reserva.
+ */
+async function registerPayment(scope: RequestScope, branchId: string, resv: ResvRef, p: PaymentInputDto): Promise<{ total: number; paid: number; conciliated: boolean }> {
+  const open = await cashRepository.findOpen(branchId);
+  let cashMovementId: string | null = null;
+  let cashSessionId: string | null = null;
+  if (open) {
+    const mov = await cashRepository.addMovement({
+      cashSessionId: open.id,
+      branchId,
+      type: 'IN',
+      amount: p.importe,
+      concept: `Reserva ${resv.code ?? resv.id.slice(0, 6)} · ${resv.contactName ?? resv.guestName ?? 'Cliente'}`,
+      method: p.medio,
+      reference: p.operacion ?? null,
+      note: p.observacion ?? null,
+      category: 'RESERVA',
+      createdByUserId: scope.userId,
+    });
+    cashMovementId = mov.id;
+    cashSessionId = open.id;
+  }
+  const totals = await reservationsRepository.addPayment(resv.id, {
+    amount: p.importe,
+    method: p.medio,
+    destination: p.destino ?? null,
+    reference: p.operacion ?? null,
+    note: p.observacion ?? null,
+    kind: 'RECIBIDO',
+    paidAt: p.fecha ?? new Date(),
+    createdByUserId: scope.userId,
+    cashMovementId,
+    cashSessionId,
+    conciliated: !!open,
+  });
+  void recordActivity(scope, {
+    activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: resv.id, reference: `Reserva ${resv.code ?? resv.id.slice(0, 6)}`,
+    detail: `Pago recibido S/ ${p.importe.toFixed(2)} (${PAYMENT_METHOD_LABELS[p.medio] ?? p.medio})${open ? '' : ' · pendiente de conciliar (sin caja abierta)'}`,
+    meta: { reservationId: resv.id, amount: p.importe, method: p.medio, conciliated: !!open, cashSessionId },
+  });
+  return { ...totals, conciliated: !!open };
+}
+
+/** Actualiza el teléfono del cliente vinculado si recepción lo cambió en la reserva. */
+async function syncGuestPhone(guestId: string | null | undefined, phone: string | null | undefined): Promise<void> {
+  const norm = normalizePhone(phone ?? '');
+  if (!guestId || !norm) return;
+  const g = await guestsRepository.findById(guestId);
+  if (g && normalizePhone(g.phone ?? '') !== norm) await guestsRepository.update(guestId, { phone: (phone ?? '').trim() });
+}
+
+const MONEY_LOCKED = 'Tiene pagos registrados. Debes gestionar el tratamiento del dinero recibido (devolución, retención o reprogramación) antes de cancelarla; esa gestión aún no está disponible, por lo que la reserva se mantiene.';
 
 export const reservationsService = {
   async list(scope: RequestScope, params: PaginationParams, status?: string) {
     const branchId = requireActiveBranch(scope);
-    // Vencimiento automático de tentativas pasadas (auto-vencer).
-    await prisma.reservation.updateMany({ where: { branchId, status: 'PENDING', tentativeDueAt: { not: null, lt: new Date() } }, data: { status: 'EXPIRED' } });
+    // Sin vencimiento automático de tentativas (Políticas de reservas): recepción decide mantenerlas o quitarlas.
     const where: Prisma.ReservationWhereInput = { branchId };
     if (status) where.status = status;
     if (params.search) {
@@ -314,7 +438,9 @@ export const reservationsService = {
   },
 
   async getById(scope: RequestScope, id: string) {
-    return serialize(await this.getEntity(scope, id));
+    const r = await this.getEntity(scope, id);
+    const [cfg, applied] = await Promise.all([reservationsConfigService.getForBranch(r.branchId), reservationsRepository.appliedPrepaid(id)]);
+    return serialize(r, { cfg, prepagoAplicado: applied });
   },
 
   /** ETAPA 4C · snapshot congelado de un documento emitido (para imprimir/descargar el definitivo). */
@@ -333,50 +459,108 @@ export const reservationsService = {
     };
   },
 
+  /**
+   * Recalcula estado de pago y estado de la reserva tras un cambio de dinero o de total. Una reserva
+   * PENDIENTE que alcanza el adelanto mínimo queda CONFIRMADA (documento definitivo + aviso WhatsApp).
+   * Solo afecta reservas activas (pendiente/confirmada).
+   */
+  async syncMoneyState(scope: RequestScope, id: string): Promise<ReservationFull> {
+    const branchId = requireActiveBranch(scope);
+    const r = await this.getEntity(scope, id);
+    const cfg = await reservationsConfigService.getForBranch(branchId);
+    const st = paymentStateOf(Number(r.total ?? 0), Number(r.paid ?? 0), cfg.adelantos.minimoPct);
+    const data: Prisma.ReservationUncheckedUpdateInput = { paymentStatus: st };
+    const wasActive = r.status === 'PENDING' || r.status === 'CONFIRMED';
+    const next = statusForState(st);
+    if (wasActive) data.status = next;
+    await reservationsRepository.patchHeader(id, data);
+    const full = (await reservationsRepository.findById(id))!;
+    if (wasActive && r.status === 'PENDING' && next === 'CONFIRMED') {
+      await reservationsRepository.addDocument(id, 'CONFIRMACION', { final: true, snapshot: await buildDocSnapshot(branchId, full) });
+      void recordActivity(scope, {
+        activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: id, reference: `Reserva ${full.code ?? id.slice(0, 6)}`,
+        detail: `Reserva confirmada al alcanzar el adelanto mínimo (${cfg.adelantos.minimoPct}%)`,
+        meta: { reservationId: id, paymentStatus: st },
+      });
+      if (cfg.notificaciones.confirmacion) notifyConfirmed(branchId, scope.userId, full);
+    }
+    return full;
+  },
+
   async create(scope: RequestScope, dto: CreateReservationDto) {
     const branchId = requireActiveBranch(scope);
     await assertRefs(branchId, dto);
     await availabilityService.assertAssignedRoomsFree(scope, dto);
+    const cfg = await reservationsConfigService.getForBranch(branchId);
+    const total = totalOf(dto);
+    const paidSum = r2(dto.pagos.reduce((acc, p) => acc + p.importe, 0));
+    if (paidSum > 0 && total <= 0) throw new ValidationError('Indica el precio de la reserva antes de registrar un pago.');
+    if (paidSum > total + EPS) throw new ConflictError(`Los pagos (S/ ${paidSum.toFixed(2)}) exceden el total de la reserva (S/ ${total.toFixed(2)}). No se permiten sobrepagos.`);
+    const finalState = paymentStateOf(total, paidSum, cfg.adelantos.minimoPct);
+    assertContactPhone(cfg, finalState, dto.contacto.telefono);
+
     const code = dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`;
-    const { input } = await buildInput(branchId, scope, dto, code);
+    // Nace sin dinero (tentativa); cada pago entra por Caja y luego se recalcula el estado.
+    const { input } = await buildInput(branchId, scope, dto, code, { paid: 0, status: 'PENDING', paymentStatus: 'SIN_PAGO', cfg });
     const r = await reservationsRepository.createFull(input);
+    const ref: ResvRef = { id: r.id, code: r.code, contactName: r.contactName, guestName: r.guestName };
+    for (const p of dto.pagos) await registerPayment(scope, branchId, ref, p);
+    await syncGuestPhone(dto.contacto.guestId, dto.contacto.telefono);
+
+    const st = paymentStateOf(total, paidSum, cfg.adelantos.minimoPct);
+    await reservationsRepository.patchHeader(r.id, { paymentStatus: st, status: statusForState(st) });
     const fullNew = (await reservationsRepository.findById(r.id))!;
-    const isConfirmed = dto.estado === 'CONFIRMADA';
+    const isConfirmed = fullNew.status === 'CONFIRMED';
     await reservationsRepository.addDocument(r.id, isConfirmed ? 'CONFIRMACION' : 'TENTATIVA', { final: isConfirmed, snapshot: await buildDocSnapshot(branchId, fullNew) });
     void recordActivity(scope, {
       activity: 'RESERVATION_CREATE', area: 'RESERVAS', entityId: r.id, reference: `Reserva ${code}`,
-      detail: `${dto.contacto.nombre ?? 'Cliente'} · ${dto.habitaciones.length} hab · ${dto.entradaAt.toLocaleString('es-PE')}`,
-      meta: { reservationId: r.id, code, rooms: dto.habitaciones.length, estado: dto.estado },
+      detail: `${dto.contacto.nombre ?? 'Cliente'} · ${dto.habitaciones.length} hab · ${dto.entradaAt.toLocaleString('es-PE')} · ${STATE_LABEL[st]}`,
+      meta: { reservationId: r.id, code, rooms: dto.habitaciones.length, paymentStatus: st, paid: paidSum, total },
     });
-    if (isConfirmed) notifyConfirmed(branchId, scope.userId, fullNew);
-    return serialize((await reservationsRepository.findById(r.id))!);
+    if (isConfirmed && cfg.notificaciones.confirmacion) notifyConfirmed(branchId, scope.userId, fullNew);
+    return this.getById(scope, r.id);
   },
 
   async update(scope: RequestScope, id: string, dto: UpdateReservationDto) {
     const branchId = requireActiveBranch(scope);
     const existing = await this.getEntity(scope, id);
+    if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('Solo se pueden modificar reservas pendientes o confirmadas.');
+    if (existing.rooms.some((u) => u.unitStatus === 'EN_ESTADIA')) throw new ConflictError('La reserva ya tiene habitaciones ingresadas; no se puede modificar desde aquí.');
     await assertRefs(branchId, dto);
     await availabilityService.assertAssignedRoomsFree(scope, dto, id);
+    const cfg = await reservationsConfigService.getForBranch(branchId);
+    // Los pagos NO se editan aquí (se registran desde el detalle y quedan con su vínculo a caja).
+    const paid = Number(existing.paid ?? 0);
+    const total = totalOf(dto);
+    if (paid > total + EPS) throw new ConflictError(`El nuevo total (S/ ${total.toFixed(2)}) es menor que lo ya abonado (S/ ${paid.toFixed(2)}). Ajusta el precio o gestiona el excedente.`);
+    const st = paymentStateOf(total, paid, cfg.adelantos.minimoPct);
+    assertContactPhone(cfg, st, dto.contacto.telefono);
     const code = existing.code ?? (dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`);
-    const { input } = await buildInput(branchId, scope, dto, code);
-    // No re-crear la reserva: reutilizar la cabecera con su id (updateFull borra hijos y reescribe).
+    const { input } = await buildInput(branchId, scope, dto, code, { paid, status: statusForState(st), paymentStatus: st, cfg });
     const { reservation, ...rest } = input;
+    // Conserva la aceptación ya registrada y su fecha si el asistente no la cambia.
     const headerUpdate: Prisma.ReservationUncheckedUpdateInput = { ...reservation, branchId: undefined, createdByUserId: undefined };
     await reservationsRepository.updateFull(id, headerUpdate, { reservation, ...rest });
+    await syncGuestPhone(dto.contacto.guestId, dto.contacto.telefono);
     const fullUpd = (await reservationsRepository.findById(id))!;
-    const isConfirmedUpd = dto.estado === 'CONFIRMADA';
+    const isConfirmedUpd = fullUpd.status === 'CONFIRMED';
     await reservationsRepository.addDocument(id, isConfirmedUpd ? 'CONFIRMACION' : 'TENTATIVA', { final: isConfirmedUpd, snapshot: await buildDocSnapshot(branchId, fullUpd) });
     void recordActivity(scope, {
       activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: id, reference: `Reserva ${code}`,
-      detail: `Reserva modificada · ${dto.contacto.nombre ?? 'Cliente'}`,
-      meta: { reservationId: id, code },
+      detail: `Reserva modificada · ${dto.contacto.nombre ?? 'Cliente'} · ${STATE_LABEL[st]}`,
+      meta: { reservationId: id, code, paymentStatus: st },
     });
-    if (isConfirmedUpd && existing.status !== 'CONFIRMED') notifyConfirmed(branchId, scope.userId, fullUpd);
-    return serialize((await reservationsRepository.findById(id))!);
+    if (isConfirmedUpd && existing.status !== 'CONFIRMED' && cfg.notificaciones.confirmacion) notifyConfirmed(branchId, scope.userId, fullUpd);
+    return this.getById(scope, id);
   },
 
   async cancel(scope: RequestScope, id: string, dto: { rooms?: string[]; motivo?: string | null }) {
     const existing = await this.getEntity(scope, id);
+    if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('La reserva ya no está activa.');
+    // Con pagos registrados no se cancela sin gestionar el dinero (Políticas › Cancelaciones).
+    if (Number(existing.paid ?? 0) > EPS) throw new ConflictError(MONEY_LOCKED);
+    const cfg = await reservationsConfigService.getForBranch(existing.branchId);
+    if ((cfg.cancelacion.requiereMotivo || cfg.tentativas.requiereMotivoAlQuitar) && !(dto.motivo ?? '').trim()) throw new ValidationError('Indica el motivo de la cancelación.');
     const allRoomIds = existing.rooms.map((r) => r.id);
     const target = dto.rooms && dto.rooms.length ? dto.rooms.filter((x) => allRoomIds.includes(x)) : allRoomIds;
     const remaining = await reservationsRepository.cancelUnits(id, target);
@@ -396,61 +580,37 @@ export const reservationsService = {
   async addPayment(scope: RequestScope, id: string, dto: AddPaymentDto) {
     const branchId = requireActiveBranch(scope);
     const existing = await this.getEntity(scope, id);
+    if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('Solo se registran pagos en reservas pendientes o confirmadas.');
     const total = Number(existing.total ?? 0);
-    const paid = Number(existing.paid ?? 0);
-    const balance = total - paid;
-    if (total > 0 && dto.importe > balance + 0.009) {
+    if (total <= 0) throw new ValidationError('La reserva no tiene precio: indícalo (Modificar) antes de registrar un pago.');
+    const balance = total - Number(existing.paid ?? 0);
+    if (dto.importe > balance + EPS) {
       throw new ConflictError(`El pago (S/ ${dto.importe.toFixed(2)}) excede el saldo pendiente (S/ ${balance.toFixed(2)}). No se permiten sobrepagos.`);
     }
-    // ETAPA 3 (3B): el pago de reserva es dinero que entra. Con caja abierta se registra un
-    // CashMovement IN y queda conciliado; sin caja abierta NO se bloquea: se registra el pago y
-    // queda "pendiente de conciliar" (se regularizará cuando haya turno).
-    const open = await cashRepository.findOpen(branchId);
-    let cashMovementId: string | null = null;
-    let cashSessionId: string | null = null;
-    if (open) {
-      const mov = await cashRepository.addMovement({
-        cashSessionId: open.id,
-        branchId,
-        type: 'IN',
-        amount: dto.importe,
-        concept: `Reserva ${existing.code ?? id.slice(0, 6)} · ${existing.contactName ?? existing.guestName ?? 'Cliente'}`,
-        method: dto.medio,
-        reference: dto.operacion ?? null,
-        note: dto.observacion ?? null,
-        category: 'RESERVA',
-        createdByUserId: scope.userId,
-      });
-      cashMovementId = mov.id;
-      cashSessionId = open.id;
-    }
-    const r = await reservationsRepository.addPayment(id, {
-      amount: dto.importe,
-      method: dto.medio,
-      destination: dto.destino ?? null,
-      reference: dto.operacion ?? null,
-      note: dto.observacion ?? null,
-      kind: 'RECIBIDO',
-      paidAt: dto.fecha ?? new Date(),
-      createdByUserId: scope.userId,
-      cashMovementId,
-      cashSessionId,
-      conciliated: !!open,
-    });
-    void recordActivity(scope, {
-      activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: id, reference: `Reserva ${r.code ?? id.slice(0, 6)}`,
-      detail: `Pago recibido S/ ${dto.importe.toFixed(2)} (${dto.medio})${open ? '' : ' · pendiente de conciliar (sin caja abierta)'}`,
-      meta: { reservationId: id, amount: dto.importe, method: dto.medio, conciliated: !!open, cashSessionId },
-    });
-    return serialize(r);
+    await registerPayment(scope, branchId, { id, code: existing.code, contactName: existing.contactName, guestName: existing.guestName }, dto);
+    await this.syncMoneyState(scope, id);
+    return this.getById(scope, id);
   },
 
   async changeStatus(scope: RequestScope, id: string, dto: ChangeStatusDto) {
     const branchId = requireActiveBranch(scope);
     const before = await this.getEntity(scope, id);
+    const cfg = await reservationsConfigService.getForBranch(branchId);
+    if (before.status !== 'PENDING' && before.status !== 'CONFIRMED') throw new ConflictError('La reserva ya no está activa.');
+    if (dto.estado === 'CONFIRMADA') {
+      const info = advanceInfo(Number(before.total ?? 0), Number(before.paid ?? 0), cfg);
+      const st = paymentStateOf(Number(before.total ?? 0), Number(before.paid ?? 0), cfg.adelantos.minimoPct);
+      if (st === 'SIN_PAGO' || st === 'ABONO_INSUFICIENTE') {
+        throw new ConflictError(`Para confirmar se requiere el adelanto mínimo del ${info.minimoPct}% (S/ ${info.minimo.toFixed(2)}). Faltan S/ ${info.faltaMinimo.toFixed(2)}.`);
+      }
+    } else if (Number(before.paid ?? 0) > EPS) {
+      throw new ConflictError(MONEY_LOCKED);
+    } else if ((cfg.cancelacion.requiereMotivo || cfg.tentativas.requiereMotivoAlQuitar) && !(dto.motivo ?? '').trim()) {
+      throw new ValidationError('Indica el motivo.');
+    }
     const status = STATUS_FROM_ESTADO[dto.estado];
     const data: Prisma.ReservationUncheckedUpdateInput = { status };
-    if (dto.estado === 'CANCELADA' && dto.motivo) data.notes = dto.motivo;
+    if (dto.estado !== 'CONFIRMADA' && dto.motivo) data.notes = dto.motivo;
     await reservationsRepository.patchHeader(id, data);
     if (dto.estado === 'CONFIRMADA') {
       const full = (await reservationsRepository.findById(id))!;
@@ -458,13 +618,13 @@ export const reservationsService = {
     }
     const r = (await reservationsRepository.findById(id))!;
     void recordActivity(scope, {
-      activity: dto.estado === 'CANCELADA' ? 'RESERVATION_CANCEL' : 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: id,
+      activity: dto.estado === 'CONFIRMADA' ? 'RESERVATION_UPDATE' : 'RESERVATION_CANCEL', area: 'RESERVAS', entityId: id,
       reference: `Reserva ${r.code ?? id.slice(0, 6)}`,
       detail: `Reserva → ${dto.estado}${dto.motivo ? ` · ${dto.motivo}` : ''}`,
       meta: { reservationId: id, estado: dto.estado },
     });
-    if (dto.estado === 'CONFIRMADA' && before.status !== 'CONFIRMED') notifyConfirmed(branchId, scope.userId, r);
-    return serialize(r);
+    if (dto.estado === 'CONFIRMADA' && before.status !== 'CONFIRMED' && cfg.notificaciones.confirmacion) notifyConfirmed(branchId, scope.userId, r);
+    return this.getById(scope, id);
   },
 
   /**
@@ -485,6 +645,8 @@ export const reservationsService = {
 
   async remove(scope: RequestScope, id: string) {
     const r = await this.getEntity(scope, id);
+    // Borrar una reserva con pagos eliminaría el rastro del dinero recibido: no se permite.
+    if ((await reservationsRepository.countPayments(id)) > 0) throw new ConflictError('La reserva tiene pagos registrados y no se puede eliminar. Gestiona el dinero recibido.');
     const out = await reservationsRepository.delete(id);
     void recordActivity(scope, {
       activity: 'RESERVATION_CANCEL', area: 'RESERVAS', entityId: id, reference: `Reserva ${r.code ?? id.slice(0, 6)}`,

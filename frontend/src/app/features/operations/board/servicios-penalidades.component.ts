@@ -40,11 +40,11 @@ interface Benefit {
   includedQty: number; pendingQty: number; deliveredQty: number; availableQty: number;
   periodStart: string; periodEnd: string; scheduleFrom: string | null; scheduleTo: string | null; place: string; vigente: boolean;
 }
-interface Pay { method: 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN'; amount: number; reference?: string; }
+interface Pay { method: 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'OTHER'; amount: number; reference?: string; }
 
 const METHODS = [
   { label: 'Efectivo', value: 'CASH' }, { label: 'Tarjeta', value: 'CARD' },
-  { label: 'Transferencia', value: 'TRANSFER' }, { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' },
+  { label: 'Transferencia', value: 'TRANSFER' }, { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Otros', value: 'OTHER' },
 ];
 const round = (n: number): number => Math.round(n * 100) / 100;
 

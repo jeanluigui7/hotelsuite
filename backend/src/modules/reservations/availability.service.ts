@@ -3,6 +3,7 @@ import { ConflictError } from '../../shared/errors';
 import { requireActiveBranch } from '../../shared/scope';
 import { prisma } from '../../config/prisma';
 import type { CreateReservationDto } from './reservations.schema';
+import { reservationsConfigService } from '../reservations-config/reservations-config.service';
 
 const ACTIVE = ['PENDING', 'CONFIRMED'];
 /** Estados de Room que significan "no lista para recibir huésped ahora" (requiere limpieza/inspección). */
@@ -32,6 +33,8 @@ interface RoomResult {
   latestCheckIn?: string;
   /** Si está en limpieza y el ingreso es inminente: hora estimada en que quedaría habilitada. */
   availableFrom?: string;
+  /** Tentativas (sin abono) que coinciden con el horario: avisan pero no bloquean (Políticas de reservas). */
+  tentativas?: string[];
 }
 
 const overlaps = (aFrom: number, aTo: number, bFrom: number, bTo: number): boolean => aFrom < bTo && aTo > bFrom;
@@ -91,12 +94,13 @@ export const availabilityService = {
     }
 
     const roomIds = candidates.map((r) => r.id);
+    const tentativeBlocks = (await reservationsConfigService.getForBranch(branchId)).tentativas.bloqueaDisponibilidad;
     const [stays, resRooms, cleaningTasks] = await Promise.all([
       roomIds.length ? prisma.stay.findMany({ where: { roomId: { in: roomIds }, status: 'OPEN' }, select: { roomId: true, checkInAt: true, plannedCheckoutAt: true } }) : Promise.resolve([]),
       roomIds.length
         ? prisma.reservationRoom.findMany({
-            where: { roomId: { in: roomIds }, reservation: { status: { in: ACTIVE }, ...(q.excludeReservationId ? { id: { not: q.excludeReservationId } } : {}) } },
-            select: { roomId: true, reservation: { select: { code: true, expectedCheckInAt: true, expectedCheckOutAt: true, durationMinutes: true } } },
+            where: { roomId: { in: roomIds }, unitStatus: { not: 'CANCELADA' }, reservation: { status: { in: ACTIVE }, ...(q.excludeReservationId ? { id: { not: q.excludeReservationId } } : {}) } },
+            select: { roomId: true, reservation: { select: { code: true, status: true, paymentStatus: true, expectedCheckInAt: true, expectedCheckOutAt: true, durationMinutes: true } } },
           })
         : Promise.resolve([]),
       roomIds.length ? prisma.housekeepingTask.findMany({ where: { roomId: { in: roomIds }, status: { in: ['PENDING', 'IN_PROGRESS'] } }, select: { roomId: true } }) : Promise.resolve([]),
@@ -125,10 +129,18 @@ export const availabilityService = {
         if (overlaps(windowFrom, windowTo, f, t)) return { ...base, available: false, reason: 'Ocupada (estancia en curso)', conflictFrom: s.checkInAt.toISOString(), conflictTo: s.plannedCheckoutAt.toISOString() };
       }
       // Conflicto por otra reserva asignada a esta habitación.
+      const tentativas: string[] = [];
       for (const rr of resRooms.filter((x) => x.roomId === room.id)) {
         const f = rr.reservation.expectedCheckInAt.getTime();
         const t = (rr.reservation.expectedCheckOutAt ?? new Date(f + (rr.reservation.durationMinutes || 1440) * 60000)).getTime();
-        if (overlaps(windowFrom, windowTo, f, t)) {
+        if (!overlaps(windowFrom, windowTo, f, t)) continue;
+        // Tentativa (sin abono): por política no garantiza la habitación → aviso, no bloqueo.
+        const isTentative = rr.reservation.status === 'PENDING' && rr.reservation.paymentStatus === 'SIN_PAGO';
+        if (isTentative && !tentativeBlocks) {
+          tentativas.push(rr.reservation.code ?? 'Tentativa');
+          continue;
+        }
+        {
           const out: RoomResult = { ...base, available: false, reason: `Reservada (${rr.reservation.code ?? 'otra reserva'})`, conflictFrom: rr.reservation.expectedCheckInAt.toISOString(), conflictTo: new Date(t).toISOString() };
           // Si el conflicto empieza después del ingreso pedido, sugerir la hora límite de ingreso.
           if (f > q.from.getTime()) {
@@ -138,7 +150,7 @@ export const availabilityService = {
           return out;
         }
       }
-      return base;
+      return tentativas.length ? { ...base, tentativas } : base;
     });
 
     const cap = await parkingCapacity(branchId);

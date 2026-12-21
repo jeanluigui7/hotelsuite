@@ -13,7 +13,10 @@ const METHOD_LABEL: Record<string, string> = {
   CASH: 'Efectivo',
   CARD: 'Tarjeta',
   TRANSFER: 'Transferencia',
-  WALLET: 'Yape/Plin',
+  YAPE: 'Yape',
+  PLIN: 'Plin',
+  OTHER: 'Otros',
+  WALLET: 'Yape/Plin (hasta ago-2026)',
 };
 
 @Component({

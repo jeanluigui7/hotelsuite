@@ -1,26 +1,155 @@
 <section>
   <header class="cfg-head">
     <div>
-      <h1>Configuración de reservas</h1>
-      <p class="muted">Estructura y campos de la política de reservas. Separada de las condiciones de estadía.</p>
+      <h1>Políticas de reservas</h1>
+      <p class="muted">Reglas comerciales de las reservas de esta sucursal: adelantos, tentativas, tolerancia, ingreso, cancelaciones y contacto.</p>
     </div>
     @if (canEdit) { <p-button label="Guardar" icon="pi pi-save" (onClick)="guardar()" [loading]="saving()" /> }
   </header>
 
   <div class="cfg-banner">
     <i class="pi pi-info-circle"></i>
-    <span>Configuración por sucursal. Los valores se guardan en el sistema y las <strong>nuevas reservas</strong> toman estos defaults (plazos, adelanto, textos de cancelación/no-show). Editar una política <strong>no</strong> reescribe las condiciones de reservas ya emitidas.</span>
+    <span>Los porcentajes y condiciones se aplican desde que guardas. Las reservas ya emitidas conservan sus condiciones y su política congeladas.</span>
   </div>
 
   <div class="cfg-wrap">
     <nav class="cfg-nav">
-      @for (s of sections; track s.key) {
+      <span class="nav-group">Políticas</span>
+      @for (s of polSections; track s.key) {
+        <button [class.active]="section() === s.key" (click)="section.set(s.key)"><i [class]="s.icon"></i> {{ s.label }}</button>
+      }
+      <span class="nav-group">General</span>
+      @for (s of genSections; track s.key) {
         <button [class.active]="section() === s.key" (click)="section.set(s.key)"><i [class]="s.icon"></i> {{ s.label }}</button>
       }
     </nav>
 
     <div class="cfg-panel">
       @switch (section()) {
+        @case ('adelantos') {
+          <h3>Adelantos y confirmación</h3>
+          <div class="grid">
+            <div class="fld"><label>Adelanto mínimo para confirmar (%)</label><p-inputNumber [(ngModel)]="cfg.adelantos.minimoPct" [min]="0" [max]="100" suffix=" %" styleClass="w-full" /></div>
+            <div class="fld"><label>Adelanto óptimo a solicitar (%)</label><p-inputNumber [(ngModel)]="cfg.adelantos.optimoPct" [min]="0" [max]="100" suffix=" %" styleClass="w-full" /></div>
+            <div class="fld"><label>Medios de pago aceptados</label><p-multiSelect [options]="medioOpts" optionLabel="label" optionValue="value" [(ngModel)]="cfg.pagos.mediosPermitidos" styleClass="w-full" /></div>
+          </div>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.adelantos.permitirPersonalizado" /> Permitir un porcentaje o importe personalizado</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.adelantos.permitirPagoTotal" /> Permitir el pago total de la reserva</label>
+          <div class="fld"><label>Indicación interna en el modal de pago</label><textarea rows="2" [(ngModel)]="cfg.adelantos.notaInterna" class="ta"></textarea></div>
+          <div class="rules">
+            <p><b>Cómo queda cada reserva</b> (ejemplo con un total de S/ {{ ejemploTotal }}):</p>
+            <ul>
+              <li><b>Tentativa:</b> sin ningún abono. No garantiza la habitación.</li>
+              <li><b>Abono insuficiente:</b> abonó menos de S/ {{ ejemplo(cfg.adelantos.minimoPct) | number: '1.2-2' }} ({{ cfg.adelantos.minimoPct }}%). Sigue pendiente de confirmación; el dinero entra a caja igual.</li>
+              <li><b>Pago parcial:</b> desde S/ {{ ejemplo(cfg.adelantos.minimoPct) | number: '1.2-2' }} hasta antes del total. Queda confirmada.</li>
+              <li><b>Pago total:</b> S/ {{ ejemploTotal }}. Queda confirmada.</li>
+            </ul>
+          </div>
+        }
+
+        @case ('tentativas') {
+          <h3>Gestión de tentativas</h3>
+          <p class="muted small">Una tentativa es una reserva sin ningún abono. Recepción decide mantenerla o quitarla según la demanda.</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.tentativas.bloqueaDisponibilidad" /> Las tentativas bloquean la disponibilidad de la habitación</label>
+          <p class="muted small">Apagado: la tentativa aparece como aviso, pero la habitación se puede reservar o alquilar.</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.tentativas.mostrarTiempoTranscurrido" /> Mostrar el tiempo transcurrido desde la entrada programada</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.tentativas.requiereMotivoAlQuitar" /> Exigir el motivo al quitar una tentativa</label>
+          <p class="fixed-rule"><i class="pi pi-lock"></i> Una tentativa nunca se cancela ni se libera sola por el tiempo transcurrido.</p>
+        }
+
+        @case ('tolerancia') {
+          <h3>Tolerancia de llegada</h3>
+          <div class="grid">
+            <div class="fld"><label>Tolerancia sugerida (min)</label><p-inputNumber [(ngModel)]="cfg.tolerancia.porDefectoMin" [min]="0" styleClass="w-full" /></div>
+          </div>
+          <p class="muted small">0 = sin tolerancia sugerida. No hay tiempos obligatorios por modalidad.</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.tolerancia.acordarPorReserva" /> Permitir acordar la tolerancia con cada cliente</label>
+          <p class="fixed-rule"><i class="pi pi-lock"></i> Agotar la tolerancia nunca libera sola una habitación confirmada.</p>
+          <p class="pend-note"><i class="pi pi-hourglass"></i> La tarjeta de la habitación con retraso, tolerancia y aviso de «tolerancia agotada» se habilita en la siguiente etapa.</p>
+        }
+
+        @case ('ingreso') {
+          <h3>Condiciones de ingreso</h3>
+          <p class="muted small">Modalidades en las que el cliente debe completar el pago antes de registrar su ingreso:</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.ingreso.exigirPagoTotalHoras" /> Estadías por horas</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.ingreso.exigirPagoTotalPersonalizada" /> Estadías personalizadas por horas</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.ingreso.exigirPagoTotalUnaNoche" /> Pernoctaciones de una sola noche</label>
+        }
+
+        @case ('variasNoches') {
+          <h3>Excepciones para estadías de varias noches</h3>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.variasNoches.permitirSaldo" /> Permitir el ingreso con saldo pendiente</label>
+          @if (cfg.variasNoches.permitirSaldo) {
+            <div class="grid">
+              <div class="fld"><label>Desde cuántas noches</label><p-inputNumber [(ngModel)]="cfg.variasNoches.nochesMinimas" [min]="2" styleClass="w-full" /></div>
+              <div class="fld"><label>Pagado mínimo al ingresar (%)</label><p-inputNumber [(ngModel)]="cfg.variasNoches.minimoPagadoPct" [min]="0" [max]="100" suffix=" %" styleClass="w-full" /></div>
+            </div>
+          }
+          <p class="muted small">Es la única excepción a las condiciones de ingreso.</p>
+        }
+
+        @case ('cancelacion') {
+          <h3>Cancelaciones y No show</h3>
+          <div class="rules">
+            <ul>
+              <li><b>No show:</b> el cliente no se presenta o desiste sin aviso de una reserva confirmada.</li>
+              <li><b>Cancelación avisada por el cliente.</b></li>
+              <li><b>Cancelación por el hospedaje.</b></li>
+              <li><b>Tentativa vencida:</b> recepción quita una tentativa sin abono.</li>
+            </ul>
+          </div>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.cancelacion.requiereMotivo" /> Exigir el motivo de la cancelación</label>
+          <div class="fld"><label>Condiciones de cancelación (texto para el cliente)</label><textarea rows="2" [(ngModel)]="cfg.cancelacion.textoCancelacion" class="ta"></textarea></div>
+          <div class="fld"><label>Condiciones de no presentación (texto para el cliente)</label><textarea rows="2" [(ngModel)]="cfg.cancelacion.textoNoShow" class="ta"></textarea></div>
+          <p class="fixed-rule"><i class="pi pi-lock"></i> No hay porcentajes fijos de penalidad. Una reserva con pagos no se puede cancelar sin gestionar antes el dinero recibido.</p>
+        }
+
+        @case ('devoluciones') {
+          <h3>Devoluciones y reprogramaciones</h3>
+          <p class="muted small">Alternativas que podrá elegir recepción al quitar una reserva con pagos:</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.devoluciones.permitirTotal" /> Devolución total</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.devoluciones.permitirParcial" /> Devolución parcial</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.devoluciones.permitirSinDevolucion" /> Sin devolución</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.devoluciones.permitirReprogramacion" /> Reprogramación conservando el adelanto</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.devoluciones.reprogramacionRequiereAceptacion" /> La reprogramación requiere la aceptación del cliente</label>
+          <p class="fixed-rule"><i class="pi pi-lock"></i> Los pagos originales nunca se eliminan y no se registran devoluciones que aún no se hicieron.</p>
+          <p class="pend-note"><i class="pi pi-hourglass"></i> El modal de gestión del dinero al cancelar se habilita en la siguiente etapa. Mientras tanto, una reserva con pagos no se puede cancelar.</p>
+        }
+
+        @case ('contacto') {
+          <h3>Requisitos de contacto</h3>
+          <p class="muted small">WhatsApp de la persona responsable de la reserva, obligatorio en:</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.contacto.whatsappTentativa" /> Tentativa (sin abono)</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.contacto.whatsappAbonoInsuficiente" /> Abono insuficiente</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.contacto.whatsappPagoParcial" /> Pago parcial</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.contacto.whatsappPagoTotal" /> Pago total</label>
+          <p class="muted small">Si no es obligatorio, el número sigue siendo recomendado y, si se ingresa, debe ser válido.</p>
+        }
+
+        @case ('notificaciones') {
+          <h3>Notificaciones por WhatsApp</h3>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.confirmacion" /> Confirmación de la reserva</label>
+          <p class="muted small">Usa la plantilla «Reserva confirmada» de WhatsApp › Eventos (debe estar activa allí).</p>
+          <p class="pend-note"><i class="pi pi-hourglass"></i> Pendientes de conexión, se guardan desde ya: recordatorios, retrasos, pagos pendientes, cancelaciones y reprogramaciones.</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.recordatorio" /> Recordatorio de llegada</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.retraso" /> Retraso / tolerancia</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.pagoPendiente" /> Pago pendiente o abono insuficiente</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.cancelacion" /> Cancelación</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.reprogramacion" /> Reprogramación</label>
+        }
+
+        @case ('permisos') {
+          <h3>Permisos y autorizaciones</h3>
+          <div class="rules">
+            <ul>
+              <li>Crear, modificar y registrar pagos de reservas: permiso <b>Operaciones</b>.</li>
+              <li>Editar estas políticas: permiso <b>Configuraciones · editar</b>.</li>
+              <li>Ningún rol puede omitir las condiciones de ingreso: no existe una autorización general para ingresar con saldo fuera de la excepción de varias noches.</li>
+              <li>Ningún rol puede borrar una reserva con pagos ni cancelarla sin gestionar el dinero recibido.</li>
+            </ul>
+          </div>
+        }
+
         @case ('horarios') {
           <h3>Horarios y preparación</h3>
           <div class="grid">
@@ -29,37 +158,6 @@
             <div class="fld"><label>Tiempo de preparación (min)</label><p-inputNumber [(ngModel)]="cfg.horarios.preparacionMin" [min]="0" styleClass="w-full" /></div>
             <div class="fld"><label>Margen entre reservas (min)</label><p-inputNumber [(ngModel)]="cfg.horarios.margenMin" [min]="0" styleClass="w-full" /></div>
           </div>
-          <p class="muted small">El tiempo de preparación se incluirá en el cálculo de ocupación al conectar la disponibilidad real.</p>
-        }
-
-        @case ('tentativas') {
-          <h3>Tentativas y vencimientos</h3>
-          <div class="grid">
-            <div class="fld"><label>Vigencia de la tentativa (horas)</label><p-inputNumber [(ngModel)]="cfg.tentativas.vigenciaHoras" [min]="1" styleClass="w-full" /></div>
-            <div class="fld"><label>Recordatorio antes de vencer (horas)</label><p-inputNumber [(ngModel)]="cfg.tentativas.recordarHoras" [min]="0" styleClass="w-full" /></div>
-          </div>
-          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.tentativas.autoVencer" /> Vencer tentativas automáticamente al cumplirse el plazo</label>
-        }
-
-        @case ('pagos') {
-          <h3>Adelantos y pagos</h3>
-          <div class="grid">
-            <div class="fld"><label>Adelanto requerido (%)</label><p-inputNumber [(ngModel)]="cfg.pagos.adelantoPct" [min]="0" [max]="100" styleClass="w-full" /></div>
-            <div class="fld"><label>Plazo para pagar (horas)</label><p-inputNumber [(ngModel)]="cfg.pagos.plazoPagoHoras" [min]="0" styleClass="w-full" /></div>
-            <div class="fld"><label>Medios de pago permitidos</label><p-multiSelect [options]="medioOpts" optionLabel="label" optionValue="value" [(ngModel)]="cfg.pagos.mediosPermitidos" styleClass="w-full" /></div>
-          </div>
-          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.pagos.permitirParcial" /> Permitir pagos parciales</label>
-        }
-
-        @case ('cancelacion') {
-          <h3>Cancelaciones y no presentación</h3>
-          <div class="grid">
-            <div class="fld"><label>Penalidad por cancelación (%)</label><p-inputNumber [(ngModel)]="cfg.cancelacion.penalidadPct" [min]="0" [max]="100" styleClass="w-full" /></div>
-            <div class="fld"><label>Ventana sin penalidad (horas antes)</label><p-inputNumber [(ngModel)]="cfg.cancelacion.ventanaSinPenalidadHoras" [min]="0" styleClass="w-full" /></div>
-            <div class="fld"><label>Penalidad por no presentación (%)</label><p-inputNumber [(ngModel)]="cfg.cancelacion.noShowPenalidadPct" [min]="0" [max]="100" styleClass="w-full" /></div>
-          </div>
-          <div class="fld"><label>Texto de condiciones de cancelación (para el cliente)</label><textarea rows="2" [(ngModel)]="cfg.cancelacion.textoCancelacion" class="ta"></textarea></div>
-          <div class="fld"><label>Texto de no presentación</label><textarea rows="2" [(ngModel)]="cfg.cancelacion.textoNoShow" class="ta"></textarea></div>
         }
 
         @case ('promociones') {

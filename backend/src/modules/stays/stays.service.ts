@@ -22,6 +22,8 @@ import { frigobarReviewService } from '../frigobar-review/frigobar-review.servic
 import { customRateBlockService } from '../custom-rate-block/custom-rate-block.service';
 import { staysRepository, type StayWithRelations } from './stays.repository';
 import { waEvents } from '../whatsapp/events/wa-events.service';
+import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
+import { reservationsConfigService } from '../reservations-config/reservations-config.service';
 import type { CancelCheckInDto, CancelRenewalDto, ChangeRoomDto, CheckInDto, CheckOutDto, RevertCheckOutDto, PayStayDto, RenewDto, UpdateStayDetailsDto } from './stays.schema';
 
 const SORTABLE = ['checkInAt', 'plannedCheckoutAt', 'status'] as const;
@@ -316,6 +318,8 @@ export const staysService = {
     const opsCfg = await operationsConfigService.get(scope);
     const marginMin = opsCfg.reservaMarginMin ?? 60;
     if (marginMin > 0) {
+      // Tentativa (sin abono): por Políticas de reservas no garantiza la habitación → no bloquea.
+      const tentativeBlocks = (await reservationsConfigService.getForBranch(branchId)).tentativas.bloqueaDisponibilidad;
       const now = new Date();
       const upperBound = new Date(now.getTime() + marginMin * 60_000); // reserva dentro del margen
       const graceLower = new Date(now.getTime() - 6 * 60 * 60_000); // ignora no-shows de más de 6 h
@@ -328,6 +332,7 @@ export const staysService = {
           ...(dto.reservationId ? { id: { not: dto.reservationId } } : {}),
           // Exime solo las reservas del MISMO huésped; las sin huésped (guestId null) sí bloquean.
           ...(guestId ? { OR: [{ guestId: null }, { guestId: { not: guestId } }] } : {}),
+          ...(tentativeBlocks ? {} : { NOT: { status: 'PENDING', paymentStatus: 'SIN_PAGO' } }),
         },
         orderBy: { expectedCheckInAt: 'asc' },
         include: { guest: { select: { firstName: true, lastName: true } } },
@@ -424,19 +429,25 @@ export const staysService = {
     // caja (todas las agregaciones del turno filtran por cashSessionId), pero el folio lo cuenta como
     // "ya pagado" de la habitación. La venta nace sin turno; si el prepago no cubre todo, el saldo se
     // cobra luego por el flujo normal y se atribuye al turno donde se recaude.
+    // R1-A (2026-12): el prepago se acredita UNA sola vez en total (disponible = pagado − ya acreditado a
+    // otras habitaciones de la misma reserva) y la venta RESERVA cubre SOLO la parte prepagada de la
+    // tarifa; el saldo lo cobra recepción en la venta del check-in (sin duplicar la tarifa).
+    let reservationCreditApplied = 0;
     if (dto.reservationId) {
       const resv = await prisma.reservation.findUnique({ where: { id: dto.reservationId }, select: { paid: true, code: true } });
-      const prepaid = round2(Number(resv?.paid ?? 0));
+      const alreadyApplied = await reservationsRepository.appliedPrepaid(dto.reservationId);
+      const prepaid = round2(Math.max(0, Number(resv?.paid ?? 0) - alreadyApplied));
       if (prepaid > 0) {
         const existingSale = await prisma.sale.findFirst({ where: { stayId: created.id, status: { not: 'CANCELLED' } } });
         const price = round2(Number(created.priceAgreed));
         const applied = round2(Math.min(prepaid, price));
         if (!existingSale && applied > 0) {
+          reservationCreditApplied = applied;
           await prisma.sale.create({
             data: {
-              branchId, stayId: created.id, cashSessionId: null, total: price,
-              status: applied >= price - 0.001 ? 'PAID' : 'OPEN', createdByUserId: scope.userId,
-              items: { create: [{ description: `Tarifa: ${rate?.label ?? 'Hospedaje'}`, quantity: 1, unitPrice: price, subtotal: price }] },
+              branchId, stayId: created.id, cashSessionId: null, total: applied,
+              status: 'PAID', createdByUserId: scope.userId,
+              items: { create: [{ description: `Tarifa: ${rate?.label ?? 'Hospedaje'} · prepago de reserva`, quantity: 1, unitPrice: applied, subtotal: applied }] },
               payments: { create: [{ branchId, method: 'RESERVA', amount: applied, reference: `Prepago reserva ${resv?.code ?? dto.reservationId.slice(0, 6)}`, cashSessionId: null, createdByUserId: scope.userId }] },
             },
           });
@@ -480,7 +491,7 @@ export const staysService = {
     }
     // WhatsApp: bienvenida al huésped + nuevo alquiler (se arman ~60 s después, con pago/vuelto/WiFi).
     waEvents.checkIn({ branchId: created.branchId, stayId: created.id, userId: scope.userId });
-    return serialize(created);
+    return { ...serialize(created), reservationCreditApplied };
   },
 
   /** Pendiente de pago de una estancia: recargos (balanceDue) + ventas OPEN no pagadas. */
@@ -754,7 +765,7 @@ export const staysService = {
     const uname = (uid?: string | null): string => (uid ? users.find((u) => u.id === uid)?.name ?? '—' : '—');
 
     const isRoomLine = (desc: string): boolean => /^tarifa[:\s]/i.test(desc) || /pernocta|renovaci|tiempo extra|extensi/i.test(desc);
-    const METHOD: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta', TRANSFER: 'Transferencia', YAPE: 'Yape', PLIN: 'Plin', WALLET: 'Billetera', RESERVA: 'Prepago de reserva' };
+    const METHOD: Record<string, string> = PAYMENT_METHOD_LABELS;
 
     // Movimientos (ledger), productos y servicios/penalidades.
     // TIPO del folio: SERVICIO/PENALIDAD por la clasificación persistida (conceptKind), nunca PRODUCTO

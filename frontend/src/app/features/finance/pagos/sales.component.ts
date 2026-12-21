@@ -27,6 +27,7 @@ const METHODS: { label: string; value: PaymentMethod }[] = [
   { label: 'Transferencia', value: 'TRANSFER' },
   { label: 'Yape', value: 'YAPE' },
   { label: 'Plin', value: 'PLIN' },
+  { label: 'Otros', value: 'OTHER' },
 ];
 
 interface Line extends SaleItemInput {

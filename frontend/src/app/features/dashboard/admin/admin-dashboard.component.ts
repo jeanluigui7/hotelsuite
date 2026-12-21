@@ -280,6 +280,6 @@ export class AdminDashboardComponent implements OnInit {
   }
 
   virtuales(m: Record<string, number>): number {
-    return Math.round(((m['YAPE'] ?? 0) + (m['PLIN'] ?? 0) + (m['WALLET'] ?? 0) + (m['CARD'] ?? 0) + (m['TRANSFER'] ?? 0)) * 100) / 100;
+    return Math.round(((m['YAPE'] ?? 0) + (m['PLIN'] ?? 0) + (m['WALLET'] ?? 0) + (m['OTHER'] ?? 0) + (m['CARD'] ?? 0) + (m['TRANSFER'] ?? 0)) * 100) / 100;
   }
 }

@@ -1,4 +1,4 @@
-export type PaymentMethod = 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'WALLET' | 'VUELTO';
+export type PaymentMethod = 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'OTHER' | 'WALLET' | 'VUELTO';
 
 export interface CashSession {
   id: string;
@@ -62,7 +62,7 @@ export interface MovementInput {
   type: 'IN' | 'OUT';
   amount: number;
   concept: string;
-  method?: 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'WALLET';
+  method?: 'CASH' | 'CARD' | 'TRANSFER' | 'YAPE' | 'PLIN' | 'OTHER' | 'WALLET';
   reference?: string;
   note?: string;
   category?: 'MOVEMENT' | 'EXTRAORDINARY';

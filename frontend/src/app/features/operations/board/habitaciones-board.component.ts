@@ -1270,7 +1270,7 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   readonly savingRenovar = signal(false);
   readonly renovarPayMethods = [
     { label: 'Efectivo', value: 'CASH' }, { label: 'Tarjeta', value: 'CARD' },
-    { label: 'Transferencia', value: 'TRANSFER' }, { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' },
+    { label: 'Transferencia', value: 'TRANSFER' }, { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Otros', value: 'OTHER' },
   ];
   // Carga inicial de dotación tras crear habitación
   dotacionVisible = false;
@@ -2279,7 +2279,7 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   // Cobro MIXTO: una o varias líneas de pago (mismo patrón que la renovación).
   payLines: { method: string; amount: number | null; received: number | null; reference: string }[] = [];
   readonly payMethods = [
-    { label: 'Efectivo', value: 'CASH' }, { label: 'Tarjeta', value: 'CARD' }, { label: 'Transferencia', value: 'TRANSFER' }, { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' },
+    { label: 'Efectivo', value: 'CASH' }, { label: 'Tarjeta', value: 'CARD' }, { label: 'Transferencia', value: 'TRANSFER' }, { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Otros', value: 'OTHER' },
   ];
   payPaidNow(): number { return Math.round(this.payLines.reduce((a, p) => a + (p.amount || 0), 0) * 100) / 100; }
   /** Vuelto a entregar en efectivo (con cuánto paga − monto) sobre los pagos en efectivo. */

@@ -29,7 +29,8 @@ const METHOD_LABEL: Record<string, string> = {
   TRANSFER: 'Transferencia',
   YAPE: 'Yape',
   PLIN: 'Plin',
-  WALLET: 'Billetera',
+  OTHER: 'Otros',
+  WALLET: 'Yape/Plin (hasta ago-2026)',
   MIXTO: 'Mixto',
   PENDIENTE: 'Pendiente',
 };
@@ -542,6 +543,7 @@ export class CashComponent implements OnInit {
     { label: 'Yape', value: 'YAPE' },
     { label: 'Plin', value: 'PLIN' },
     { label: 'Tarjeta', value: 'CARD' },
+    { label: 'Otros', value: 'OTHER' },
   ];
   filteredMovements(): CashDetailMovement[] {
     const all = this.detail()?.movements ?? [];
@@ -721,6 +723,7 @@ export class CashComponent implements OnInit {
     { label: 'Yape', value: 'YAPE' },
     { label: 'Plin', value: 'PLIN' },
     { label: 'Tarjeta', value: 'CARD' },
+    { label: 'Otros', value: 'OTHER' },
   ];
   readonly movTypeOpts = [
     { label: 'Ingreso', value: 'IN' },
@@ -785,9 +788,12 @@ export class CashComponent implements OnInit {
     }
     lines.push('');
     lines.push([esc('Efectivo'), esc(d.methodBar.byMethod['CASH'] ?? 0)].join(','));
-    lines.push([esc('Yape'), esc(d.methodBar.byMethod['WALLET'] ?? 0)].join(','));
-    lines.push([esc('Plin'), esc(d.methodBar.byMethod['TRANSFER'] ?? 0)].join(','));
+    lines.push([esc('Yape'), esc(d.methodBar.byMethod['YAPE'] ?? 0)].join(','));
+    lines.push([esc('Plin'), esc(d.methodBar.byMethod['PLIN'] ?? 0)].join(','));
     lines.push([esc('Tarjeta'), esc(d.methodBar.byMethod['CARD'] ?? 0)].join(','));
+    lines.push([esc('Transferencia'), esc(d.methodBar.byMethod['TRANSFER'] ?? 0)].join(','));
+    lines.push([esc('Otros'), esc(d.methodBar.byMethod['OTHER'] ?? 0)].join(','));
+    if (d.methodBar.byMethod['WALLET']) lines.push([esc('Yape/Plin (hasta ago-2026)'), esc(d.methodBar.byMethod['WALLET'])].join(','));
     lines.push([esc('Total'), esc(d.methodBar.total)].join(','));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

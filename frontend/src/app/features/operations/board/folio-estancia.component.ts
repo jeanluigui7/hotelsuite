@@ -560,7 +560,7 @@ export class FolioEstanciaComponent implements OnDestroy {
   cobroLines: { method: string; amount: number | null; reference: string }[] = [];
   readonly payMethods = [
     { label: 'Efectivo', value: 'CASH' }, { label: 'Tarjeta', value: 'CARD' }, { label: 'Transferencia', value: 'TRANSFER' },
-    { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Billetera', value: 'WALLET' },
+    { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Otros', value: 'OTHER' },
   ];
   cobroPaidNow(): number { return Math.round(this.cobroLines.reduce((a, p) => a + (p.amount || 0), 0) * 100) / 100; }
   addCobro(): void { this.cobroLines.push({ method: 'CASH', amount: null, reference: '' }); }
@@ -573,7 +573,7 @@ export class FolioEstanciaComponent implements OnDestroy {
     const payments = this.cobroLines.filter((p) => (p.amount || 0) > 0).map((p) => ({ method: p.method, amount: p.amount as number, reference: p.reference?.trim() || undefined }));
     if (!payments.length) { this.toast.add({ severity: 'warn', summary: 'Falta el pago', detail: 'Ingresa al menos un método con monto.' }); return; }
     // Pago virtual (no efectivo): el código de verificación es OBLIGATORIO.
-    if (payments.some((p) => p.method !== 'CASH' && !p.reference)) { this.toast.add({ severity: 'warn', summary: 'Falta código de verificación', detail: 'Los pagos con Yape, Plin, Transferencia, Tarjeta o Billetera requieren el código de operación.' }); return; }
+    if (payments.some((p) => p.method !== 'CASH' && !p.reference)) { this.toast.add({ severity: 'warn', summary: 'Falta código de verificación', detail: 'Los pagos con Yape, Plin, Transferencia, Tarjeta u Otros requieren el código de operación.' }); return; }
     const amount = this.cobroPaidNow();
     this.busy.set(true);
     this.http.post<ApiResponse<unknown>>(`${this.api}/stays/${this.stayId}/pay`, { payments }).subscribe({

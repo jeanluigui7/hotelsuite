@@ -3,12 +3,13 @@ import type { RequestScope } from '../../shared/context';
 import { requireActiveBranch } from '../../shared/scope';
 import { prisma } from '../../config/prisma';
 import { recordActivity } from '../activity-log/activity.emitter';
+import { SELECTABLE_PAYMENT_METHODS } from '../../shared/payments';
 
 /**
- * Configuración del módulo Reservas por sucursal (una sola pantalla: /settings/reservas).
- * Se persiste como un único Setting JSON (clave `reservas.config`), siguiendo el patrón de
- * `operations-config` (campo `pos`). La ETAPA 4B la usa para sembrar los defaults de política,
- * plazos y adelanto al crear una reserva (congelándolos en la reserva).
+ * Políticas de reservas por sucursal (pantalla Configuración › Políticas de reservas).
+ * Se persiste como un único Setting JSON (clave `reservas.config`). Todas las reglas comerciales del
+ * módulo (adelantos, tentativas, tolerancia, condiciones de ingreso, contacto, notificaciones) salen
+ * de aquí; el código no fija porcentajes ni plazos.
  */
 const KEY = 'reservas.config';
 
@@ -35,47 +36,124 @@ const policySchema = z.object({
   reglas: z.string(),
 });
 
-export const reservasConfigSchema = z.object({
-  horarios: z.object({
-    checkinHora: z.string(),
-    checkoutHora: z.string(),
-    preparacionMin: z.coerce.number().int().min(0),
-    margenMin: z.coerce.number().int().min(0),
-  }),
-  tentativas: z.object({
-    vigenciaHoras: z.coerce.number().min(0),
-    recordarHoras: z.coerce.number().min(0),
-    autoVencer: z.boolean(),
-  }),
-  pagos: z.object({
-    adelantoPct: z.coerce.number().min(0).max(100),
-    plazoPagoHoras: z.coerce.number().min(0),
-    permitirParcial: z.boolean(),
-    mediosPermitidos: z.array(z.string()),
-  }),
-  cancelacion: z.object({
-    textoCancelacion: z.string(),
-    penalidadPct: z.coerce.number().min(0).max(100),
-    ventanaSinPenalidadHoras: z.coerce.number().min(0),
-    noShowPenalidadPct: z.coerce.number().min(0).max(100),
-    textoNoShow: z.string(),
-  }),
-  documentos: z.object({
-    mostrarLogo: z.boolean(),
-    formatoDefecto: z.enum(['A4', 'TICKET']),
-    textoLegal: z.string(),
-    pie: z.string(),
-  }),
-  promociones: z.array(promoSchema),
-  politicas: z.array(policySchema),
-});
+const pct = z.coerce.number().min(0).max(100);
+
+export const reservasConfigSchema = z
+  .object({
+    horarios: z.object({
+      checkinHora: z.string(),
+      checkoutHora: z.string(),
+      preparacionMin: z.coerce.number().int().min(0),
+      margenMin: z.coerce.number().int().min(0),
+    }),
+    /** Adelantos y confirmación. */
+    adelantos: z.object({
+      minimoPct: pct, // mínimo para CONFIRMAR la reserva
+      optimoPct: pct, // lo que recepción debe solicitar preferentemente
+      permitirPersonalizado: z.boolean(),
+      permitirPagoTotal: z.boolean(),
+      notaInterna: z.string().max(400),
+    }),
+    /** Gestión de tentativas (reserva SIN abono): sin vencimiento obligatorio. */
+    tentativas: z.object({
+      bloqueaDisponibilidad: z.boolean(),
+      mostrarTiempoTranscurrido: z.boolean(),
+      requiereMotivoAlQuitar: z.boolean(),
+      // Legado (ETAPA 4): ya no se usan para vencer tentativas; se conservan por compatibilidad.
+      vigenciaHoras: z.coerce.number().min(0),
+      recordarHoras: z.coerce.number().min(0),
+      autoVencer: z.boolean(),
+    }),
+    /** Tolerancia de llegada: se acuerda por reserva; nunca libera sola una habitación confirmada. */
+    tolerancia: z.object({
+      porDefectoMin: z.coerce.number().int().min(0),
+      acordarPorReserva: z.boolean(),
+    }),
+    /** Condiciones de ingreso: modalidades que exigen el pago completo antes del check-in. */
+    ingreso: z.object({
+      exigirPagoTotalHoras: z.boolean(),
+      exigirPagoTotalPersonalizada: z.boolean(),
+      exigirPagoTotalUnaNoche: z.boolean(),
+    }),
+    /** Excepción para estadías de varias noches (única que admite ingreso con saldo). */
+    variasNoches: z.object({
+      permitirSaldo: z.boolean(),
+      nochesMinimas: z.coerce.number().int().min(2),
+      minimoPagadoPct: pct, // % del total que debe estar pagado al ingresar
+    }),
+    pagos: z.object({
+      adelantoPct: pct, // legado: reemplazado por adelantos.minimoPct
+      plazoPagoHoras: z.coerce.number().min(0),
+      permitirParcial: z.boolean(),
+      mediosPermitidos: z.array(z.string()),
+    }),
+    /** Cancelaciones y No show (sin porcentajes fijos por ahora). */
+    cancelacion: z.object({
+      textoCancelacion: z.string(),
+      penalidadPct: pct,
+      ventanaSinPenalidadHoras: z.coerce.number().min(0),
+      noShowPenalidadPct: pct,
+      textoNoShow: z.string(),
+      requiereMotivo: z.boolean(),
+    }),
+    /** Devoluciones y reprogramaciones: alternativas habilitadas al quitar una reserva con pagos. */
+    devoluciones: z.object({
+      permitirTotal: z.boolean(),
+      permitirParcial: z.boolean(),
+      permitirSinDevolucion: z.boolean(),
+      permitirReprogramacion: z.boolean(),
+      reprogramacionRequiereAceptacion: z.boolean(),
+    }),
+    /** Requisitos de contacto: WhatsApp del responsable según el estado de pago. */
+    contacto: z.object({
+      whatsappTentativa: z.boolean(),
+      whatsappAbonoInsuficiente: z.boolean(),
+      whatsappPagoParcial: z.boolean(),
+      whatsappPagoTotal: z.boolean(),
+    }),
+    /** Notificaciones por WhatsApp (reutiliza la integración existente). */
+    notificaciones: z.object({
+      confirmacion: z.boolean(),
+      cancelacion: z.boolean(),
+      recordatorio: z.boolean(),
+      retraso: z.boolean(),
+      pagoPendiente: z.boolean(),
+      reprogramacion: z.boolean(),
+    }),
+    documentos: z.object({
+      mostrarLogo: z.boolean(),
+      formatoDefecto: z.enum(['A4', 'TICKET']),
+      textoLegal: z.string(),
+      pie: z.string(),
+    }),
+    promociones: z.array(promoSchema),
+    politicas: z.array(policySchema),
+  })
+  .superRefine((c, ctx) => {
+    if (c.adelantos.optimoPct < c.adelantos.minimoPct) {
+      ctx.addIssue({ code: 'custom', path: ['adelantos', 'optimoPct'], message: 'El adelanto óptimo no puede ser menor que el mínimo.' });
+    }
+  });
 export type ReservasConfigDto = z.infer<typeof reservasConfigSchema>;
 
 export const DEFAULT_RESERVAS_CONFIG: ReservasConfigDto = {
   horarios: { checkinHora: '14:00', checkoutHora: '12:00', preparacionMin: 60, margenMin: 0 },
-  tentativas: { vigenciaHoras: 24, recordarHoras: 3, autoVencer: false },
-  pagos: { adelantoPct: 0, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: ['CASH', 'CARD', 'TRANSFER'] },
-  cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 24, noShowPenalidadPct: 0, textoNoShow: '' },
+  adelantos: {
+    minimoPct: 35,
+    optimoPct: 50,
+    permitirPersonalizado: true,
+    permitirPagoTotal: true,
+    notaInterna: 'Solicitar preferentemente un adelanto del 50%. Se permite confirmar la reserva con un adelanto mínimo del 35%.',
+  },
+  tentativas: { bloqueaDisponibilidad: false, mostrarTiempoTranscurrido: true, requiereMotivoAlQuitar: true, vigenciaHoras: 0, recordarHoras: 0, autoVencer: false },
+  tolerancia: { porDefectoMin: 0, acordarPorReserva: true },
+  ingreso: { exigirPagoTotalHoras: true, exigirPagoTotalPersonalizada: true, exigirPagoTotalUnaNoche: true },
+  variasNoches: { permitirSaldo: true, nochesMinimas: 2, minimoPagadoPct: 35 },
+  pagos: { adelantoPct: 35, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: [...SELECTABLE_PAYMENT_METHODS] },
+  cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
+  devoluciones: { permitirTotal: true, permitirParcial: true, permitirSinDevolucion: true, permitirReprogramacion: true, reprogramacionRequiereAceptacion: true },
+  contacto: { whatsappTentativa: true, whatsappAbonoInsuficiente: true, whatsappPagoParcial: true, whatsappPagoTotal: false },
+  notificaciones: { confirmacion: true, cancelacion: true, recordatorio: true, retraso: true, pagoPendiente: true, reprogramacion: true },
   documentos: { mostrarLogo: true, formatoDefecto: 'A4', textoLegal: '', pie: '' },
   promociones: [],
   politicas: [],
@@ -86,27 +164,33 @@ async function read(branchId: string): Promise<string | null> {
   return s?.value ?? null;
 }
 
-/** Mezcla la config guardada sobre los defaults (tolerante a claves nuevas agregadas luego). */
+/**
+ * Secciones de la config guardada ANTES de las Políticas (2026-12): se completan con los defaults
+ * nuevos, pero la tentativa ya no vence por plazo (decisión 2026-12-20) aunque la config vieja lo dijera.
+ */
 function mergeWithDefaults(raw: string | null): ReservasConfigDto {
-  if (!raw) return DEFAULT_RESERVAS_CONFIG;
+  const d = DEFAULT_RESERVAS_CONFIG;
+  if (!raw) return d;
   try {
-    const parsed = reservasConfigSchema.safeParse(JSON.parse(raw));
-    if (parsed.success) return parsed.data;
-    // Guardado parcial o de una versión previa: completar con defaults por sección.
-    const obj = JSON.parse(raw) as Partial<ReservasConfigDto>;
-    const d = DEFAULT_RESERVAS_CONFIG;
-    return {
-      horarios: { ...d.horarios, ...(obj.horarios ?? {}) },
-      tentativas: { ...d.tentativas, ...(obj.tentativas ?? {}) },
-      pagos: { ...d.pagos, ...(obj.pagos ?? {}) },
-      cancelacion: { ...d.cancelacion, ...(obj.cancelacion ?? {}) },
-      documentos: { ...d.documentos, ...(obj.documentos ?? {}) },
-      promociones: Array.isArray(obj.promociones) ? obj.promociones : d.promociones,
-      politicas: Array.isArray(obj.politicas) ? obj.politicas : d.politicas,
-    };
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    const merged: Record<string, unknown> = {};
+    for (const [k, def] of Object.entries(d)) {
+      const v = obj[k];
+      if (Array.isArray(def)) merged[k] = Array.isArray(v) ? v : def;
+      else merged[k] = { ...(def as object), ...(v && typeof v === 'object' && !Array.isArray(v) ? (v as object) : {}) };
+    }
+    const parsed = reservasConfigSchema.safeParse(merged);
+    const cfg = parsed.success ? parsed.data : d;
+    cfg.tentativas = { ...cfg.tentativas, autoVencer: false, vigenciaHoras: 0 };
+    return cfg;
   } catch {
-    return DEFAULT_RESERVAS_CONFIG;
+    return d;
   }
+}
+
+/** Importe que corresponde a un % del total (2 decimales). */
+export function pctOf(total: number, p: number): number {
+  return Math.round(total * p) / 100;
 }
 
 export const reservationsConfigService = {
@@ -115,24 +199,26 @@ export const reservationsConfigService = {
     return mergeWithDefaults(await read(branchId));
   },
 
-  /** Lectura interna por branchId (para sembrar defaults al crear una reserva — ETAPA 4B). */
+  /** Lectura interna por branchId (reservas, check-in). */
   async getForBranch(branchId: string): Promise<ReservasConfigDto> {
     return mergeWithDefaults(await read(branchId));
   },
 
   async update(scope: RequestScope, dto: ReservasConfigDto): Promise<ReservasConfigDto> {
     const branchId = requireActiveBranch(scope);
-    const value = JSON.stringify(dto);
+    // La tentativa no vence por plazo: se descartan valores heredados.
+    const clean: ReservasConfigDto = { ...dto, tentativas: { ...dto.tentativas, autoVencer: false, vigenciaHoras: 0 }, pagos: { ...dto.pagos, adelantoPct: dto.adelantos.minimoPct } };
+    const value = JSON.stringify(clean);
     await prisma.setting.upsert({
       where: { branchId_key: { branchId, key: KEY } },
       update: { value },
       create: { branchId, key: KEY, value },
     });
     void recordActivity(scope, {
-      activity: 'SETTINGS_UPDATE', area: 'RESERVAS', reference: 'Configuración de Reservas',
-      detail: `Config de reservas actualizada · ${dto.politicas.length} política(s), ${dto.promociones.length} promo(s)`,
-      meta: { key: KEY, policies: dto.politicas.length, promos: dto.promociones.length },
+      activity: 'SETTINGS_UPDATE', area: 'RESERVAS', reference: 'Políticas de reservas',
+      detail: `Políticas de reservas actualizadas · adelanto mínimo ${clean.adelantos.minimoPct}% · óptimo ${clean.adelantos.optimoPct}%`,
+      meta: { key: KEY, minimoPct: clean.adelantos.minimoPct, optimoPct: clean.adelantos.optimoPct, policies: clean.politicas.length },
     });
-    return dto;
+    return clean;
   },
 };

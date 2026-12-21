@@ -536,7 +536,7 @@ export class InventarioRecepcionComponent implements OnInit {
   ];
   readonly vnrMethodOpts = [
     { label: 'Efectivo', value: 'CASH' }, { label: 'Tarjeta', value: 'CARD' }, { label: 'Transferencia', value: 'TRANSFER' },
-    { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Billetera', value: 'WALLET' },
+    { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Otros', value: 'OTHER' },
   ];
   // Detalle interactivo de ajustes
   adjDetailVisible = false;

@@ -19,6 +19,7 @@ import { CheckInDialogComponent } from '../habitaciones/check-in-dialog.componen
 import { ReservasDocumentoComponent } from './reservas-documento.component';
 import { ReservasStore } from './reservas-store.service';
 import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
+import { PAYMENT_METHOD_OPTIONS, paymentMethodLabel, paymentRequiresReference } from '../../../shared/payment-methods';
 import {
   ASIGNACION_META,
   MODALIDAD_LABEL,
@@ -26,6 +27,9 @@ import {
   PAGO_ESTADO_META,
   RESERVA_ESTADO_META,
   habitacionesResumen,
+  pagoEstadoOf,
+  pctOf,
+  type PagoEstado,
   type Reserva,
   type ReservaDocumento,
 } from './reservas.model';
@@ -95,12 +99,26 @@ export class ReservasDetalleComponent implements OnInit {
   docVersion: number | null = null;
   saving = signal(false);
 
-  readonly payMethods = [
-    { label: 'Efectivo', value: 'CASH' },
-    { label: 'Tarjeta', value: 'CARD' },
-    { label: 'Transferencia', value: 'TRANSFER' },
-    { label: 'Billetera', value: 'WALLET' },
-  ];
+  readonly payMethods = PAYMENT_METHOD_OPTIONS;
+  readonly methodLabel = paymentMethodLabel;
+  pagoModo: 'MINIMO' | 'OPTIMO' | 'PCT' | 'IMPORTE' | 'TOTAL' = 'OPTIMO';
+  pagoPct: number | null = null;
+
+  /** Tiempo transcurrido desde la entrada programada (tentativas): "2 h 15 min", o null si aún no llega. */
+  transcurridoDesdeEntrada(r: Reserva): string | null {
+    const ms = Date.now() - new Date(r.entradaAt).getTime();
+    if (ms <= 0) return null;
+    const min = Math.floor(ms / 60000);
+    const d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60), m = min % 60;
+    return [d ? `${d} d` : '', h ? `${h} h` : '', !d && m ? `${m} min` : ''].filter(Boolean).join(' ') || 'menos de 1 min';
+  }
+  /** ¿Se puede confirmar? Solo si el abono alcanza el adelanto mínimo (Políticas). */
+  puedeConfirmar(r: Reserva): boolean {
+    return r.estadoPago === 'PARCIAL' || r.estadoPago === 'PAGADO';
+  }
+  tienePagos(r: Reserva): boolean {
+    return (r.pagado ?? 0) > 0.009;
+  }
 
   ngOnInit(): void {
     this.id = this.route.snapshot.paramMap.get('id') ?? '';
@@ -173,10 +191,11 @@ export class ReservasDetalleComponent implements OnInit {
     const r = this.reserva();
     if (!r) return [];
     const items: MenuItem[] = [];
-    if (r.estadoReserva === 'TENTATIVA') items.push({ label: 'Confirmar tentativa', icon: 'pi pi-check-circle', command: () => this.confirmar() });
+    if (r.estadoReserva === 'TENTATIVA' && r.origin === 'DEMO') items.push({ label: 'Confirmar tentativa', icon: 'pi pi-check-circle', command: () => this.confirmar() });
+    if (r.estadoReserva === 'TENTATIVA' && r.origin !== 'DEMO' && this.puedeConfirmar(r)) items.push({ label: 'Confirmar reserva', icon: 'pi pi-check-circle', command: () => this.confirmar() });
     if (r.estadoReserva === 'TENTATIVA' || r.estadoReserva === 'CONFIRMADA') {
       items.push({ label: 'Cancelar reserva', icon: 'pi pi-times-circle', command: () => this.openCancel() });
-      items.push({ label: 'Registrar no presentación', icon: 'pi pi-user-minus', command: () => this.noShow() });
+      if (r.estadoReserva === 'CONFIRMADA') items.push({ label: 'Registrar no presentación', icon: 'pi pi-user-minus', command: () => this.noShow() });
     }
     return items;
   }
@@ -201,6 +220,10 @@ export class ReservasDetalleComponent implements OnInit {
   noShow(): void {
     const r = this.reserva();
     if (!r) return;
+    if (r.origin !== 'DEMO' && this.tienePagos(r)) {
+      this.messages.add({ severity: 'warn', summary: 'Tiene pagos registrados', detail: 'Antes de registrar la no presentación debes gestionar el dinero recibido. Esa gestión aún no está disponible; la reserva se mantiene.', life: 8000 });
+      return;
+    }
     if (r.origin === 'DEMO') {
       this.store.setEstadoDemo(r.id, 'NO_SHOW');
       this.refresh();
@@ -215,9 +238,34 @@ export class ReservasDetalleComponent implements OnInit {
 
   // ── Pago ──
   openPago(): void {
+    const r = this.reserva();
+    if (r && r.origin !== 'DEMO' && !(r.total && r.total > 0)) {
+      this.messages.add({ severity: 'warn', summary: 'Falta el precio', detail: 'Indica el precio de la reserva (Modificar) antes de registrar un pago.' });
+      return;
+    }
     this.pagoForm = { importe: 0, medio: 'CASH', destino: '', fecha: this.nowLocal(), operacion: '', observacion: '' };
+    this.pagoPct = null;
+    this.setPagoModo(this.adelantoFalta('optimo') > 0 ? 'OPTIMO' : 'TOTAL');
     this.pagoDialog = true;
   }
+  private get totalR(): number { return this.reserva()?.total ?? 0; }
+  private get pagadoR(): number { return this.reserva()?.pagado ?? 0; }
+  get minPct(): number { return this.reserva()?.adelanto?.minimoPct ?? 0; }
+  get optPct(): number { return this.reserva()?.adelanto?.optimoPct ?? 0; }
+  /** Falta para llegar al mínimo/óptimo/un % (descontando lo ya abonado). */
+  adelantoFalta(k: 'minimo' | 'optimo' | number): number {
+    const pct = k === 'minimo' ? this.minPct : k === 'optimo' ? this.optPct : k;
+    return Math.max(0, Math.round((pctOf(this.totalR, pct) - this.pagadoR) * 100) / 100);
+  }
+  setPagoModo(m: 'MINIMO' | 'OPTIMO' | 'PCT' | 'IMPORTE' | 'TOTAL'): void {
+    this.pagoModo = m;
+    if (m === 'MINIMO') this.pagoForm.importe = this.adelantoFalta('minimo');
+    else if (m === 'OPTIMO') this.pagoForm.importe = this.adelantoFalta('optimo');
+    else if (m === 'TOTAL') this.pagoForm.importe = Math.max(0, Math.round((this.totalR - this.pagadoR) * 100) / 100);
+    else if (m === 'PCT') this.pagoForm.importe = this.pagoPct != null ? this.adelantoFalta(this.pagoPct) : 0;
+  }
+  onPagoPct(): void { if (this.pagoModo === 'PCT') this.setPagoModo('PCT'); }
+  get estadoTrasPago(): PagoEstado { return pagoEstadoOf(this.totalR, this.abonadoResultante, this.minPct); }
   get saldoActual(): number {
     return this.reserva()?.saldo ?? 0;
   }
@@ -236,6 +284,7 @@ export class ReservasDetalleComponent implements OnInit {
     if (!r) return;
     if (this.pagoForm.importe <= 0) { this.messages.add({ severity: 'warn', summary: 'Importe inválido', detail: 'El pago debe ser mayor a 0.' }); return; }
     if (this.excedente > 0) { this.messages.add({ severity: 'warn', summary: 'Sobrepago', detail: `El pago excede el saldo en S/ ${this.excedente.toFixed(2)}. Ajusta el importe.` }); return; }
+    if (paymentRequiresReference(this.pagoForm.medio) && !this.pagoForm.operacion.trim()) { this.messages.add({ severity: 'warn', summary: 'Falta el código de operación', detail: 'Los pagos con Yape, Plin, Transferencia, Tarjeta u Otros requieren el código de operación.' }); return; }
     if (r.origin === 'DEMO') {
       this.store.addPagoDemo(r.id, { id: Math.random().toString(36).slice(2, 10), importe: this.pagoForm.importe, medio: this.pagoForm.medio, destino: this.pagoForm.destino, fecha: new Date(this.pagoForm.fecha).toISOString(), operacion: this.pagoForm.operacion, observacion: this.pagoForm.observacion, tipo: 'RECIBIDO' });
       this.refresh();
@@ -246,7 +295,13 @@ export class ReservasDetalleComponent implements OnInit {
     this.ops
       .reservationAddPayment(r.id, { importe: this.pagoForm.importe, medio: this.pagoForm.medio, destino: this.pagoForm.destino || undefined, operacion: this.pagoForm.operacion || undefined, observacion: this.pagoForm.observacion || undefined, fecha: new Date(this.pagoForm.fecha).toISOString() })
       .subscribe({
-        next: () => { this.pagoDialog = false; this.messages.add({ severity: 'success', summary: 'Pago registrado', detail: 'Abono registrado en la reserva.' }); this.refresh(); },
+        next: (res) => {
+          this.pagoDialog = false;
+          const after = res.data as Reserva | undefined;
+          const confirmed = after && r.estadoReserva === 'TENTATIVA' && after.estadoReserva === 'CONFIRMADA';
+          this.messages.add({ severity: 'success', summary: confirmed ? 'Pago registrado · reserva confirmada' : 'Pago registrado', detail: confirmed ? 'El abono alcanzó el adelanto mínimo.' : 'Abono registrado en la reserva y en caja.' });
+          this.refresh();
+        },
         error: (e: HttpErrorResponse) => this.messages.add({ severity: 'error', summary: 'No se registró', detail: e.error?.error?.message ?? 'No se pudo registrar el pago.' }),
       });
   }
@@ -264,6 +319,8 @@ export class ReservasDetalleComponent implements OnInit {
   confirmCancel(): void {
     const r = this.reserva();
     if (!r) return;
+    if (r.origin !== 'DEMO' && this.tienePagos(r)) return; // bloqueado: falta gestionar el dinero
+    if (r.origin !== 'DEMO' && !this.cancelMotivo.trim()) { this.messages.add({ severity: 'warn', summary: 'Falta el motivo', detail: 'Indica el motivo de la cancelación.' }); return; }
     const habs = this.cancelMode === 'PARCIAL' ? this.cancelHabs : null;
     if (this.cancelMode === 'PARCIAL' && this.cancelHabs.length === 0) { this.messages.add({ severity: 'warn', summary: 'Selecciona habitaciones', detail: 'Marca al menos una habitación a cancelar.' }); return; }
     if (r.origin === 'DEMO') {

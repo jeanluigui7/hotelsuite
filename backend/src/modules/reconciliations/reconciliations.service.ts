@@ -51,7 +51,7 @@ export const unregisteredSaleV2Schema = z.object({
   quantity: z.coerce.number().int().positive(),
   unitPrice: z.coerce.number().positive(),
   classification: z.enum(['COBRADA', 'NO_COBRADA', 'POR_VERIFICAR']),
-  method: z.enum(['CASH', 'CARD', 'TRANSFER', 'YAPE', 'PLIN', 'WALLET']).optional(),
+  method: z.enum(['CASH', 'CARD', 'TRANSFER', 'YAPE', 'PLIN', 'OTHER', 'WALLET']).optional(),
   reference: z.string().max(120).optional().or(z.literal('')), // código de verificación/operación
   roomId: z.string().min(1).optional(),
   stayId: z.string().min(1).optional(),

@@ -13,13 +13,9 @@ import { MessageService } from 'primeng/api';
 import { OperationsApiService } from '../../services/operations-api.service';
 import { ReservasStore } from '../reservas-store.service';
 import type { Anticipo, Reserva } from '../reservas.model';
+import { PAYMENT_METHOD_OPTIONS } from '../../../../shared/payment-methods';
 
-const PAY_METHODS = [
-  { label: 'Efectivo', value: 'CASH' },
-  { label: 'Tarjeta', value: 'CARD' },
-  { label: 'Transferencia', value: 'TRANSFER' },
-  { label: 'Billetera', value: 'WALLET' },
-];
+const PAY_METHODS = PAYMENT_METHOD_OPTIONS;
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 @Component({

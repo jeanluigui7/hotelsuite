@@ -156,3 +156,41 @@
 :host ::ng-deep .w-full {
   width: 100%;
 }
+
+/* Políticas de reservas */
+.nav-group {
+  display: block;
+  margin: 0.6rem 0 0.2rem;
+  padding: 0 0.6rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--p-text-muted-color, #64748b);
+}
+.rules {
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.85rem;
+  border-radius: 8px;
+  background: var(--p-surface-50, #f8fafc);
+  border: 1px solid var(--p-content-border-color, #e2e8f0);
+  font-size: 0.86rem;
+}
+.rules ul { margin: 0.3rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; }
+.rules p { margin: 0; }
+.fixed-rule {
+  display: flex;
+  gap: 0.45rem;
+  align-items: flex-start;
+  margin: 0.75rem 0 0;
+  font-size: 0.84rem;
+  color: #1e3a8a;
+}
+.pend-note {
+  display: flex;
+  gap: 0.45rem;
+  align-items: flex-start;
+  margin: 0.6rem 0;
+  font-size: 0.82rem;
+  color: var(--p-orange-500, #f97316);
+}

@@ -29,7 +29,8 @@ const PAYMENT_LABEL: Record<string, string> = {
   TRANSFER: 'Transferencia',
   YAPE: 'Yape',
   PLIN: 'Plin',
-  WALLET: 'Billetera digital',
+  OTHER: 'Otros',
+  WALLET: 'Yape/Plin',
   VUELTO: 'Saldo de vuelto',
   RESERVA: 'Prepago de reserva',
 };

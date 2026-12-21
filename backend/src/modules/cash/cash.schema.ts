@@ -15,7 +15,7 @@ export const closeCashSchema = z.object({
   pettyCashLeft: z.coerce.number().min(0).optional(),
 });
 
-const methodEnum = z.enum(['CASH', 'CARD', 'TRANSFER', 'YAPE', 'PLIN', 'WALLET']);
+const methodEnum = z.enum(['CASH', 'CARD', 'TRANSFER', 'YAPE', 'PLIN', 'OTHER', 'WALLET']);
 const categoryEnum = z.enum(['MOVEMENT', 'EXTRAORDINARY']);
 
 export const movementSchema = z.object({

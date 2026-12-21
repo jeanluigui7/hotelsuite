@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { HttpClient, type HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
+import { DecimalPipe } from '@angular/common';
 import { ButtonModule } from 'primeng/button';
 import { DialogModule } from 'primeng/dialog';
 import { InputTextModule } from 'primeng/inputtext';
@@ -13,8 +14,12 @@ import { MessageService } from 'primeng/api';
 import { AuthService } from '../../../core/auth/auth.service';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
+import type { ReservasConfigData } from '../../operations/reservas/reservas.model';
+import { PAYMENT_METHOD_OPTIONS } from '../../../shared/payment-methods';
 
-type Section = 'horarios' | 'tentativas' | 'pagos' | 'cancelacion' | 'promociones' | 'politicas' | 'documentos';
+type Section =
+  | 'adelantos' | 'tentativas' | 'tolerancia' | 'ingreso' | 'variasNoches' | 'cancelacion' | 'devoluciones' | 'contacto' | 'notificaciones' | 'permisos'
+  | 'horarios' | 'promociones' | 'politicas' | 'documentos';
 
 interface Promo {
   id: string;
@@ -37,35 +42,47 @@ interface Policy {
   textoCliente: string;
   reglas: string;
 }
-interface ReservasConfig {
-  horarios: { checkinHora: string; checkoutHora: string; preparacionMin: number; margenMin: number };
-  tentativas: { vigenciaHoras: number; recordarHoras: number; autoVencer: boolean };
-  pagos: { adelantoPct: number; plazoPagoHoras: number; permitirParcial: boolean; mediosPermitidos: string[] };
-  cancelacion: { textoCancelacion: string; penalidadPct: number; ventanaSinPenalidadHoras: number; noShowPenalidadPct: number; textoNoShow: string };
-  documentos: { mostrarLogo: boolean; formatoDefecto: 'A4' | 'TICKET'; textoLegal: string; pie: string };
-  promociones: Promo[];
-  politicas: Policy[];
-}
+type ReservasConfig = ReservasConfigData;
 
 const STORAGE_KEY = 'rizzos.reservas.config';
 const uid = () => Math.random().toString(36).slice(2, 10);
 
+/** Valores por defecto (mismos que el servidor). */
 function defaultConfig(): ReservasConfig {
   return {
     horarios: { checkinHora: '14:00', checkoutHora: '12:00', preparacionMin: 60, margenMin: 0 },
-    tentativas: { vigenciaHoras: 24, recordarHoras: 3, autoVencer: false },
-    pagos: { adelantoPct: 0, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: ['CASH', 'CARD', 'TRANSFER'] },
-    cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 24, noShowPenalidadPct: 0, textoNoShow: '' },
+    adelantos: { minimoPct: 35, optimoPct: 50, permitirPersonalizado: true, permitirPagoTotal: true, notaInterna: 'Solicitar preferentemente un adelanto del 50%. Se permite confirmar la reserva con un adelanto mínimo del 35%.' },
+    tentativas: { bloqueaDisponibilidad: false, mostrarTiempoTranscurrido: true, requiereMotivoAlQuitar: true, vigenciaHoras: 0, recordarHoras: 0, autoVencer: false },
+    tolerancia: { porDefectoMin: 0, acordarPorReserva: true },
+    ingreso: { exigirPagoTotalHoras: true, exigirPagoTotalPersonalizada: true, exigirPagoTotalUnaNoche: true },
+    variasNoches: { permitirSaldo: true, nochesMinimas: 2, minimoPagadoPct: 35 },
+    pagos: { adelantoPct: 35, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: PAYMENT_METHOD_OPTIONS.map((m) => m.value) },
+    cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
+    devoluciones: { permitirTotal: true, permitirParcial: true, permitirSinDevolucion: true, permitirReprogramacion: true, reprogramacionRequiereAceptacion: true },
+    contacto: { whatsappTentativa: true, whatsappAbonoInsuficiente: true, whatsappPagoParcial: true, whatsappPagoTotal: false },
+    notificaciones: { confirmacion: true, cancelacion: true, recordatorio: true, retraso: true, pagoPendiente: true, reprogramacion: true },
     documentos: { mostrarLogo: true, formatoDefecto: 'A4', textoLegal: '', pie: '' },
     promociones: [],
     politicas: [],
   };
 }
 
+/** Mezcla por sección sobre los defaults (tolera configs guardadas con una versión previa). */
+function mergeCfg(raw: Partial<ReservasConfig> | null | undefined): ReservasConfig {
+  const d = defaultConfig();
+  if (!raw) return d;
+  const out = { ...d } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(d)) {
+    const r = (raw as Record<string, unknown>)[k];
+    out[k] = Array.isArray(v) ? (Array.isArray(r) ? r : v) : { ...(v as object), ...((r as object) ?? {}) };
+  }
+  return out as unknown as ReservasConfig;
+}
+
 @Component({
   selector: 'app-reservas-config',
   standalone: true,
-  imports: [FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, MultiSelectModule, ToggleSwitchModule, TagModule],
+  imports: [DecimalPipe, FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, MultiSelectModule, ToggleSwitchModule, TagModule],
   templateUrl: './reservas-config.component.html',
   styleUrls: ['./reservas-config.component.scss'],
 })
@@ -75,28 +92,35 @@ export class ReservasConfigComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly api = environment.apiUrl;
 
-  readonly section = signal<Section>('horarios');
+  readonly section = signal<Section>('adelantos');
   readonly saving = signal(false);
   cfg: ReservasConfig = defaultConfig();
 
   readonly canEdit = this.auth.can('settings', 'edit');
 
-  readonly sections: { key: Section; label: string; icon: string }[] = [
-    { key: 'horarios', label: 'Horarios y preparación', icon: 'pi pi-clock' },
-    { key: 'tentativas', label: 'Tentativas y vencimientos', icon: 'pi pi-hourglass' },
-    { key: 'pagos', label: 'Adelantos y pagos', icon: 'pi pi-wallet' },
-    { key: 'cancelacion', label: 'Cancelaciones y no presentación', icon: 'pi pi-times-circle' },
-    { key: 'promociones', label: 'Promociones', icon: 'pi pi-percentage' },
-    { key: 'politicas', label: 'Políticas', icon: 'pi pi-book' },
-    { key: 'documentos', label: 'Documentos', icon: 'pi pi-file' },
+  readonly sections: { key: Section; label: string; icon: string; group: 'POL' | 'GEN' }[] = [
+    { key: 'adelantos', label: 'Adelantos y confirmación', icon: 'pi pi-wallet', group: 'POL' },
+    { key: 'tentativas', label: 'Gestión de tentativas', icon: 'pi pi-bookmark', group: 'POL' },
+    { key: 'tolerancia', label: 'Tolerancia de llegada', icon: 'pi pi-clock', group: 'POL' },
+    { key: 'ingreso', label: 'Condiciones de ingreso', icon: 'pi pi-sign-in', group: 'POL' },
+    { key: 'variasNoches', label: 'Excepciones: varias noches', icon: 'pi pi-moon', group: 'POL' },
+    { key: 'cancelacion', label: 'Cancelaciones y No show', icon: 'pi pi-times-circle', group: 'POL' },
+    { key: 'devoluciones', label: 'Devoluciones y reprogramaciones', icon: 'pi pi-replay', group: 'POL' },
+    { key: 'contacto', label: 'Requisitos de contacto', icon: 'pi pi-whatsapp', group: 'POL' },
+    { key: 'notificaciones', label: 'Notificaciones por WhatsApp', icon: 'pi pi-bell', group: 'POL' },
+    { key: 'permisos', label: 'Permisos y autorizaciones', icon: 'pi pi-shield', group: 'POL' },
+    { key: 'horarios', label: 'Horarios y preparación', icon: 'pi pi-calendar', group: 'GEN' },
+    { key: 'promociones', label: 'Promociones', icon: 'pi pi-percentage', group: 'GEN' },
+    { key: 'politicas', label: 'Textos de políticas', icon: 'pi pi-book', group: 'GEN' },
+    { key: 'documentos', label: 'Documentos', icon: 'pi pi-file', group: 'GEN' },
   ];
+  readonly polSections = this.sections.filter((x) => x.group === 'POL');
+  readonly genSections = this.sections.filter((x) => x.group === 'GEN');
 
-  readonly medioOpts = [
-    { label: 'Efectivo', value: 'CASH' },
-    { label: 'Tarjeta', value: 'CARD' },
-    { label: 'Transferencia', value: 'TRANSFER' },
-    { label: 'Billetera', value: 'WALLET' },
-  ];
+  readonly medioOpts = PAYMENT_METHOD_OPTIONS;
+  /** Ejemplo para mostrar los importes de los porcentajes configurados. */
+  ejemploTotal = 200;
+  ejemplo(p: number): number { return Math.round(this.ejemploTotal * p) / 100; }
   readonly formatoOpts = [
     { label: 'A4', value: 'A4' },
     { label: 'Ticket 80 mm', value: 'TICKET' },
@@ -125,11 +149,11 @@ export class ReservasConfigComponent implements OnInit {
   /** Carga la config real de la sucursal; si falla, cae a un borrador local previo (si lo hubiera). */
   private load(): void {
     this.http.get<ApiResponse<ReservasConfig>>(`${this.api}/reservations-config`).subscribe({
-      next: (res) => { if (res.data) this.cfg = { ...defaultConfig(), ...res.data }; },
+      next: (res) => { if (res.data) this.cfg = mergeCfg(res.data); },
       error: () => {
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
-          if (raw) this.cfg = { ...defaultConfig(), ...JSON.parse(raw) };
+          if (raw) this.cfg = mergeCfg(JSON.parse(raw));
         } catch {
           /* draft local no disponible */
         }
@@ -178,14 +202,19 @@ export class ReservasConfigComponent implements OnInit {
 
   guardar(): void {
     if (!this.canEdit) return;
+    if (this.cfg.adelantos.optimoPct < this.cfg.adelantos.minimoPct) {
+      this.messages.add({ severity: 'warn', summary: 'Adelantos', detail: 'El adelanto óptimo no puede ser menor que el mínimo.' });
+      this.section.set('adelantos');
+      return;
+    }
     this.saving.set(true);
     this.http.put<ApiResponse<ReservasConfig>>(`${this.api}/reservations-config`, this.cfg).subscribe({
       next: (res) => {
-        if (res.data) this.cfg = { ...defaultConfig(), ...res.data };
+        if (res.data) this.cfg = mergeCfg(res.data);
         this.saving.set(false);
         // Respaldo local best-effort (por si se quiere recuperar sin conexión).
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.cfg)); } catch { /* ignore */ }
-        this.messages.add({ severity: 'success', summary: 'Guardado', detail: 'Configuración de reservas actualizada. Las nuevas reservas tomarán estos valores por defecto.' });
+        this.messages.add({ severity: 'success', summary: 'Guardado', detail: 'Políticas de reservas actualizadas. Se aplican a partir de ahora.' });
       },
       error: (e: HttpErrorResponse) => {
         this.saving.set(false);

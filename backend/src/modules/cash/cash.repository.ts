@@ -262,7 +262,7 @@ export const cashRepository = {
   async virtualDiffBySessions(ids: string[]): Promise<Map<string, { expected: number; verified: number }>> {
     const out = new Map<string, { expected: number; verified: number }>();
     if (!ids.length) return out;
-    const VIRTUAL = ['CARD', 'TRANSFER', 'YAPE', 'PLIN', 'WALLET'];
+    const VIRTUAL = ['CARD', 'TRANSFER', 'YAPE', 'PLIN', 'OTHER', 'WALLET'];
     const bump = (id: string | null, key: 'expected' | 'verified', amt: number): void => {
       if (!id) return;
       const cur = out.get(id) ?? { expected: 0, verified: 0 };

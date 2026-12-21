@@ -11,7 +11,8 @@
         </p>
         <div class="tags">
           <p-tag [value]="estadoMeta[r.estadoReserva].label" [severity]="estadoMeta[r.estadoReserva].severity" />
-          <p-tag [value]="pagoMeta[r.estadoPago].label" [severity]="pagoMeta[r.estadoPago].severity" />
+          <span class="st-chip" [attr.data-st]="r.estadoPago">{{ pagoMeta[r.estadoPago].label }}</span>
+          @if (r.estadoReserva === 'TENTATIVA' && transcurridoDesdeEntrada(r); as t) { <span class="st-chip" data-st="ABONO_INSUFICIENTE" title="Tiempo transcurrido desde la entrada programada"><i class="pi pi-clock"></i>&nbsp;{{ t }} desde la entrada</span> }
           <p-tag [value]="asignMeta[r.estadoAsignacion].label" [severity]="asignMeta[r.estadoAsignacion].severity" />
         </div>
       </div>
@@ -66,6 +67,11 @@
               <div class="kv"><span>Total</span><b>S/ {{ r.total | number: '1.2-2' }}</b></div>
               <div class="kv"><span>Pagado</span><b>S/ {{ r.pagado | number: '1.2-2' }}</b></div>
               <div class="kv"><span>Saldo</span><b>S/ {{ r.saldo | number: '1.2-2' }}</b></div>
+              @if (r.adelanto; as a) {
+                <div class="kv"><span>Adelanto mínimo ({{ a.minimoPct }}%)</span><b>S/ {{ a.minimo | number: '1.2-2' }}@if (a.faltaMinimo > 0) { <small class="pend-pill">· faltan S/ {{ a.faltaMinimo | number: '1.2-2' }}</small> }</b></div>
+                <div class="kv"><span>Adelanto óptimo ({{ a.optimoPct }}%)</span><b>S/ {{ a.optimo | number: '1.2-2' }}@if (a.faltaOptimo > 0) { <small class="muted">· faltan S/ {{ a.faltaOptimo | number: '1.2-2' }}</small> }</b></div>
+                @if (r.estadoPago === 'ABONO_INSUFICIENTE') { <p class="warn-line small"><i class="pi pi-exclamation-triangle"></i> Abono insuficiente: pendiente de confirmación hasta completar el {{ a.minimoPct }}%.</p> }
+              }
             }
           </div>
         </div>
@@ -73,7 +79,7 @@
           <div class="box">
             <h3>Condiciones</h3>
             @if (r.condiciones.politicaNombre) { <div class="kv"><span>Política</span><b>{{ r.condiciones.politicaNombre }}</b></div> }
-            @if (r.condiciones.venceTentativaAt) { <div class="kv"><span>Vence tentativa</span><b>{{ r.condiciones.venceTentativaAt | date: 'dd/MM/yy HH:mm' }}</b></div> }
+            @if (r.condiciones.venceTentativaAt && r.estadoReserva === 'TENTATIVA') { <div class="kv"><span>Plazo acordado</span><b>{{ r.condiciones.venceTentativaAt | date: 'dd/MM/yy HH:mm' }}</b></div> }
             <div class="kv"><span>Aceptación</span><b>{{ r.condiciones.aceptacion === 'REGISTRADA' ? 'Registrada' : 'Pendiente' }}</b></div>
           </div>
         }
@@ -105,7 +111,7 @@
             <p class="muted small">Sin pagos registrados.</p>
           }
           @for (p of r.pagos; track p.id) {
-            <div class="line"><span>{{ p.fecha | date: 'dd/MM/yy HH:mm' }} · {{ p.medio }} @if (p.tipo === 'ANTICIPO_APLICADO') { <span class="demo-chip">ANTICIPO</span> } @if (p.conciliado === false) { <span class="pend-chip" title="Se registró sin caja abierta; se conciliará al abrir turno">PENDIENTE DE CONCILIAR</span> }</span><b>S/ {{ p.importe | number: '1.2-2' }}</b></div>
+            <div class="line"><span>{{ p.fecha | date: 'dd/MM/yy HH:mm' }} · {{ p.medioLabel || methodLabel(p.medio) }} @if (p.operacion) { <span class="muted small">· op. {{ p.operacion }}</span> } @if (p.tipo === 'ANTICIPO_APLICADO') { <span class="demo-chip">ANTICIPO</span> } @if (p.conciliado === false) { <span class="pend-chip" title="Se registró sin caja abierta; se conciliará al abrir turno">PENDIENTE DE CONCILIAR</span> }</span><b>S/ {{ p.importe | number: '1.2-2' }}</b></div>
           }
         </div>
         @if (r.pagosProgramados.length) {
@@ -157,12 +163,23 @@
       <span>{{ r.codigo }} · {{ r.contacto.nombre }}</span>
       <span>Total <b>S/ {{ (r.total ?? 0) | number: '1.2-2' }}</b> · Abonado <b>S/ {{ (r.pagado ?? 0) | number: '1.2-2' }}</b> · Saldo <b>S/ {{ saldoActual | number: '1.2-2' }}</b></span>
     </div>
+    @if (r.adelanto?.nota) { <p class="nota-int"><i class="pi pi-lock"></i> <b>Uso interno:</b> {{ r.adelanto?.nota }}</p> }
+    @if (r.origin !== 'DEMO') {
+      <div class="pay-modes">
+        <button type="button" [class.on]="pagoModo === 'MINIMO'" [disabled]="adelantoFalta('minimo') <= 0" (click)="setPagoModo('MINIMO')"><span>Hasta el mínimo {{ minPct }}%</span><b>S/ {{ adelantoFalta('minimo') | number: '1.2-2' }}</b></button>
+        <button type="button" [class.on]="pagoModo === 'OPTIMO'" [disabled]="adelantoFalta('optimo') <= 0" (click)="setPagoModo('OPTIMO')"><span>Hasta el óptimo {{ optPct }}%</span><b>S/ {{ adelantoFalta('optimo') | number: '1.2-2' }}</b></button>
+        <button type="button" [class.on]="pagoModo === 'PCT'" (click)="setPagoModo('PCT')"><span>Otro %</span><b>{{ pagoPct ?? '—' }}%</b></button>
+        <button type="button" [class.on]="pagoModo === 'IMPORTE'" (click)="setPagoModo('IMPORTE')"><span>Otro importe</span><b>S/</b></button>
+        <button type="button" [class.on]="pagoModo === 'TOTAL'" (click)="setPagoModo('TOTAL')"><span>Pago total</span><b>S/ {{ saldoActual | number: '1.2-2' }}</b></button>
+      </div>
+    }
     <div class="grid">
-      <div class="fld"><label>Monto (S/)</label><p-inputNumber [(ngModel)]="pagoForm.importe" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
+      @if (pagoModo === 'PCT') { <div class="fld"><label>Porcentaje del total (%)</label><p-inputNumber [(ngModel)]="pagoPct" [min]="1" [max]="100" (ngModelChange)="onPagoPct()" styleClass="w-full" /></div> }
+      <div class="fld"><label>Monto (S/)</label><p-inputNumber [(ngModel)]="pagoForm.importe" mode="decimal" [minFractionDigits]="2" (onInput)="pagoModo = 'IMPORTE'" styleClass="w-full" /></div>
       <div class="fld"><label>Medio de pago</label><p-select [options]="payMethods" optionLabel="label" optionValue="value" [(ngModel)]="pagoForm.medio" styleClass="w-full" /></div>
       <div class="fld"><label>Caja / cuenta destino</label><input pInputText [(ngModel)]="pagoForm.destino" /></div>
       <div class="fld"><label>Fecha y hora</label><input type="datetime-local" [(ngModel)]="pagoForm.fecha" /></div>
-      <div class="fld"><label>N° de operación</label><input pInputText [(ngModel)]="pagoForm.operacion" /></div>
+      <div class="fld"><label>N° de operación @if (pagoForm.medio !== 'CASH') { <span class="req">*</span> }</label><input pInputText [(ngModel)]="pagoForm.operacion" /></div>
       <div class="fld"><label>Observación</label><input pInputText [(ngModel)]="pagoForm.observacion" /></div>
     </div>
     <div class="resumen-pago">
@@ -170,9 +187,11 @@
       <div><span>Nuevo pago</span><b>S/ {{ (pagoForm.importe || 0) | number: '1.2-2' }}</b></div>
       <div><span>Abonado resultante</span><b>S/ {{ abonadoResultante | number: '1.2-2' }}</b></div>
       <div><span>Saldo resultante</span><b [class.neg]="saldoResultante < 0">S/ {{ saldoResultante | number: '1.2-2' }}</b></div>
+      @if (r.origin !== 'DEMO') { <div><span>Resultado</span><b><span class="st-chip" [attr.data-st]="estadoTrasPago">{{ pagoMeta[estadoTrasPago].label }}</span></b></div> }
     </div>
+    @if (r.origin !== 'DEMO' && estadoTrasPago === 'ABONO_INSUFICIENTE') { <p class="warn-line"><i class="pi pi-exclamation-triangle"></i> Seguirá pendiente de confirmación: faltarán S/ {{ (adelantoFalta('minimo') - (pagoForm.importe || 0)) | number: '1.2-2' }} para el {{ minPct }}%.</p> }
     @if (excedente > 0) { <p class="warn-line"><i class="pi pi-exclamation-triangle"></i> El pago excede el saldo en S/ {{ excedente | number: '1.2-2' }}. No se permiten sobrepagos silenciosos.</p> }
-    <p class="muted small"><i class="pi pi-link"></i> Registra dinero recibido en la reserva; no realiza un cargo en tarjeta.</p>
+    <p class="muted small"><i class="pi pi-wallet"></i> Entra a la caja abierta con el medio elegido (sin caja abierta queda «pendiente de conciliar»). No realiza un cargo en tarjeta.</p>
     <ng-template pTemplate="footer">
       <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="pagoDialog = false" />
       <p-button label="Registrar pago" icon="pi pi-check" (onClick)="savePago()" />
@@ -183,7 +202,7 @@
   <p-dialog [(visible)]="cancelDialog" [modal]="true" [style]="{ width: '760px' }" header="Cancelar reserva">
     <div class="grid">
       <div class="fld"><label>Tipo</label><p-select [options]="[{label:'Cancelación total',value:'TOTAL'},{label:'Cancelación parcial',value:'PARCIAL'}]" optionLabel="label" optionValue="value" [(ngModel)]="cancelMode" styleClass="w-full" /></div>
-      <div class="fld"><label>Motivo</label><input pInputText [(ngModel)]="cancelMotivo" /></div>
+      <div class="fld"><label>Motivo <span class="req">*</span></label><input pInputText [(ngModel)]="cancelMotivo" /></div>
     </div>
     @if (cancelMode === 'PARCIAL') {
       <label class="lbl">Habitaciones afectadas</label>
@@ -191,21 +210,27 @@
         <label class="chk"><input type="checkbox" [checked]="cancelHabs.includes(h.uid)" (change)="toggleCancelHab(h.uid)" /> {{ i + 1 }}. {{ h.roomTypeName }} {{ h.roomNumber ? '· ' + h.roomNumber : '(por asignar)' }}</label>
       }
     }
-    <div class="resumen-pago">
-      <div><span>Pagos recibidos</span><b>S/ {{ (r.pagado ?? 0) | number: '1.2-2' }}</b></div>
-      <div><span>Potencialmente reembolsable</span><b>S/ {{ (r.pagado ?? 0) | number: '1.2-2' }}</b></div>
-    </div>
-    <p class="warn-line"><i class="pi pi-info-circle"></i> Cancelar la reserva no registra automáticamente una devolución de dinero. La reserva se conserva.</p>
+    @if (r.origin !== 'DEMO' && tienePagos(r)) {
+      <div class="resumen-pago">
+        <div><span>Total de la reserva</span><b>S/ {{ (r.total ?? 0) | number: '1.2-2' }}</b></div>
+        <div><span>Importe abonado</span><b>S/ {{ (r.pagado ?? 0) | number: '1.2-2' }}</b></div>
+        <div><span>Saldo pendiente</span><b>S/ {{ (r.saldo ?? 0) | number: '1.2-2' }}</b></div>
+      </div>
+      <p class="warn-line"><i class="pi pi-exclamation-triangle"></i> Estás a punto de cancelar una reserva que tiene pagos registrados. Debes gestionar el tratamiento del dinero recibido antes de completar la cancelación.</p>
+      <p class="muted small">La gestión del dinero (devolución total o parcial, retención o reprogramación) todavía no está disponible. La reserva y sus pagos se mantienen sin cambios.</p>
+    } @else {
+      <p class="warn-line"><i class="pi pi-info-circle"></i> Tentativa sin abono: al cancelarla se libera la habitación. Indica el motivo.</p>
+    }
     <ng-template pTemplate="footer">
       <p-button label="Volver" severity="secondary" [text]="true" (onClick)="cancelDialog = false" />
-      <p-button label="Confirmar cancelación" icon="pi pi-times-circle" severity="danger" [loading]="saving()" (onClick)="confirmCancel()" />
+      <p-button label="Confirmar cancelación" icon="pi pi-times-circle" severity="danger" [loading]="saving()" [disabled]="r.origin !== 'DEMO' && tienePagos(r)" (onClick)="confirmCancel()" />
     </ng-template>
   </p-dialog>
 
   <!-- Preparar check-in -->
   <p-dialog [(visible)]="prepDialog" [modal]="true" [style]="{ width: '1100px' }" header="Preparar check-in">
     <p class="muted small">Selecciona las habitaciones que realmente ingresarán. Las demás mantienen su reserva.</p>
-    @if (reserva()?.pagado) { <p class="muted small">Pagado en la reserva: <b>S/ {{ reserva()!.pagado | number: '1.2-2' }}</b> · se acredita automáticamente a la estancia al hacer el check-in (sin reingreso de caja).</p> }
+    @if (reserva()?.pagado) { <p class="muted small">Abonado en la reserva: <b>S/ {{ reserva()!.pagado | number: '1.2-2' }}</b> · disponible para acreditar: <b>S/ {{ (reserva()!.prepagoDisponible ?? reserva()!.pagado) | number: '1.2-2' }}</b>. Se descuenta de la tarifa en el check-in (una sola vez, sin reingreso de caja); recepción cobra solo el saldo.</p> }
     <table class="prep">
       <thead><tr><th></th><th>Tipo / requisitos</th><th>Número</th><th>Huéspedes</th><th class="center">Precio</th><th>Estado</th></tr></thead>
       <tbody>
@@ -228,7 +253,7 @@
     </ng-template>
   </p-dialog>
 
-  <app-check-in-dialog [(visible)]="checkInVisible" [room]="checkInRoom" [prefillGuestId]="checkInGuestId" [reservationId]="id" (done)="onCheckInDone()" />
+  <app-check-in-dialog [(visible)]="checkInVisible" [reservationId]="id" [prefillGuestId]="checkInGuestId" [room]="checkInRoom" (done)="onCheckInDone()" />
 
   <app-reservas-documento [(visible)]="docVisible" [reserva]="docReserva ?? reserva()" [tipo]="docTipo" [definitivo]="docDefinitivo" [hotelOverride]="docHotel" [docVersion]="docVersion" (verReserva)="docVisible = false" />
 } @else {

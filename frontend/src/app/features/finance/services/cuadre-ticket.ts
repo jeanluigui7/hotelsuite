@@ -21,9 +21,9 @@ const esc = (v: unknown): string => String(v ?? '').replace(/[&<>]/g, (c) => ({ 
 const DAYS = ['DOMINGO', 'LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO'];
 
 const ticketMethod = (m: string): string =>
-  ({ CASH: 'EFECTIVO', CARD: 'TARJETA DE C', TRANSFER: 'TRANSFERENC.', YAPE: 'YAPE', PLIN: 'PLIN', WALLET: 'BILLETERA' } as Record<string, string>)[m] ?? m;
+  ({ CASH: 'EFECTIVO', CARD: 'TARJETA DE C', TRANSFER: 'TRANSFERENC.', YAPE: 'YAPE', PLIN: 'PLIN', OTHER: 'OTROS', WALLET: 'YAPE/PLIN ANT.' } as Record<string, string>)[m] ?? m;
 const ticketMedio = (m: string): string =>
-  ({ CASH: 'EFEC', CARD: 'TARJ', TRANSFER: 'TRAN', YAPE: 'YAPE', PLIN: 'PLIN', WALLET: 'BILL' } as Record<string, string>)[m] ?? m.slice(0, 4);
+  ({ CASH: 'EFEC', CARD: 'TARJ', TRANSFER: 'TRAN', YAPE: 'YAPE', PLIN: 'PLIN', OTHER: 'OTRO', WALLET: 'Y/P' } as Record<string, string>)[m] ?? m.slice(0, 4);
 
 /**
  * Turno según el horario operativo. NOCHE: 22:30 → 06:00 del día siguiente; MAÑANA: 06:00 → 14:00;
@@ -103,7 +103,7 @@ function ticketPage(title: string, text: string, fontPx = 12): string {
 /** Cuadre detallado del turno (modo administrador / auditoría). Idéntico al de Finanzas › Cajas. */
 export function buildCuadreTicket(d: CashDetail): string {
   const s = d.session;
-  const METHODS = ['CASH', 'CARD', 'TRANSFER', 'YAPE', 'PLIN', 'WALLET'];
+  const METHODS = ['CASH', 'CARD', 'TRANSFER', 'YAPE', 'PLIN', 'OTHER', 'WALLET'];
   const normal = d.movements.filter((m) => m.status === 'NORMAL');
   const sumT = (types: string[]) => normal.filter((m) => types.includes(m.type)).reduce((a, m) => a + m.amount, 0);
   const sumBy = (types: string[], mth: string) => normal.filter((m) => types.includes(m.type) && m.method === mth).reduce((a, m) => a + m.amount, 0);

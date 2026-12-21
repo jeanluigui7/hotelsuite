@@ -107,7 +107,13 @@
             <div class="fld"><label>{{ contacto.tipo === 'EMPRESA' ? 'Razón social' : 'Nombre completo' }}</label><input pInputText [(ngModel)]="contacto.nombre" /></div>
           </div>
           <div class="grid">
-            <div class="fld"><label>Teléfono principal</label><input pInputText [(ngModel)]="contacto.telefono" placeholder="+51 …" /></div>
+            <div class="fld">
+              <label>WhatsApp del responsable @if (whatsappObligatorio) { <span class="req">*</span> } @else { <span class="muted small">(recomendado)</span> }</label>
+              <input pInputText [(ngModel)]="contacto.telefono" placeholder="987 654 321 o +51 …" [class.ng-invalid]="contacto.telefono.trim() ? !whatsappValido : whatsappObligatorio" [class.ng-dirty]="true" />
+              @if (contacto.telefono.trim() && !whatsappValido) { <span class="pend-pill small"><i class="pi pi-exclamation-triangle"></i> Número no válido</span> }
+              @else if (!contacto.telefono.trim() && whatsappObligatorio) { <span class="muted small">Obligatorio para tentativa, abono insuficiente o pago parcial.</span> }
+              @if (contacto.guestId) { <span class="muted small">Si lo cambias, se actualiza también en el cliente.</span> }
+            </div>
             <div class="fld"><label>Teléfono adicional</label><input pInputText [(ngModel)]="contacto.telefonoAlt" /></div>
             <div class="fld"><label>Correo</label><input pInputText [(ngModel)]="contacto.email" /></div>
             <div class="fld"><label>Origen</label><p-select [options]="origenOpts" optionLabel="label" optionValue="value" [(ngModel)]="origen" styleClass="w-full" /></div>
@@ -152,18 +158,32 @@
           <h3>Resumen</h3>
           <div class="totals">
             <div><span>Total</span><b>S/ {{ totalVal | number: '1.2-2' }}</b></div>
-            <div><span>Pagos recibidos</span><b>S/ {{ pagadoVal | number: '1.2-2' }}</b></div>
+            <div><span>Abonado</span><b>S/ {{ pagadoTotal | number: '1.2-2' }}</b></div>
             <div><span>Saldo</span><b [class.pos]="saldoVal > 0">S/ {{ saldoVal | number: '1.2-2' }}</b></div>
           </div>
+          @if (cfg() && totalVal > 0) {
+            <div class="totals adel">
+              <div><span>Adelanto mínimo ({{ minPct }}%)</span><b>S/ {{ (totalVal * minPct / 100) | number: '1.2-2' }}</b>@if (faltaPara(minPct) > 0) { <small class="pend-pill">faltan S/ {{ faltaPara(minPct) | number: '1.2-2' }}</small> } @else { <small class="ok-pill">cubierto</small> }</div>
+              <div><span>Adelanto óptimo ({{ optPct }}%)</span><b>S/ {{ (totalVal * optPct / 100) | number: '1.2-2' }}</b>@if (faltaPara(optPct) > 0) { <small class="muted">faltan S/ {{ faltaPara(optPct) | number: '1.2-2' }}</small> } @else { <small class="ok-pill">cubierto</small> }</div>
+              <div><span>Quedará como</span><b><span class="st-chip" [attr.data-st]="estadoResultante">{{ estadoResultanteLabel }}</span></b></div>
+            </div>
+          }
         </div>
 
         <div class="panel">
-          <div class="panel-head"><h3>Pagos recibidos</h3><p-button label="Registrar pago" icon="pi pi-plus" size="small" (onClick)="openPago()" /></div>
-          @if (pagos.length === 0) { <span class="muted small">Sin pagos. Puedes guardar sin pago por ahora.</span> }
-          @for (p of pagos; track p.id) {
-            <div class="line"><span>S/ {{ p.importe | number: '1.2-2' }} · {{ p.medio }} @if (p.operacion) { · op. {{ p.operacion }} }</span><p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" (onClick)="removePago(p)" /></div>
+          <div class="panel-head"><h3>Pagos recibidos</h3>@if (mode !== 'edit' || editingDemo) { <p-button label="Registrar pago" icon="pi pi-plus" size="small" (onClick)="openPago()" /> }</div>
+          @for (p of pagosExistentes; track p.id) {
+            <div class="line"><span>S/ {{ p.importe | number: '1.2-2' }} · {{ p.medioLabel || methodLabel(p.medio) }} @if (p.operacion) { · op. {{ p.operacion }} } <span class="muted small">· ya registrado</span></span></div>
           }
-          <span class="muted small note"><i class="pi pi-link"></i> Registrar un pago aquí no mueve caja todavía (conexión pendiente). Queda en la reserva.</span>
+          @if (pagos.length === 0 && pagosExistentes.length === 0) { <span class="muted small">Sin abono: se guardará como tentativa (no garantiza la habitación).</span> }
+          @for (p of pagos; track p.id) {
+            <div class="line"><span>S/ {{ p.importe | number: '1.2-2' }} · {{ methodLabel(p.medio) }} @if (p.operacion) { · op. {{ p.operacion }} }</span><p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" (onClick)="removePago(p)" /></div>
+          }
+          @if (mode === 'edit' && !editingDemo) {
+            <span class="muted small note"><i class="pi pi-info-circle"></i> Los pagos de una reserva guardada se registran desde su detalle (botón «Registrar pago»). Editar la reserva no modifica los pagos.</span>
+          } @else {
+            <span class="muted small note"><i class="pi pi-wallet"></i> Al guardar, cada pago entra a la caja abierta con su medio. Sin caja abierta queda registrado como «pendiente de conciliar».</span>
+          }
         </div>
 
         <div class="panel">
@@ -178,8 +198,7 @@
           <h3>Condiciones</h3>
           <div class="grid">
             <div class="fld"><label>Política aplicable</label><input pInputText [(ngModel)]="condiciones.politica" placeholder="(desde configuración — pendiente)" /></div>
-            <div class="fld"><label>Adelanto requerido (S/)</label><p-inputNumber [(ngModel)]="condiciones.adelanto" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
-            <div class="fld"><label>Vence la tentativa</label><input type="datetime-local" [(ngModel)]="condiciones.venceTentativa" /></div>
+            <div class="fld"><label>Adelanto mínimo para confirmar</label><div class="readonly">{{ minPct }}% · S/ {{ (totalVal * minPct / 100) | number: '1.2-2' }}</div></div>
             <div class="fld"><label>Plazo para pagar</label><input pInputText [(ngModel)]="condiciones.plazo" /></div>
           </div>
           <div class="grid">
@@ -187,7 +206,7 @@
             <div class="fld"><label>Condiciones de no presentación</label><input pInputText [(ngModel)]="condiciones.noShow" /></div>
             <div class="fld"><label>Aceptación</label><p-select [options]="[{label:'Pendiente',value:'PENDIENTE'},{label:'Registrada',value:'REGISTRADA'}]" optionLabel="label" optionValue="value" [(ngModel)]="condiciones.aceptacion" styleClass="w-full" /></div>
           </div>
-          <span class="muted small note"><i class="pi pi-info-circle"></i> Los porcentajes y plazos definitivos saldrán de la configuración de reservas (tanda posterior).</span>
+          <span class="muted small note"><i class="pi pi-info-circle"></i> Adelantos, contacto y condiciones salen de Configuración › Políticas de reservas.</span>
         </div>
       }
 
@@ -199,7 +218,7 @@
             <div><h4>Contacto</h4><p>{{ contacto.nombre || '—' }}<br /><span class="muted small">{{ contacto.telefono }} · {{ origenLabel[origen] }}</span></p></div>
             <div><h4>Estadía</h4><p>{{ modalidadLabel[modalidad] }}<br /><span class="muted small">{{ entradaAt }} → {{ salidaAt }} · {{ duracionLabel() }}</span></p></div>
             <div><h4>Cochera</h4><p>{{ cochera.requiere ? (cochera.vehiculos + ' vehículo(s) · ' + cochera.estado) : 'No requiere' }}</p></div>
-            <div><h4>Importes</h4><p>Total S/ {{ totalVal | number: '1.2-2' }} · Pagado S/ {{ pagadoVal | number: '1.2-2' }} · Saldo S/ {{ saldoVal | number: '1.2-2' }}</p></div>
+            <div><h4>Importes</h4><p>Total S/ {{ totalVal | number: '1.2-2' }} · Abonado S/ {{ pagadoTotal | number: '1.2-2' }} · Saldo S/ {{ saldoVal | number: '1.2-2' }}<br /><span class="st-chip" [attr.data-st]="estadoResultante">{{ estadoResultanteLabel }}</span></p></div>
           </div>
           <h4>Habitaciones solicitadas</h4>
           @for (r of rooms; track r.uid; let i = $index) {
@@ -227,8 +246,8 @@
     } @else if (isProforma) {
       <p-button label="Guardar proforma" icon="pi pi-file-edit" [loading]="saving()" (onClick)="guardarProforma()" />
     } @else {
-      <p-button label="Guardar tentativa" icon="pi pi-bookmark" severity="secondary" [loading]="saving()" (onClick)="guardar('TENTATIVA')" />
-      <p-button label="Guardar y confirmar" icon="pi pi-check" [loading]="saving()" (onClick)="guardar('CONFIRMADA')" />
+      <span class="st-chip" [attr.data-st]="estadoResultante">{{ estadoResultanteLabel }}</span>
+      <p-button [label]="mode === 'edit' ? 'Guardar cambios' : 'Guardar reserva'" icon="pi pi-check" [loading]="saving()" (onClick)="guardar()" />
     }
   </footer>
 </section>
@@ -250,16 +269,36 @@
 </p-dialog>
 
 <!-- Registrar pago -->
-<p-dialog [(visible)]="pagoDialog" [modal]="true" [style]="{ width: '620px' }" header="Registrar pago recibido">
+<p-dialog [(visible)]="pagoDialog" [modal]="true" [style]="{ width: '720px' }" header="Registrar pago recibido">
+  @if (notaAdelanto) { <p class="nota-int"><i class="pi pi-lock"></i> <b>Uso interno:</b> {{ notaAdelanto }}</p> }
+  <div class="pay-modes">
+    <button type="button" [class.on]="pagoModo === 'MINIMO'" (click)="setPagoModo('MINIMO')"><span>Mínimo {{ minPct }}%</span><b>S/ {{ faltaPara(minPct) | number: '1.2-2' }}</b></button>
+    <button type="button" [class.on]="pagoModo === 'OPTIMO'" (click)="setPagoModo('OPTIMO')"><span>Óptimo {{ optPct }}%</span><b>S/ {{ faltaPara(optPct) | number: '1.2-2' }}</b></button>
+    @if (cfg()?.adelantos?.permitirPersonalizado !== false) {
+      <button type="button" [class.on]="pagoModo === 'PCT'" (click)="setPagoModo('PCT')"><span>Otro %</span><b>{{ pagoPct ?? '—' }}%</b></button>
+      <button type="button" [class.on]="pagoModo === 'IMPORTE'" (click)="setPagoModo('IMPORTE')"><span>Otro importe</span><b>S/</b></button>
+    }
+    @if (cfg()?.adelantos?.permitirPagoTotal !== false) {
+      <button type="button" [class.on]="pagoModo === 'TOTAL'" (click)="setPagoModo('TOTAL')"><span>Pago total</span><b>S/ {{ saldoVal | number: '1.2-2' }}</b></button>
+    }
+  </div>
   <div class="grid">
-    <div class="fld"><label>Importe (S/)</label><p-inputNumber [(ngModel)]="pagoForm.importe" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
+    @if (pagoModo === 'PCT') { <div class="fld"><label>Porcentaje del total (%)</label><p-inputNumber [(ngModel)]="pagoPct" [min]="1" [max]="100" (ngModelChange)="onPagoPct()" styleClass="w-full" /></div> }
+    <div class="fld"><label>Importe (S/)</label><p-inputNumber [(ngModel)]="pagoForm.importe" mode="decimal" [minFractionDigits]="2" (onInput)="pagoModo = 'IMPORTE'" styleClass="w-full" /></div>
     <div class="fld"><label>Medio de pago</label><p-select [options]="payMethods" optionLabel="label" optionValue="value" [(ngModel)]="pagoForm.medio" styleClass="w-full" /></div>
     <div class="fld"><label>Caja / cuenta destino</label><input pInputText [(ngModel)]="pagoForm.destino" /></div>
     <div class="fld"><label>Fecha y hora</label><input type="datetime-local" [(ngModel)]="pagoForm.fecha" /></div>
-    <div class="fld"><label>N° de operación</label><input pInputText [(ngModel)]="pagoForm.operacion" /></div>
+    <div class="fld"><label>N° de operación @if (pagoForm.medio !== 'CASH') { <span class="req">*</span> }</label><input pInputText [(ngModel)]="pagoForm.operacion" /></div>
     <div class="fld"><label>Observación</label><input pInputText [(ngModel)]="pagoForm.observacion" /></div>
   </div>
-  <span class="muted small"><i class="pi pi-link"></i> Registra dinero recibido en la reserva; no realiza un cargo en tarjeta ni mueve caja (conexión pendiente).</span>
+  <div class="totals">
+    <div><span>Total</span><b>S/ {{ totalVal | number: '1.2-2' }}</b></div>
+    <div><span>Abonado tras el pago</span><b>S/ {{ (pagadoTotal + (pagoForm.importe || 0)) | number: '1.2-2' }}</b></div>
+    <div><span>Saldo pendiente</span><b [class.neg]="saldoTrasPago < 0">S/ {{ saldoTrasPago | number: '1.2-2' }}</b></div>
+    <div><span>Resultado</span><b><span class="st-chip" [attr.data-st]="estadoTrasPago">{{ pagoMeta[estadoTrasPago].label }}</span></b></div>
+  </div>
+  @if (estadoTrasPago === 'ABONO_INSUFICIENTE') { <p class="warn-line"><i class="pi pi-exclamation-triangle"></i> Abono por debajo del mínimo: la reserva quedará pendiente de confirmación. Faltarán S/ {{ (faltaPara(minPct) - (pagoForm.importe || 0)) | number: '1.2-2' }} para el {{ minPct }}%.</p> }
+  <span class="muted small"><i class="pi pi-wallet"></i> El dinero entra a la caja abierta con el medio elegido al guardar la reserva.</span>
   <ng-template pTemplate="footer">
     <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="pagoDialog = false" />
     <p-button label="Agregar pago" icon="pi pi-check" (onClick)="savePago()" />

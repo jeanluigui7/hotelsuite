@@ -37,7 +37,7 @@ interface MovResp {
 }
 
 const CONCEPT_LABEL: Record<string, string> = { HOSPEDAJE: 'Hospedaje', PRODUCTOS: 'Productos', SERVPEN: 'Servicios/Penalidades', SERVICIOS: 'Servicios/Penalidades', PENALIDADES: 'Servicios/Penalidades' };
-const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta', TRANSFER: 'Transferencia', YAPE: 'Yape', PLIN: 'Plin', WALLET: 'Billetera', PENDIENTE: 'Pendiente', MIXTO: 'Mixto', NO_APLICA: 'No aplica' };
+const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta', TRANSFER: 'Transferencia', YAPE: 'Yape', PLIN: 'Plin', OTHER: 'Otros', WALLET: 'Yape/Plin (hasta ago-2026)', PENDIENTE: 'Pendiente', MIXTO: 'Mixto', NO_APLICA: 'No aplica' };
 const SHIFT_LABEL: Record<string, string> = { MANANA: 'Turno Mañana', TARDE: 'Turno Tarde', NOCHE: 'Turno Noche' };
 const CONCEPT_COLOR: Record<string, string> = { HOSPEDAJE: '#3b82f6', PRODUCTOS: '#22c55e', SERVPEN: '#f59e0b', SERVICIOS: '#f59e0b', PENALIDADES: '#f59e0b' };
 const SHIFTS = ['MANANA', 'TARDE', 'NOCHE'];
@@ -210,7 +210,7 @@ export class ProductosServiciosComponent implements OnInit {
     { label: 'Todos', value: 'ALL' }, { label: 'Productos', value: 'PRODUCTOS' }, { label: 'Servicios/Penalidades', value: 'SERVPEN' },
   ];
   readonly methodOpts = [
-    { label: 'Todos', value: 'ALL' }, { label: 'Efectivo', value: 'CASH' }, { label: 'Transferencia', value: 'TRANSFER' }, { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Tarjeta', value: 'CARD' }, { label: 'Billetera', value: 'WALLET' }, { label: 'Mixto', value: 'MIXTO' }, { label: 'No aplica', value: 'NO_APLICA' }, { label: 'Pendiente', value: 'PENDIENTE' },
+    { label: 'Todos', value: 'ALL' }, { label: 'Efectivo', value: 'CASH' }, { label: 'Transferencia', value: 'TRANSFER' }, { label: 'Yape', value: 'YAPE' }, { label: 'Plin', value: 'PLIN' }, { label: 'Tarjeta', value: 'CARD' }, { label: 'Otros', value: 'OTHER' }, { label: 'Yape/Plin (hasta ago-2026)', value: 'WALLET' }, { label: 'Mixto', value: 'MIXTO' }, { label: 'No aplica', value: 'NO_APLICA' }, { label: 'Pendiente', value: 'PENDIENTE' },
   ];
   readonly roomOpts = computed(() => [{ label: 'Todas', value: null as string | null }, ...this.serverRooms().map((r) => ({ label: r.number, value: r.id }))]);
   readonly collabOpts = computed(() => [{ label: 'Todos', value: null as string | null }, ...this.serverCollabs().map((c) => ({ label: c.name, value: c.id }))]);

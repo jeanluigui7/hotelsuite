@@ -72,7 +72,7 @@ const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde',
             <div class="mc"><span>Ventas del turno</span><strong>S/ {{ d.snapshot.sales?.total ?? 0 | number: '1.2-2' }}</strong></div>
             <div class="mc"><span># Ventas</span><strong>{{ d.snapshot.sales?.count ?? 0 }}</strong></div>
             <div class="mc"><span>Efectivo</span><strong>S/ {{ d.snapshot.sales?.byMethod?.CASH ?? 0 | number: '1.2-2' }}</strong></div>
-            <div class="mc"><span>Yape</span><strong>S/ {{ d.snapshot.sales?.byMethod?.WALLET ?? 0 | number: '1.2-2' }}</strong></div>
+            <div class="mc"><span>Yape / Plin</span><strong>S/ {{ ((d.snapshot.sales?.byMethod?.YAPE ?? 0) + (d.snapshot.sales?.byMethod?.PLIN ?? 0) + (d.snapshot.sales?.byMethod?.WALLET ?? 0)) | number: '1.2-2' }}</strong></div>
             <div class="mc"><span>Solicitudes</span><strong>{{ d.snapshot.requests ?? 0 }}</strong></div>
           </div>
           <h4>Stock de recepción al corte</h4>
