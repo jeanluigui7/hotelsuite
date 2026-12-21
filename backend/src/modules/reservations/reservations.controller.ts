@@ -4,7 +4,7 @@ import { paginationSchema } from '../../shared/pagination';
 import { UnauthorizedError } from '../../shared/errors';
 import { reservationsService } from './reservations.service';
 import { availabilityService } from './availability.service';
-import { addPaymentSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, createReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
+import { addPaymentSchema, assignRoomSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, createReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
 
 export const reservationsController = {
   async list(req: Request, res: Response): Promise<void> {
@@ -46,6 +46,11 @@ export const reservationsController = {
     if (!req.scope) throw new UnauthorizedError();
     const dto = changeStatusSchema.parse(req.body);
     res.status(200).json(ok(await reservationsService.changeStatus(req.scope, req.params.id, dto)));
+  },
+  async assignRoom(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = assignRoomSchema.parse(req.body);
+    res.status(200).json(ok(await reservationsService.assignRoom(req.scope, req.params.id, req.params.unitId, dto)));
   },
   async cancel(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();

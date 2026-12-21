@@ -29,6 +29,7 @@ import {
   habitacionesResumen,
   pagoEstadoOf,
   pctOf,
+  type AvailabilityRoom,
   type PagoEstado,
   type Reserva,
   type ReservaDocumento,
@@ -81,6 +82,13 @@ export class ReservasDetalleComponent implements OnInit {
   // Modales
   pagoDialog = false;
   pagoForm = { importe: 0, medio: 'CASH', destino: '', fecha: '', operacion: '', observacion: '' };
+  // R1-B2 · asignación posterior del número de habitación (por unidad).
+  assignDialog = false;
+  assignHab: Reserva['habitaciones'][number] | null = null;
+  readonly assignFree = signal<AvailabilityRoom[]>([]);
+  readonly assignBusy = signal<AvailabilityRoom[]>([]);
+  assignRoomId: string | null = null;
+  assignLoading = false;
   cancelDialog = false;
   cancelMode: 'TOTAL' | 'PARCIAL' = 'TOTAL';
   cancelHabs: string[] = [];
@@ -304,6 +312,52 @@ export class ReservasDetalleComponent implements OnInit {
         },
         error: (e: HttpErrorResponse) => this.messages.add({ severity: 'error', summary: 'No se registró', detail: e.error?.error?.message ?? 'No se pudo registrar el pago.' }),
       });
+  }
+
+  // ── Asignar número de habitación (R1-B2) ──
+  puedeAsignar(r: Reserva, h: Reserva['habitaciones'][number]): boolean {
+    return r.origin !== 'DEMO' && (r.estadoReserva === 'TENTATIVA' || r.estadoReserva === 'CONFIRMADA') && (h.estadoUnidad === 'RESERVADA' || h.estadoUnidad === 'ASIGNADA');
+  }
+  openAssign(h: Reserva['habitaciones'][number]): void {
+    const r = this.reserva();
+    if (!r) return;
+    this.assignHab = h;
+    this.assignRoomId = h.roomId ?? null;
+    this.assignFree.set([]);
+    this.assignBusy.set([]);
+    this.assignDialog = true;
+    this.assignLoading = true;
+    this.ops.reservationAvailability({ from: r.entradaAt, to: r.salidaAt, roomTypeId: h.roomTypeId ?? undefined, excludeUnitId: h.uid }).subscribe({
+      next: (res) => {
+        this.assignLoading = false;
+        const reqs = h.requisitos.map((q) => q.trim().toLowerCase());
+        const fits = (x: AvailabilityRoom) => reqs.every((q) => (x.attributes ?? []).includes(q));
+        const rooms = res.data?.rooms ?? [];
+        this.assignFree.set(rooms.filter((x) => x.available && fits(x)));
+        this.assignBusy.set(rooms.filter((x) => !x.available || !fits(x)).map((x) => (x.available ? { ...x, available: false, reason: 'No cumple los requisitos obligatorios' } : x)));
+      },
+      error: (e: HttpErrorResponse) => {
+        this.assignLoading = false;
+        this.messages.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo consultar la disponibilidad.' });
+      },
+    });
+  }
+  saveAssign(roomId: string | null): void {
+    const r = this.reserva();
+    const h = this.assignHab;
+    if (!r || !h) return;
+    if (roomId && roomId === h.roomId) { this.assignDialog = false; return; }
+    this.saving.set(true);
+    this.ops.reservationAssignRoom(r.id, h.uid, roomId).subscribe({
+      next: () => {
+        this.saving.set(false);
+        this.assignDialog = false;
+        const num = this.assignFree().find((x) => x.id === roomId)?.number;
+        this.messages.add({ severity: 'success', summary: roomId ? 'Habitación asignada' : 'Número retirado', detail: roomId ? `Hab. ${num ?? ''} asignada a la reserva.` : 'La habitación queda por asignar; su cupo del tipo sigue protegido.' });
+        this.refresh();
+      },
+      error: (e: HttpErrorResponse) => { this.saving.set(false); this.messages.add({ severity: 'error', summary: 'No se asignó', detail: e.error?.error?.message ?? 'No se pudo asignar la habitación.', life: 9000 }); },
+    });
   }
 
   // ── Cancelación ──

@@ -70,8 +70,12 @@ export class OperationsApiService {
   proformaConvert(id: string, body: { reservationId: string }): Observable<ApiResponse<Proforma>> {
     return this.http.post<ApiResponse<Proforma>>(`${this.api}/proformas/${id}/convert`, body);
   }
-  reservationAvailability(params: { from: string; to: string; roomTypeId?: string; vehicles?: number; excludeReservationId?: string }): Observable<ApiResponse<AvailabilityResult>> {
+  reservationAvailability(params: { from: string; to: string; roomTypeId?: string; vehicles?: number; excludeReservationId?: string; excludeUnitId?: string }): Observable<ApiResponse<AvailabilityResult>> {
     return this.http.get<ApiResponse<AvailabilityResult>>(`${this.api}/reservations/availability`, { params: toHttpParams(params) });
+  }
+  /** R1-B2 · asigna (roomId) o quita (null) el número de habitación de una unidad de la reserva. */
+  reservationAssignRoom(id: string, unitId: string, roomId: string | null): Observable<ApiResponse<ReservaLike>> {
+    return this.http.post<ApiResponse<ReservaLike>>(`${this.api}/reservations/${id}/rooms/${unitId}/assign`, { roomId });
   }
   reservationsConfig(): Observable<ApiResponse<ReservasConfigData>> {
     return this.http.get<ApiResponse<ReservasConfigData>>(`${this.api}/reservations-config`);

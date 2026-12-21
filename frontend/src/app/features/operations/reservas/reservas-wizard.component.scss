@@ -260,3 +260,7 @@
   font-variant-numeric: tabular-nums;
   strong { color: var(--p-text-color, #0f172a); }
 }
+
+.danger-text {
+  color: var(--p-red-600, #dc2626);
+}

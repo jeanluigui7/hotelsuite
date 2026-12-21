@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -33,6 +33,7 @@ import {
   type ReservaPago,
   type AvailabilityResult,
   type AvailabilityRoom,
+  type AvailabilityType,
   type Modalidad,
   type Origen,
   type Proforma,
@@ -132,6 +133,11 @@ export class ReservasWizardComponent implements OnInit {
   readonly ratesByType = new Map<string, Rate[]>();
   readonly guestResults = signal<Guest[]>([]);
   readonly availability = signal<AvailabilityRoom[]>([]);
+  readonly availabilityTypes = signal<AvailabilityType[]>([]);
+  readonly availabilityAt = signal<string | null>(null);
+  availabilityLoading = false;
+  private availTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly destroyRef = inject(DestroyRef);
   readonly parking = signal<AvailabilityResult['parking'] | null>(null);
   availabilityChecked = false;
   guestSearch = '';
@@ -228,6 +234,14 @@ export class ReservasWizardComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    // R1-B2 · la disponibilidad se refresca sola: al cambiar el horario/cochera y cada 60 s en el paso 1.
+    const poll = setInterval(() => {
+      if (this.step() === 1 && this.availabilityChecked && !document.hidden) this.loadAvailability(true);
+    }, 60000);
+    this.destroyRef.onDestroy(() => {
+      clearInterval(poll);
+      if (this.availTimer) clearTimeout(this.availTimer);
+    });
     this.catalog.roomTypes.list({ pageSize: 100, sortBy: 'name' }).subscribe((r) => this.roomTypes.set(r.data ?? []));
     this.catalog.roomAttributes.list({ pageSize: 100, sortBy: 'name' }).subscribe((r) => this.attributes.set(r.data ?? []));
     this.catalog.rates.list({ pageSize: 300 }).subscribe((r) => {
@@ -343,6 +357,7 @@ export class ReservasWizardComponent implements OnInit {
     this.entradaAt = this.toLocal(inAt);
     this.salidaAt = this.toLocal(this.cutAfter(inAt, 1));
     this.syncPrecios();
+    this.scheduleAvailability();
   }
   /** Corte de salida (Políticas) n noches después de la entrada. */
   private cutAfter(entrada: Date, nights: number): Date {
@@ -383,6 +398,7 @@ export class ReservasWizardComponent implements OnInit {
     }
     this.syncHourlyExit();
     this.syncPrecios();
+    this.scheduleAvailability();
   }
   onEntradaChange(): void {
     this.datesTouched = true;
@@ -395,16 +411,19 @@ export class ReservasWizardComponent implements OnInit {
       this.syncHourlyExit();
     }
     this.syncPrecios();
+    this.scheduleAvailability();
   }
   onSalidaChange(): void {
     this.datesTouched = true;
     this.syncPrecios();
+    this.scheduleAvailability();
   }
   /** Pernocte: fija la cantidad de noches (mueve la salida al corte). */
   setNoches(n: number | null): void {
     if (!this.entradaAt || !n || n < 1) return;
     this.salidaAt = this.toLocal(this.cutAfter(new Date(this.entradaAt), Math.round(n)));
     this.syncPrecios();
+    this.scheduleAvailability();
   }
   onPrecioModoChange(r: WRoom): void {
     if (r.precioModo === 'NOCHE') {
@@ -443,6 +462,7 @@ export class ReservasWizardComponent implements OnInit {
     } else {
       r.precio = Number(rate.price);
       this.syncHourlyExit();
+      this.scheduleAvailability();
     }
     this.syncPrecios();
   }
@@ -468,27 +488,86 @@ export class ReservasWizardComponent implements OnInit {
   }
 
   consultarDisponibilidad(): void {
-    if (!this.entradaAt || !this.salidaAt || new Date(this.salidaAt) <= new Date(this.entradaAt)) {
+    if (!this.datesValid()) {
       this.messages.add({ severity: 'warn', summary: 'Fechas', detail: 'Indica una entrada y salida válidas primero.' });
       return;
     }
+    this.loadAvailability(false);
+  }
+  private datesValid(): boolean {
+    return !!this.entradaAt && !!this.salidaAt && new Date(this.salidaAt) > new Date(this.entradaAt);
+  }
+  /** Re-consulta (con espera corta) cuando cambia el horario o la cochera. */
+  scheduleAvailability(): void {
+    if (this.availTimer) clearTimeout(this.availTimer);
+    this.availTimer = setTimeout(() => {
+      this.availTimer = null;
+      if (this.datesValid()) this.loadAvailability(true);
+    }, 600);
+  }
+  /** Consulta la disponibilidad real. silent = refresco automático (sin aviso de éxito). */
+  loadAvailability(silent: boolean): void {
+    if (!this.datesValid()) return;
     const vehicles = this.cochera.requiere ? this.cochera.vehiculos : 0;
+    this.availabilityLoading = true;
     this.ops
       .reservationAvailability({ from: new Date(this.entradaAt).toISOString(), to: new Date(this.salidaAt).toISOString(), vehicles, excludeReservationId: this.editId ?? undefined })
       .subscribe({
         next: (res) => {
+          this.availabilityLoading = false;
           this.availability.set(res.data?.rooms ?? []);
+          this.availabilityTypes.set(res.data?.types ?? []);
+          this.availabilityAt.set(res.data?.checkedAt ?? new Date().toISOString());
           this.parking.set(res.data?.parking ?? null);
           this.availabilityChecked = true;
-          const n = res.data?.availableCount ?? 0;
-          this.messages.add({ severity: n > 0 ? 'success' : 'warn', summary: 'Disponibilidad', detail: `${n} habitación(es) disponible(s) para ese horario.` });
+          // Una habitación ya asignada que dejó de estar libre se avisa (no se quita sola).
+          const lost = this.rooms.filter((r) => r.roomId && !this.availability().some((x) => x.id === r.roomId && x.available));
+          if (lost.length && silent) {
+            this.messages.add({ severity: 'warn', summary: 'Disponibilidad actualizada', detail: `Ya no está libre: ${lost.map((r) => 'Hab. ' + (r.roomNumber ?? '?')).join(', ')}. Elige otra o déjala por asignar.`, life: 8000 });
+          }
+          if (!silent) {
+            const n = res.data?.availableCount ?? 0;
+            this.messages.add({ severity: n > 0 ? 'success' : 'warn', summary: 'Disponibilidad', detail: `${n} habitación(es) disponible(s) para ese horario.` });
+          }
         },
-        error: (err: HttpErrorResponse) => this.messages.add({ severity: 'error', summary: 'Error', detail: err.error?.error?.message ?? 'No se pudo consultar disponibilidad.' }),
+        error: (err: HttpErrorResponse) => {
+          this.availabilityLoading = false;
+          if (!silent) this.messages.add({ severity: 'error', summary: 'Error', detail: err.error?.error?.message ?? 'No se pudo consultar disponibilidad.' });
+        },
       });
+  }
+  /** ¿La habitación cumple los requisitos obligatorios de la unidad? (atributos del tipo). */
+  private cumpleRequisitos(x: AvailabilityRoom, r: WRoom): boolean {
+    const attrs = (x.attributes ?? []).map((a) => a.toLowerCase());
+    return r.requisitos.every((q) => attrs.includes(q.trim().toLowerCase()));
   }
   freeRoomsFor(r: WRoom): AvailabilityRoom[] {
     const taken = new Set(this.rooms.filter((o) => o.uid !== r.uid && o.roomId).map((o) => o.roomId));
-    return this.availability().filter((x) => x.available && !taken.has(x.id) && (!r.roomTypeId || x.roomTypeId === r.roomTypeId));
+    return this.availability().filter((x) => x.available && !taken.has(x.id) && (!r.roomTypeId || x.roomTypeId === r.roomTypeId) && this.cumpleRequisitos(x, r));
+  }
+  /** La habitación asignada a la fila ya no está libre en el horario consultado. */
+  assignedLost(r: WRoom): AvailabilityRoom | null {
+    if (!r.roomId || !this.availabilityChecked) return null;
+    const x = this.availability().find((a) => a.id === r.roomId);
+    return x && !x.available ? x : null;
+  }
+  /** Cupo del tipo en el horario (reservas sin número que ya lo comprometen). */
+  typeInfo(r: WRoom): AvailabilityType | null {
+    return this.availabilityTypes().find((t) => t.roomTypeId === r.roomTypeId) ?? null;
+  }
+  /** Ninguna habitación del tipo cumple los requisitos obligatorios elegidos. */
+  requisitosImposibles(r: WRoom): boolean {
+    if (!r.roomTypeId || !r.requisitos.length || !this.availabilityChecked) return false;
+    const ofType = this.availability().filter((x) => x.roomTypeId === r.roomTypeId);
+    return ofType.length > 0 && !ofType.some((x) => this.cumpleRequisitos(x, r));
+  }
+  /** Filas sin número de este tipo vs. habitaciones compatibles libres (el servidor lo valida igual). */
+  sinCupo(r: WRoom): { libres: number; pedidas: number } | null {
+    if (r.roomId || !r.roomTypeId || !this.availabilityChecked) return null;
+    const assignedHere = new Set(this.rooms.filter((o) => o.roomId).map((o) => o.roomId));
+    const libres = this.availability().filter((x) => x.available && x.roomTypeId === r.roomTypeId && !assignedHere.has(x.id) && this.cumpleRequisitos(x, r)).length;
+    const pedidas = this.rooms.filter((o) => !o.roomId && o.roomTypeId === r.roomTypeId).length;
+    return pedidas > libres ? { libres, pedidas } : null;
   }
   /** Habitaciones ocupadas del tipo (para mostrar el motivo del conflicto). */
   busyRoomsFor(r: WRoom): AvailabilityRoom[] {
@@ -772,6 +851,7 @@ export class ReservasWizardComponent implements OnInit {
     }));
     if (this.rooms.length === 0) this.rooms = [this.emptyRoom()];
     this.cochera = { requiere: r.cochera.requiere, vehiculos: r.cochera.vehiculos || 1, estado: r.cochera.estado, precio: r.cochera.precio ?? null, placasText: r.cochera.placas.join(', ') };
+    this.scheduleAvailability();
     this.contacto = {
       tipo: r.contacto.tipo,
       guestId: r.contacto.guestId ?? null,

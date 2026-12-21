@@ -120,7 +120,14 @@ export const availabilityQuerySchema = z.object({
   prepMin: z.coerce.number().int().min(0).optional(),
   vehicles: z.coerce.number().int().min(0).optional(),
   excludeReservationId: z.string().optional(),
+  excludeUnitId: z.string().optional(),
 });
+
+/** R1-B2 · asignar (o quitar) el número de habitación a una unidad de la reserva. */
+export const assignRoomSchema = z.object({
+  roomId: z.string().min(1).nullable(),
+});
+export type AssignRoomDto = z.infer<typeof assignRoomSchema>;
 
 export type AvailabilityQueryDto = z.infer<typeof availabilityQuerySchema>;
 export type CreateReservationDto = z.infer<typeof createReservationSchema>;

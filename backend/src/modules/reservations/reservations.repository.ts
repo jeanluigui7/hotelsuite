@@ -96,6 +96,15 @@ export const reservationsRepository = {
     return (await this.findById(id))!;
   },
 
+  /** R1-B2 · asigna (o quita) el número de una unidad y sincroniza la habitación de cabecera (legado). */
+  async assignUnit(reservationId: string, unitId: string, roomId: string | null, roomNumber: string | null): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      await tx.reservationRoom.update({ where: { id: unitId }, data: { roomId, roomNumber, unitStatus: roomId ? 'ASIGNADA' : 'RESERVADA' } });
+      const first = await tx.reservationRoom.findFirst({ where: { reservationId, unitStatus: { not: 'CANCELADA' }, roomId: { not: null } }, orderBy: { sortOrder: 'asc' }, select: { roomId: true } });
+      await tx.reservation.update({ where: { id: reservationId }, data: { roomId: first?.roomId ?? null } });
+    });
+  },
+
   /** Actualiza solo campos de cabecera (confirmar / cancelar / no-show). */
   async patchHeader(id: string, data: Prisma.ReservationUncheckedUpdateInput): Promise<ReservationFull> {
     await prisma.reservation.update({ where: { id }, data });

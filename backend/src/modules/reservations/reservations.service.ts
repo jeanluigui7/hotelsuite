@@ -8,9 +8,10 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { cashRepository } from '../cash/cash.repository';
 import { reservationsRepository, type ReservationFull, type ReservationListRow, type RichReservationInput } from './reservations.repository';
 import { availabilityService } from './availability.service';
+import { holdKindOf } from './reservation-holds';
 import { priceUnits, type PricedUnit } from './reservation-pricing';
 import { reservationsConfigService, pctOf, type ReservasConfigDto } from '../reservations-config/reservations-config.service';
-import type { AddPaymentDto, ChangeStatusDto, CreateReservationDto, ShareReservationDto, UpdateReservationDto } from './reservations.schema';
+import type { AddPaymentDto, AssignRoomDto, ChangeStatusDto, CreateReservationDto, ShareReservationDto, UpdateReservationDto } from './reservations.schema';
 import { waEvents } from '../whatsapp/events/wa-events.service';
 import { normalizePhone } from '../whatsapp/wa-phone';
 import { guestsRepository } from '../guests/guests.repository';
@@ -497,12 +498,13 @@ export const reservationsService = {
     await assertRefs(branchId, dto);
     const cfg = await reservationsConfigService.getForBranch(branchId);
     const priced = await priceUnits(branchId, dto, cfg.horarios.checkoutHora);
-    await availabilityService.assertAssignedRoomsFree(scope, dto);
     const total = totalOf(dto);
     const paidSum = r2(dto.pagos.reduce((acc, p) => acc + p.importe, 0));
     if (paidSum > 0 && total <= 0) throw new ValidationError('Indica el precio de la reserva antes de registrar un pago.');
     if (paidSum > total + EPS) throw new ConflictError(`Los pagos (S/ ${paidSum.toFixed(2)}) exceden el total de la reserva (S/ ${total.toFixed(2)}). No se permiten sobrepagos.`);
     const finalState = paymentStateOf(total, paidSum, cfg.adelantos.minimoPct);
+    // R1-B2 · habitaciones asignadas libres + cupo para las unidades sin número (según cómo quedará).
+    await availabilityService.assertReservationFits(scope, dto, holdKindOf(statusForState(finalState), finalState));
     assertContactPhone(cfg, finalState, dto.contacto.telefono);
 
     const code = dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`;
@@ -535,12 +537,12 @@ export const reservationsService = {
     await assertRefs(branchId, dto);
     const cfg = await reservationsConfigService.getForBranch(branchId);
     const priced = await priceUnits(branchId, dto, cfg.horarios.checkoutHora);
-    await availabilityService.assertAssignedRoomsFree(scope, dto, id);
     // Los pagos NO se editan aquí (se registran desde el detalle y quedan con su vínculo a caja).
     const paid = Number(existing.paid ?? 0);
     const total = totalOf(dto);
     if (paid > total + EPS) throw new ConflictError(`El nuevo total (S/ ${total.toFixed(2)}) es menor que lo ya abonado (S/ ${paid.toFixed(2)}). Ajusta el precio o gestiona el excedente.`);
     const st = paymentStateOf(total, paid, cfg.adelantos.minimoPct);
+    await availabilityService.assertReservationFits(scope, dto, holdKindOf(statusForState(st), st), id);
     assertContactPhone(cfg, st, dto.contacto.telefono);
     const code = existing.code ?? (dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`);
     const { input } = await buildInput(branchId, scope, dto, code, { paid, status: statusForState(st), paymentStatus: st, cfg, priced });
@@ -582,6 +584,38 @@ export const reservationsService = {
       meta: { reservationId: id, rooms: target.length, parcial },
     });
     return serialize(r);
+  },
+
+  /**
+   * R1-B2 · Asignación posterior del número de habitación a una unidad (o quitarlo). Valida tipo,
+   * requisitos obligatorios, disponibilidad en la ventana y el cupo de otras reservas sin número.
+   */
+  async assignRoom(scope: RequestScope, id: string, unitId: string, dto: AssignRoomDto) {
+    const existing = await this.getEntity(scope, id);
+    if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('La reserva ya no está activa.');
+    const unit = existing.rooms.find((u) => u.id === unitId);
+    if (!unit) throw new NotFoundError('Habitación de la reserva no encontrada');
+    if (unit.unitStatus !== 'RESERVADA' && unit.unitStatus !== 'ASIGNADA') throw new ConflictError('Esa habitación de la reserva ya ingresó, finalizó o fue cancelada.');
+    if ((unit.roomId ?? null) === dto.roomId) return this.getById(scope, id);
+    const from = existing.expectedCheckInAt;
+    const to = existing.expectedCheckOutAt ?? new Date(from.getTime() + (existing.durationMinutes || 1440) * 60000);
+    let roomNumber: string | null = null;
+    if (dto.roomId) {
+      if (existing.rooms.some((u) => u.id !== unitId && u.roomId === dto.roomId && u.unitStatus !== 'CANCELADA')) {
+        throw new ValidationError('Esa habitación ya está asignada a otra unidad de esta reserva.');
+      }
+      const requisitos = unit.attributes.filter((a) => a.kind === 'REQUISITO').map((a) => a.attributeName);
+      roomNumber = (await availabilityService.assertUnitAssignable(scope, { id: unit.id, reservationId: id, roomTypeId: unit.roomTypeId, requisitos, from, to }, dto.roomId)).number;
+    }
+    await reservationsRepository.assignUnit(id, unitId, dto.roomId, roomNumber);
+    void recordActivity(scope, {
+      activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: id, reference: `Reserva ${existing.code ?? id.slice(0, 6)}`,
+      detail: dto.roomId
+        ? `Habitación asignada: ${unit.roomTypeName ?? 'unidad'} → Hab. ${roomNumber}${unit.roomNumber ? ` (antes Hab. ${unit.roomNumber})` : ''}`
+        : `Número de habitación retirado (Hab. ${unit.roomNumber ?? '—'}); queda por asignar`,
+      meta: { reservationId: id, unitId, roomId: dto.roomId, previousRoomId: unit.roomId },
+    });
+    return this.getById(scope, id);
   },
 
   async addPayment(scope: RequestScope, id: string, dto: AddPaymentDto) {

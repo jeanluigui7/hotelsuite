@@ -35,9 +35,9 @@
             @if (isPernocte()) { Las noches se cuentan por la hora de salida de Políticas ({{ cfg()?.horarios?.checkoutHora ?? "12:00" }}); una salida tardía no suma otra noche. }
             @else { Por horas: la salida se calcula con la duración de la tarifa elegida. }
           </span>
-          <p-button label="Consultar disponibilidad" icon="pi pi-search" severity="secondary" size="small" (onClick)="consultarDisponibilidad()" />
+          <p-button label="Consultar disponibilidad" icon="pi pi-search" severity="secondary" size="small" [loading]="availabilityLoading" (onClick)="consultarDisponibilidad()" />
           @if (availabilityChecked) {
-            <span class="muted small aprox"><i class="pi pi-check-circle"></i> {{ availability().length }} habitaciones evaluadas para el horario.</span>
+            <span class="muted small aprox"><i class="pi pi-sync"></i> {{ availability().length }} habitaciones evaluadas · actualizado {{ availabilityAt() | date: 'HH:mm:ss' }} (se actualiza solo)</span>
             @if (parking(); as pk) {
               @if (pk.capacity !== null) {
                 <span class="small aprox" [class.pend-pill]="!pk.ok"><i class="pi pi-car"></i> Cochera: {{ pk.used }}/{{ pk.capacity }}@if (pk.requested) { · pides {{ pk.requested }} }@if (!pk.ok) { · sin cupo }</span>
@@ -81,8 +81,14 @@
                   <p-select [options]="freeRoomsFor(r)" optionLabel="number" optionValue="id" [(ngModel)]="r.roomId" (onChange)="onAssignRoom(r)" [showClear]="true" placeholder="Por asignar" styleClass="w-full">
                     <ng-template let-rm pTemplate="item">Hab. {{ rm.number }}</ng-template>
                   </p-select>
-                  @if (!availabilityChecked) { <span class="muted small">Pulsa "Consultar disponibilidad" para asignar ahora, o déjala por asignar.</span> }
-                  @else if (freeRoomsFor(r).length === 0) { <span class="pend-pill small"><i class="pi pi-exclamation-triangle"></i> Sin habitaciones libres de este tipo en el horario.</span> }
+                  @if (!availabilityChecked) { <span class="muted small">Indica el horario para ver las habitaciones libres, o déjala por asignar (se asigna después desde el detalle).</span> }
+                  @else if (freeRoomsFor(r).length === 0 && !r.roomId) { <span class="pend-pill small"><i class="pi pi-exclamation-triangle"></i> Sin habitaciones libres de este tipo{{ r.requisitos.length ? ' con esos requisitos' : '' }} en el horario.</span> }
+                  @if (assignedLost(r); as lost) { <span class="pend-pill small"><i class="pi pi-exclamation-triangle"></i> La Hab. {{ r.roomNumber }} ya no está libre: {{ lost.reason }}</span> }
+                  @if (requisitosImposibles(r)) { <span class="pend-pill small"><i class="pi pi-exclamation-triangle"></i> Ninguna habitación de este tipo cumple los requisitos obligatorios.</span> }
+                  @if (sinCupo(r); as sc) { <span class="pend-pill small"><i class="pi pi-exclamation-triangle"></i> Sin cupo: {{ sc.libres }} libre(s) compatible(s) para {{ sc.pedidas }} habitación(es) por asignar de este tipo.</span> }
+                  @if (typeInfo(r); as ti) {
+                    <span class="muted small">{{ ti.roomTypeName }}: {{ ti.libres }} de {{ ti.total }} libres en el horario@if (ti.porAsignar) { · {{ ti.porAsignar }} comprometida(s) por reservas sin número ({{ ti.porAsignarCodigos.join(', ') }}) }@if (ti.sinCupo) { · <strong class="danger-text">{{ ti.sinCupo }} sin habitación (sobreventa)</strong> }</span>
+                  }
                   @if (availabilityChecked && busyRoomsFor(r).length) {
                     <div class="muted small conflicts">
                       @for (b of busyRoomsFor(r); track b.id) {
@@ -98,10 +104,10 @@
 
         <div class="panel">
           <h3>Cochera</h3>
-          <label class="chk"><input type="checkbox" [(ngModel)]="cochera.requiere" /> ¿Requiere cochera?</label>
+          <label class="chk"><input type="checkbox" [(ngModel)]="cochera.requiere" (ngModelChange)="scheduleAvailability()" /> ¿Requiere cochera?</label>
           @if (cochera.requiere) {
             <div class="grid">
-              <div class="fld"><label>Vehículos</label><p-inputNumber [(ngModel)]="cochera.vehiculos" [min]="1" styleClass="w-full" /></div>
+              <div class="fld"><label>Vehículos</label><p-inputNumber [(ngModel)]="cochera.vehiculos" (ngModelChange)="scheduleAvailability()" [min]="1" styleClass="w-full" /></div>
               <div class="fld"><label>Estado</label><p-select [options]="[{label:'Solicitada',value:'SOLICITADA'},{label:'Confirmada',value:'CONFIRMADA'}]" optionLabel="label" optionValue="value" [(ngModel)]="cochera.estado" styleClass="w-full" /></div>
               <div class="fld"><label>Precio (S/)</label><p-inputNumber [(ngModel)]="cochera.precio" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
               <div class="fld"><label>Placas (opcional, separadas por coma)</label><input pInputText [(ngModel)]="cochera.placasText" placeholder="ABC-123, XYZ-789" /></div>

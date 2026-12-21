@@ -92,6 +92,9 @@
               <strong>{{ i + 1 }}. {{ h.roomTypeName || 'Tipo' }}</strong>
               <p-tag [value]="h.roomNumber ? ('Hab. ' + h.roomNumber) : 'Por asignar'" [severity]="h.roomNumber ? 'success' : 'warn'" />
               <span class="muted small">{{ h.estadoUnidad }}</span>
+              @if (puedeAsignar(r, h)) {
+                <p-button [label]="h.roomNumber ? 'Cambiar habitación' : 'Asignar habitación'" icon="pi pi-key" size="small" [text]="true" (onClick)="openAssign(h)" />
+              }
             </div>
             <div class="muted small">{{ (h.adults ?? h.guestsCount) }} adulto(s)@if (h.children) { · {{ h.children }} niño(s) } @if (h.precio != null) { · S/ {{ h.precio | number: '1.2-2' }} }</div>
             @if (h.requisitos.length) { <div class="muted small">Obligatorio: {{ h.requisitos.join(', ') }}</div> }
@@ -195,6 +198,34 @@
     <ng-template pTemplate="footer">
       <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="pagoDialog = false" />
       <p-button label="Registrar pago" icon="pi pi-check" (onClick)="savePago()" />
+    </ng-template>
+  </p-dialog>
+
+  <!-- Asignar número de habitación (R1-B2) -->
+  <p-dialog [(visible)]="assignDialog" [modal]="true" [style]="{ width: '560px' }" [header]="assignHab?.roomNumber ? 'Cambiar habitación' : 'Asignar habitación'">
+    @if (assignHab; as h) {
+      <p class="muted small">{{ h.roomTypeName || 'Tipo' }}@if (h.requisitos.length) { · obligatorio: {{ h.requisitos.join(', ') }} } · se valida la disponibilidad en todo el horario de la reserva (con el tiempo de preparación) y el cupo de otras reservas sin número.</p>
+      @if (assignLoading) {
+        <p class="muted small"><i class="pi pi-spin pi-spinner"></i> Consultando disponibilidad…</p>
+      } @else {
+        <div class="fld">
+          <label>Habitación libre</label>
+          <p-select [options]="assignFree()" optionLabel="number" optionValue="id" [(ngModel)]="assignRoomId" placeholder="Selecciona" styleClass="w-full" [filter]="true" filterBy="number">
+            <ng-template let-rm pTemplate="item">Hab. {{ rm.number }}@if (rm.floor) { · piso {{ rm.floor }} }</ng-template>
+          </p-select>
+          @if (assignFree().length === 0) { <span class="pend-pill small"><i class="pi pi-exclamation-triangle"></i> No hay habitaciones libres compatibles en el horario.</span> }
+        </div>
+        @if (assignBusy().length) {
+          <div class="muted small" style="margin-top: 0.5rem">
+            @for (b of assignBusy(); track b.id) { <div>Hab. {{ b.number }}: {{ b.reason }}</div> }
+          </div>
+        }
+      }
+    }
+    <ng-template pTemplate="footer">
+      @if (assignHab?.roomId) { <p-button label="Quitar número" severity="secondary" [text]="true" [disabled]="saving()" (onClick)="saveAssign(null)" /> }
+      <p-button label="Cerrar" severity="secondary" [text]="true" (onClick)="assignDialog = false" />
+      <p-button label="Asignar" icon="pi pi-check" [disabled]="!assignRoomId || saving()" [loading]="saving()" (onClick)="saveAssign(assignRoomId)" />
     </ng-template>
   </p-dialog>
 

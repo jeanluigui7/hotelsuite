@@ -315,6 +315,22 @@ export interface AvailabilityRoom {
   availableFrom?: string;
   /** Tentativas (sin abono) en el mismo horario: avisan, no bloquean (Políticas de reservas). */
   tentativas?: string[];
+  /** Atributos del tipo de la habitación (para cruzar con los requisitos de cada unidad). */
+  attributes?: string[];
+  /** El conflicto es una reserva con abono insuficiente (protección flexible). */
+  abonoInsuficiente?: boolean;
+  /** Bloqueada por ser la última compatible para reservas sin número (códigos). */
+  comprometidaPara?: string[];
+}
+/** Cupo por tipo en el horario consultado (R1-B2). */
+export interface AvailabilityType {
+  roomTypeId: string;
+  roomTypeName: string | null;
+  total: number;
+  libres: number;
+  porAsignar: number;
+  porAsignarCodigos: string[];
+  sinCupo: number;
 }
 /** Políticas de reservas de la sucursal (Configuración › Políticas de reservas). */
 export interface ReservasConfigData {
@@ -378,6 +394,8 @@ export interface AvailabilityResult {
   cleaningBufferMin?: number;
   rooms: AvailabilityRoom[];
   availableCount: number;
+  types?: AvailabilityType[];
+  checkedAt?: string;
   parking: { capacity: number | null; used: number; requested: number; available: number | null; ok: boolean };
 }
 

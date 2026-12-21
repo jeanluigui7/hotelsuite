@@ -23,7 +23,7 @@ import { customRateBlockService } from '../custom-rate-block/custom-rate-block.s
 import { staysRepository, type StayWithRelations } from './stays.repository';
 import { waEvents } from '../whatsapp/events/wa-events.service';
 import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
-import { reservationsConfigService } from '../reservations-config/reservations-config.service';
+import { availabilityService } from '../reservations/availability.service';
 import type { CancelCheckInDto, CancelRenewalDto, ChangeRoomDto, CheckInDto, CheckOutDto, RevertCheckOutDto, PayStayDto, RenewDto, UpdateStayDetailsDto } from './stays.schema';
 
 const SORTABLE = ['checkInAt', 'plannedCheckoutAt', 'status'] as const;
@@ -312,36 +312,6 @@ export const staysService = {
       throw new ConflictError(`Este huésped ya tiene una estadía activa (Hab. ${activeStay.room?.number ?? '—'}). No se puede registrar en otra habitación hasta que haga su check-out.`);
     }
 
-    // Bloqueo por margen de reserva (Configuración Operativa): no entregar una habitación
-    // con una reserva inminente de OTRO huésped. Se exime la reserva que se está cumpliendo
-    // (reservationId) y las reservas del mismo huésped.
-    const opsCfg = await operationsConfigService.get(scope);
-    const marginMin = opsCfg.reservaMarginMin ?? 60;
-    if (marginMin > 0) {
-      // Tentativa (sin abono): por Políticas de reservas no garantiza la habitación → no bloquea.
-      const tentativeBlocks = (await reservationsConfigService.getForBranch(branchId)).tentativas.bloqueaDisponibilidad;
-      const now = new Date();
-      const upperBound = new Date(now.getTime() + marginMin * 60_000); // reserva dentro del margen
-      const graceLower = new Date(now.getTime() - 6 * 60 * 60_000); // ignora no-shows de más de 6 h
-      const clashing = await prisma.reservation.findFirst({
-        where: {
-          branchId,
-          roomId: dto.roomId,
-          status: { in: ['PENDING', 'CONFIRMED'] },
-          expectedCheckInAt: { lte: upperBound, gte: graceLower },
-          ...(dto.reservationId ? { id: { not: dto.reservationId } } : {}),
-          // Exime solo las reservas del MISMO huésped; las sin huésped (guestId null) sí bloquean.
-          ...(guestId ? { OR: [{ guestId: null }, { guestId: { not: guestId } }] } : {}),
-          ...(tentativeBlocks ? {} : { NOT: { status: 'PENDING', paymentStatus: 'SIN_PAGO' } }),
-        },
-        orderBy: { expectedCheckInAt: 'asc' },
-        include: { guest: { select: { firstName: true, lastName: true } } },
-      });
-      if (clashing) {
-        const who = clashing.guestName || (clashing.guest ? `${clashing.guest.firstName} ${clashing.guest.lastName ?? ''}`.trim() : 'otro huésped');
-        throw new ConflictError(`La habitación tiene una reserva inminente (${who}). Convierte esa reserva a check-in o elige otra habitación.`);
-      }
-    }
 
     const checkInAt = new Date();
     let plannedCheckoutAt: Date;
@@ -375,6 +345,12 @@ export const staysService = {
         plannedCheckoutAt = new Date(checkInAt.getTime() + rate.durationMinutes * 60_000);
       }
     }
+    // R1-B2 · Reservas: la estadía COMPLETA (ahora → salida + preparación) no puede invadir una reserva
+    // confirmada/con abono asignada a esta habitación, ni dejar sin cupo a reservas sin número del tipo
+    // (y sus requisitos). Un alquiler anterior que termina a tiempo sí se permite. Se exime la reserva
+    // que se está cumpliendo y las del mismo huésped.
+    await availabilityService.assertWalkInFits(branchId, { roomId: room.id, roomNumber: room.number, from: checkInAt, to: plannedCheckoutAt, guestId, reservationId: dto.reservationId ?? null });
+
     // Reserva: el precio pactado de la habitación queda CONGELADO (aunque la tarifa haya cambiado),
     // siempre que se ingrese con la misma tarifa y, en pernocte, las mismas noches reservadas.
     let reservedPrice: number | null = null;
@@ -980,6 +956,9 @@ export const staysService = {
       newCheckout = new Date(current.getTime() + (dto.nights ?? 1) * stay.durationMinutes * 60_000);
     }
     if (newCheckout.getTime() <= current.getTime()) throw new ValidationError('La nueva salida debe ser posterior a la salida actual.');
+    // R1-B2 · la extensión (salida actual → nueva salida + preparación) no puede invadir reservas.
+    const stayRoom = await prisma.room.findUnique({ where: { id: stay.roomId }, select: { number: true } });
+    await availabilityService.assertWalkInFits(branchId, { roomId: stay.roomId, roomNumber: stayRoom?.number ?? '', from: current, to: newCheckout, guestId: stay.guestId, reservationId: stay.reservationId ?? null });
 
     const price = round2(dto.amount);
     const payments = dto.payments.filter((p) => p.amount > 0);
