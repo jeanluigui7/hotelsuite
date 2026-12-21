@@ -21,7 +21,10 @@ import {
   MODALIDAD_LABEL,
   ORIGEN_LABEL,
   PAGO_ESTADO_META,
+  atHour,
   durationMinutesOf,
+  isPernoctaRate,
+  nochesReserva,
   isValidWhatsapp,
   pagoEstadoOf,
   pctOf,
@@ -57,7 +60,11 @@ interface WRoom {
   roomId: string | null;
   roomNumber: string | null;
   rateId: string | null;
+  /** Total de la habitación (lo que suma a la reserva). En pernocte por noche = precioNoche × noches. */
   precio: number | null;
+  /** Pernocte: cómo se pactó el precio (por noche o total). */
+  precioModo: 'NOCHE' | 'TOTAL';
+  precioNoche: number | null;
   adults: number;
   children: number;
   requisitos: string[];
@@ -209,6 +216,7 @@ export class ReservasWizardComponent implements OnInit {
         const cfg = res.data;
         if (!cfg) return;
         this.cfg.set(cfg as ReservasConfigData);
+        if (this.mode !== 'edit' && !this.datesTouched) this.applyDefaultDates();
         if (!fillTexts) return;
         const active = cfg.politicas.find((p) => p.ambito === 'RESERVA') ?? null;
         if (!this.condiciones.politica && active) this.condiciones.politica = active.nombre;
@@ -275,7 +283,7 @@ export class ReservasWizardComponent implements OnInit {
 
   // ── Helpers de fábrica ──
   emptyRoom(): WRoom {
-    return { uid: uid(), roomTypeId: null, roomTypeName: '', roomId: null, roomNumber: null, rateId: null, precio: null, adults: 1, children: 0, requisitos: [], preferencias: [], huespedes: [] };
+    return { uid: uid(), roomTypeId: null, roomTypeName: '', roomId: null, roomNumber: null, rateId: null, precio: null, precioModo: 'NOCHE', precioNoche: null, adults: 1, children: 0, requisitos: [], preferencias: [], huespedes: [] };
   }
   emptyHuesped(): WHuesped {
     return { uid: uid(), firstName: '', lastName: '', documentType: 'DNI', documentNumber: '', nationality: '', phone: '' };
@@ -299,9 +307,120 @@ export class ReservasWizardComponent implements OnInit {
   attrOpts() {
     return this.attributes().map((a) => ({ label: a.name, value: a.name }));
   }
+  /** Tarifas del tipo que corresponden a la modalidad (pernocte ↔ tarifa de pernocte) y están activas. */
   ratesFor(roomTypeId: string | null): Rate[] {
     if (!roomTypeId) return [];
-    return this.ratesByType.get(roomTypeId) ?? [];
+    const pern = this.modalidad === 'PERNOCTE';
+    return (this.ratesByType.get(roomTypeId) ?? []).filter((r) => r.status !== 'inactive' && isPernoctaRate(r) === pern);
+  }
+  private rateOf(r: WRoom): Rate | undefined {
+    return r.rateId ? (this.ratesByType.get(r.roomTypeId ?? '') ?? []).find((x) => x.id === r.rateId) : undefined;
+  }
+
+  // ── Duración y precios (R1-B1) ──
+  /** El usuario ya tocó las fechas: no se pisan con los horarios por defecto. */
+  private datesTouched = false;
+  readonly precioModoOpts = [
+    { label: 'Noche', value: 'NOCHE' },
+    { label: 'Total', value: 'TOTAL' },
+  ];
+  /** Por horas con tarifa elegida: la salida la fija la duración de la tarifa. */
+  hourlyExitLocked(): boolean {
+    return this.hourlyDurationMin() != null;
+  }
+  isPernocte(): boolean {
+    return this.modalidad === 'PERNOCTE';
+  }
+  /** Noches de pernocte según la hora de salida de Políticas (misma regla que el servidor). */
+  noches(): number {
+    return nochesReserva(this.entradaAt, this.salidaAt, this.cfg()?.horarios.checkoutHora);
+  }
+  /** Entrada a la hora de ingreso de Políticas y salida al corte siguiente (nueva reserva). */
+  private applyDefaultDates(): void {
+    const h = this.cfg()?.horarios;
+    const now = new Date();
+    const inAt = atHour(now, h?.checkinHora, 14 * 60);
+    this.entradaAt = this.toLocal(inAt);
+    this.salidaAt = this.toLocal(this.cutAfter(inAt, 1));
+    this.syncPrecios();
+  }
+  /** Corte de salida (Políticas) n noches después de la entrada. */
+  private cutAfter(entrada: Date, nights: number): Date {
+    const h = this.cfg()?.horarios;
+    const first = atHour(entrada, h?.checkoutHora, 12 * 60);
+    if (first <= entrada) first.setDate(first.getDate() + 1);
+    first.setDate(first.getDate() + Math.max(1, nights) - 1);
+    return first;
+  }
+  /** Duración de la tarifa por horas elegida (la más larga si hay varias). */
+  private hourlyDurationMin(): number | null {
+    const mins = this.rooms.map((r) => this.rateOf(r)).filter((x): x is Rate => !!x && !isPernoctaRate(x)).map((x) => x.durationMinutes);
+    return mins.length ? Math.max(...mins) : null;
+  }
+  /** Por horas: la salida = entrada + duración de la tarifa. */
+  private syncHourlyExit(): void {
+    const dur = this.hourlyDurationMin();
+    if (this.isPernocte() || !dur || !this.entradaAt) return;
+    this.salidaAt = this.toLocal(new Date(new Date(this.entradaAt).getTime() + dur * 60000));
+  }
+  /** Recalcula el total de cada habitación (pernocte por noche = noche × noches). */
+  syncPrecios(): void {
+    const n = this.noches();
+    for (const r of this.rooms) {
+      if (this.isPernocte() && r.precioModo === 'NOCHE' && r.precioNoche != null) r.precio = Math.round(r.precioNoche * n * 100) / 100;
+    }
+  }
+  onModalidadChange(): void {
+    this.datesTouched = true;
+    // Las tarifas de la otra modalidad dejan de aplicar.
+    for (const r of this.rooms) {
+      const rate = this.rateOf(r);
+      if (rate && isPernoctaRate(rate) !== this.isPernocte()) { r.rateId = null; r.precio = null; r.precioNoche = null; }
+    }
+    if (this.isPernocte() && this.entradaAt) {
+      const inAt = new Date(this.entradaAt);
+      if (!this.salidaAt || new Date(this.salidaAt) <= inAt || durationMinutesOf(this.entradaAt, this.salidaAt) < 6 * 60) this.salidaAt = this.toLocal(this.cutAfter(inAt, 1));
+    }
+    this.syncHourlyExit();
+    this.syncPrecios();
+  }
+  onEntradaChange(): void {
+    this.datesTouched = true;
+    if (!this.entradaAt) return;
+    if (this.isPernocte()) {
+      // Conserva las noches: la salida se mueve al corte correspondiente.
+      const n = this.salidaAt ? this.noches() : 1;
+      this.salidaAt = this.toLocal(this.cutAfter(new Date(this.entradaAt), n));
+    } else {
+      this.syncHourlyExit();
+    }
+    this.syncPrecios();
+  }
+  onSalidaChange(): void {
+    this.datesTouched = true;
+    this.syncPrecios();
+  }
+  /** Pernocte: fija la cantidad de noches (mueve la salida al corte). */
+  setNoches(n: number | null): void {
+    if (!this.entradaAt || !n || n < 1) return;
+    this.salidaAt = this.toLocal(this.cutAfter(new Date(this.entradaAt), Math.round(n)));
+    this.syncPrecios();
+  }
+  onPrecioModoChange(r: WRoom): void {
+    if (r.precioModo === 'NOCHE') {
+      if (r.precioNoche == null && r.precio != null) r.precioNoche = Math.round((r.precio / this.noches()) * 100) / 100;
+    }
+    this.syncPrecios();
+  }
+  onPrecioNocheChange(r: WRoom): void {
+    this.syncPrecios();
+    void r;
+  }
+  /** Duración de la reserva distinta a la de la tarifa por horas de la habitación. */
+  duracionNoCoincide(r: WRoom): boolean {
+    const rate = this.rateOf(r);
+    if (!rate || isPernoctaRate(rate) || !this.entradaAt || !this.salidaAt) return false;
+    return Math.abs(durationMinutesOf(this.entradaAt, this.salidaAt) - rate.durationMinutes) > 1;
   }
 
   onRoomTypeChange(r: WRoom): void {
@@ -312,10 +431,20 @@ export class ReservasWizardComponent implements OnInit {
     r.roomNumber = null;
     // El precio del tipo anterior no aplica al nuevo tipo.
     r.precio = null;
+    r.precioNoche = null;
   }
   onRateChange(r: WRoom): void {
-    const rate = this.ratesFor(r.roomTypeId).find((x) => x.id === r.rateId);
-    if (rate) r.precio = Number(rate.price);
+    const rate = this.rateOf(r);
+    if (!rate) return;
+    if (isPernoctaRate(rate)) {
+      // Pernocte: la tarifa es por noche → total = noche × noches.
+      r.precioModo = 'NOCHE';
+      r.precioNoche = Number(rate.price);
+    } else {
+      r.precio = Number(rate.price);
+      this.syncHourlyExit();
+    }
+    this.syncPrecios();
   }
 
   addRoom(): void {
@@ -328,11 +457,11 @@ export class ReservasWizardComponent implements OnInit {
 
   duracionLabel(): string {
     if (!this.entradaAt || !this.salidaAt) return '—';
-    const mins = durationMinutesOf(new Date(this.entradaAt).toISOString(), new Date(this.salidaAt).toISOString());
-    if (mins >= 1440) {
-      const noches = Math.round(mins / 1440);
-      return `${noches} noche(s)`;
+    if (this.isPernocte()) {
+      const n = this.noches();
+      return `${n} ${n === 1 ? 'noche' : 'noches'}`;
     }
+    const mins = durationMinutesOf(new Date(this.entradaAt).toISOString(), new Date(this.salidaAt).toISOString());
     const h = Math.floor(mins / 60);
     const m = mins % 60;
     return `${h}h ${m ? m + 'm' : ''}`.trim();
@@ -358,7 +487,8 @@ export class ReservasWizardComponent implements OnInit {
       });
   }
   freeRoomsFor(r: WRoom): AvailabilityRoom[] {
-    return this.availability().filter((x) => x.available && (!r.roomTypeId || x.roomTypeId === r.roomTypeId));
+    const taken = new Set(this.rooms.filter((o) => o.uid !== r.uid && o.roomId).map((o) => o.roomId));
+    return this.availability().filter((x) => x.available && !taken.has(x.id) && (!r.roomTypeId || x.roomTypeId === r.roomTypeId));
   }
   /** Habitaciones ocupadas del tipo (para mostrar el motivo del conflicto). */
   busyRoomsFor(r: WRoom): AvailabilityRoom[] {
@@ -526,6 +656,26 @@ export class ReservasWizardComponent implements OnInit {
       this.messages.add({ severity: 'warn', summary: 'Falta tipo', detail: 'Cada habitación necesita un tipo.' });
       return false;
     }
+    return this.validatePrecios();
+  }
+  /** Precio > 0 por habitación y duración coherente con la tarifa por horas (el servidor valida lo mismo). */
+  private validatePrecios(): boolean {
+    this.syncPrecios();
+    const i = this.rooms.findIndex((r) => !(Number(r.precio) > 0));
+    if (i >= 0) {
+      this.messages.add({ severity: 'warn', summary: 'Falta el precio', detail: `Habitación ${i + 1}: elige una tarifa o indica el precio.` });
+      return false;
+    }
+    const j = this.rooms.findIndex((r) => this.duracionNoCoincide(r));
+    if (j >= 0) {
+      this.messages.add({ severity: 'warn', summary: 'Duración distinta a la tarifa', detail: `Habitación ${j + 1}: la tarifa por horas no coincide con la entrada y salida. Ajusta la salida o la tarifa.` });
+      return false;
+    }
+    const ids = this.rooms.map((r) => r.roomId).filter((x): x is string => !!x);
+    if (new Set(ids).size !== ids.length) {
+      this.messages.add({ severity: 'warn', summary: 'Habitación repetida', detail: 'Una misma habitación está elegida dos veces.' });
+      return false;
+    }
     return true;
   }
 
@@ -603,6 +753,7 @@ export class ReservasWizardComponent implements OnInit {
     this.modalidad = r.modalidad;
     this.entradaAt = this.toLocal(new Date(r.entradaAt));
     this.salidaAt = this.toLocal(new Date(r.salidaAt));
+    this.datesTouched = true;
     this.rooms = r.habitaciones.map((h) => ({
       uid: h.uid,
       roomTypeId: h.roomTypeId,
@@ -611,6 +762,8 @@ export class ReservasWizardComponent implements OnInit {
       roomNumber: h.roomNumber ?? null,
       rateId: h.rateId ?? null,
       precio: h.precio ?? null,
+      precioModo: h.precioNoche != null ? 'NOCHE' : 'TOTAL',
+      precioNoche: h.precioNoche ?? null,
       adults: h.adults ?? h.guestsCount ?? 1,
       children: h.children ?? 0,
       requisitos: [...h.requisitos],
@@ -666,6 +819,10 @@ export class ReservasWizardComponent implements OnInit {
       this.step.set(1);
       return;
     }
+    if (!this.validatePrecios()) {
+      this.step.set(1);
+      return;
+    }
     if (this.contacto.telefono.trim() ? !this.whatsappValido : this.whatsappObligatorio) {
       this.messages.add({ severity: 'warn', summary: 'WhatsApp del responsable', detail: this.contacto.telefono.trim() ? 'El número de WhatsApp no es válido (ej. 987 654 321 o +51 987 654 321).' : 'El número de WhatsApp es obligatorio para una tentativa, un abono insuficiente o un pago parcial.' });
       this.step.set(2);
@@ -707,6 +864,7 @@ export class ReservasWizardComponent implements OnInit {
         roomId: r.roomId,
         rateId: r.rateId,
         precio: r.precio,
+        precioNoche: this.isPernocte() && r.precioModo === 'NOCHE' ? r.precioNoche : null,
         adults: r.adults,
         children: r.children,
         requisitos: r.requisitos,

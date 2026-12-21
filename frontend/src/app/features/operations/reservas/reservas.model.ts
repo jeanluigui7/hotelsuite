@@ -97,6 +97,9 @@ export interface ReservaHabitacion {
   rateId?: string | null;
   rateLabel?: string | null;
   precio?: number | null;
+  /** Pernocte: noches calculadas por el servidor y precio por noche (null = precio total pactado). */
+  noches?: number | null;
+  precioNoche?: number | null;
   guestsCount: number;
   adults?: number;
   children?: number;
@@ -272,6 +275,7 @@ export interface ReservaApiInput {
     roomId?: string | null;
     rateId?: string | null;
     precio?: number | null;
+    precioNoche?: number | null;
     adults: number;
     children: number;
     requisitos: string[];
@@ -465,6 +469,45 @@ export function representabilityBlockers(r: Reserva): string[] {
 }
 
 /** Duración en minutos entre entrada y salida (mínimo 1). */
+/** ¿Tarifa de pernocte? (flag; el texto es respaldo para tarifas antiguas, igual que el check-in y el servidor). */
+export function isPernoctaRate(rate: { pernocta?: boolean; label: string }): boolean {
+  return !!rate.pernocta || /hotelero|pernocta|pernoctaci/i.test(rate.label);
+}
+
+/** Minutos desde la medianoche de una hora "HH:mm" (Políticas › Horarios). */
+export function hhmmToMin(hhmm: string | undefined, fallback = 12 * 60): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((hhmm ?? '').trim());
+  return m ? Math.min(23, +m[1]) * 60 + Math.min(59, +m[2]) : fallback;
+}
+
+/**
+ * Noches de pernocte = cortes de salida (hora de salida de Políticas) que caen en (entrada, salida].
+ * 14:00 → 12:00 del día siguiente = 1; 02:00 → 12:00 del mismo día = 1; 23:30 → 11:00 tres días después = 3.
+ * La salida se redondea al corte más cercano (una salida tardía no suma noche).
+ * Misma regla que el servidor (que es quien manda).
+ */
+export function nochesReserva(entradaAt: string, salidaAt: string, checkoutHora: string | undefined): number {
+  const a = new Date(entradaAt);
+  const b = new Date(salidaAt);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()) || b <= a) return 1;
+  const cut = hhmmToMin(checkoutHora);
+  const first = new Date(a.getFullYear(), a.getMonth(), a.getDate(), Math.floor(cut / 60), cut % 60, 0, 0);
+  if (first <= a) first.setDate(first.getDate() + 1);
+  if (b <= first) return 1;
+  // Días calendario entre el primer corte y la salida, redondeados al corte más cercano.
+  const firstDay = Date.UTC(first.getFullYear(), first.getMonth(), first.getDate());
+  const outCut = atHour(b, checkoutHora, 12 * 60);
+  const diffMin = (b.getTime() - outCut.getTime()) / 60000;
+  const outDay = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) + (diffMin > 720 ? 86400000 : diffMin <= -720 ? -86400000 : 0);
+  return 1 + Math.max(0, Math.round((outDay - firstDay) / 86400000));
+}
+
+/** Fecha local con la hora "HH:mm" indicada. */
+export function atHour(base: Date, hhmm: string | undefined, fallback: number): Date {
+  const m = hhmmToMin(hhmm, fallback);
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate(), Math.floor(m / 60), m % 60, 0, 0);
+}
+
 export function durationMinutesOf(entradaAt: string, salidaAt: string): number {
   const mins = Math.round((new Date(salidaAt).getTime() - new Date(entradaAt).getTime()) / 60000);
   return Math.max(1, mins);

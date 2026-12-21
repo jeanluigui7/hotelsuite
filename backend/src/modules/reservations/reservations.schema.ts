@@ -22,6 +22,8 @@ const habitacionSchema = z.object({
   roomNumber: z.string().max(40).optional().nullable(),
   rateId: z.string().min(1).optional().nullable(),
   precio: z.coerce.number().min(0).optional().nullable(),
+  // Pernocte: precio por noche (el servidor calcula total = noche × noches). Null = precio total pactado.
+  precioNoche: z.coerce.number().min(0).optional().nullable(),
   adults: z.coerce.number().int().min(1).default(1),
   children: z.coerce.number().int().min(0).default(0),
   requisitos: z.array(z.string().max(120)).default([]),

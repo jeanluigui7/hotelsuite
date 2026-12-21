@@ -22,11 +22,19 @@
         <div class="panel">
           <h3>Estadía</h3>
           <div class="grid">
-            <div class="fld"><label>Modalidad</label><p-select [options]="modalidadOpts" optionLabel="label" optionValue="value" [(ngModel)]="modalidad" styleClass="w-full" /></div>
-            <div class="fld"><label>Entrada</label><input type="datetime-local" [(ngModel)]="entradaAt" /></div>
-            <div class="fld"><label>Salida</label><input type="datetime-local" [(ngModel)]="salidaAt" /></div>
-            <div class="fld"><label>Duración</label><div class="readonly">{{ duracionLabel() }}</div></div>
+            <div class="fld"><label>Modalidad</label><p-select [options]="modalidadOpts" optionLabel="label" optionValue="value" [(ngModel)]="modalidad" (ngModelChange)="onModalidadChange()" styleClass="w-full" /></div>
+            <div class="fld"><label>Entrada</label><input type="datetime-local" [(ngModel)]="entradaAt" (ngModelChange)="onEntradaChange()" /></div>
+            <div class="fld"><label>Salida</label><input type="datetime-local" [(ngModel)]="salidaAt" (ngModelChange)="onSalidaChange()" [readonly]="!isPernocte() && !!hourlyExitLocked()" /></div>
+            @if (isPernocte()) {
+              <div class="fld"><label>Noches</label><p-inputNumber [ngModel]="noches()" (ngModelChange)="setNoches($event)" [min]="1" [max]="60" [showButtons]="true" buttonLayout="horizontal" inputStyleClass="w-3rem" /></div>
+            } @else {
+              <div class="fld"><label>Duración</label><div class="readonly">{{ duracionLabel() }}</div></div>
+            }
           </div>
+          <span class="muted small">
+            @if (isPernocte()) { Las noches se cuentan por la hora de salida de Políticas ({{ cfg()?.horarios?.checkoutHora ?? "12:00" }}); una salida tardía no suma otra noche. }
+            @else { Por horas: la salida se calcula con la duración de la tarifa elegida. }
+          </span>
           <p-button label="Consultar disponibilidad" icon="pi pi-search" severity="secondary" size="small" (onClick)="consultarDisponibilidad()" />
           @if (availabilityChecked) {
             <span class="muted small aprox"><i class="pi pi-check-circle"></i> {{ availability().length }} habitaciones evaluadas para el horario.</span>
@@ -45,11 +53,24 @@
               <div class="room-head"><strong>Habitación {{ i + 1 }}</strong>@if (rooms.length > 1) { <p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" (onClick)="removeRoom(r)" /> }</div>
               <div class="grid">
                 <div class="fld"><label>Tipo</label><p-select [options]="roomTypeOpts()" optionLabel="label" optionValue="value" [(ngModel)]="r.roomTypeId" (onChange)="onRoomTypeChange(r)" placeholder="Seleccionar" styleClass="w-full" /></div>
-                <div class="fld"><label>Tarifa</label><p-select [options]="ratesFor(r.roomTypeId)" optionLabel="label" optionValue="id" [(ngModel)]="r.rateId" (onChange)="onRateChange(r)" placeholder="—" styleClass="w-full"><ng-template let-rt pTemplate="item">{{ rt.label }} · S/ {{ rt.price }}</ng-template></p-select></div>
-                <div class="fld"><label>Precio (S/)</label><p-inputNumber [(ngModel)]="r.precio" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
+                <div class="fld"><label>Tarifa</label><p-select [options]="ratesFor(r.roomTypeId)" optionLabel="label" optionValue="id" [(ngModel)]="r.rateId" (onChange)="onRateChange(r)" [placeholder]="r.roomTypeId && !ratesFor(r.roomTypeId).length ? (isPernocte() ? 'Sin tarifas de pernocte' : 'Sin tarifas por horas') : '—'" styleClass="w-full"><ng-template let-rt pTemplate="item">{{ rt.label }} · S/ {{ rt.price }}{{ isPernocte() ? ' / noche' : '' }}</ng-template></p-select></div>
+                @if (isPernocte()) {
+                  <div class="fld"><label>Precio por</label><p-select [options]="precioModoOpts" optionLabel="label" optionValue="value" [(ngModel)]="r.precioModo" (onChange)="onPrecioModoChange(r)" styleClass="w-full" /></div>
+                  @if (r.precioModo === 'NOCHE') {
+                    <div class="fld"><label>Precio por noche (S/)</label><p-inputNumber [(ngModel)]="r.precioNoche" (ngModelChange)="onPrecioNocheChange(r)" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
+                  } @else {
+                    <div class="fld"><label>Precio total (S/)</label><p-inputNumber [(ngModel)]="r.precio" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
+                  }
+                } @else {
+                  <div class="fld"><label>Precio (S/)</label><p-inputNumber [(ngModel)]="r.precio" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
+                }
                 <div class="fld"><label>Adultos</label><p-inputNumber [(ngModel)]="r.adults" [min]="1" styleClass="w-full" /></div>
                 <div class="fld"><label>Niños</label><p-inputNumber [(ngModel)]="r.children" [min]="0" styleClass="w-full" /></div>
               </div>
+              @if (isPernocte() && r.precioModo === 'NOCHE' && r.precioNoche != null) {
+                <div class="small calc-line">{{ noches() }} {{ noches() === 1 ? 'noche' : 'noches' }} × S/ {{ r.precioNoche | number: '1.2-2' }} = <strong>S/ {{ r.precio ?? 0 | number: '1.2-2' }}</strong></div>
+              }
+              @if (duracionNoCoincide(r)) { <span class="pend-pill small"><i class="pi pi-exclamation-triangle"></i> La tarifa por horas no coincide con la entrada y salida.</span> }
               <div class="grid">
                 <div class="fld"><label>Requisitos (obligatorios)</label><p-multiSelect [options]="attrOpts()" optionLabel="label" optionValue="value" [(ngModel)]="r.requisitos" placeholder="Atributos exigidos" styleClass="w-full" /></div>
                 <div class="fld"><label>Preferencias (deseables)</label><p-multiSelect [options]="attrOpts()" optionLabel="label" optionValue="value" [(ngModel)]="r.preferencias" placeholder="Atributos deseables" styleClass="w-full" /></div>

@@ -8,6 +8,7 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { cashRepository } from '../cash/cash.repository';
 import { reservationsRepository, type ReservationFull, type ReservationListRow, type RichReservationInput } from './reservations.repository';
 import { availabilityService } from './availability.service';
+import { priceUnits, type PricedUnit } from './reservation-pricing';
 import { reservationsConfigService, pctOf, type ReservasConfigDto } from '../reservations-config/reservations-config.service';
 import type { AddPaymentDto, ChangeStatusDto, CreateReservationDto, ShareReservationDto, UpdateReservationDto } from './reservations.schema';
 import { waEvents } from '../whatsapp/events/wa-events.service';
@@ -96,6 +97,8 @@ function serialize(r: ReservationFull, ctx: SerializeCtx = {}) {
     roomNumber: h.roomNumber,
     rateId: h.rateId,
     precio: num(h.price),
+    noches: h.nights ?? null,
+    precioNoche: num(h.nightlyPrice),
     adults: h.adults,
     children: h.children,
     guestsCount: h.adults + h.children,
@@ -242,7 +245,7 @@ async function buildInput(
   scope: RequestScope,
   dto: CreateReservationDto,
   code: string,
-  money: { paid: number; status: string; paymentStatus: string; cfg: ReservasConfigDto },
+  money: { paid: number; status: string; paymentStatus: string; cfg: ReservasConfigDto; priced: PricedUnit[] },
 ): Promise<{ input: RichReservationInput; total: number }> {
   const typeIds = [...new Set(dto.habitaciones.map((h) => h.roomTypeId))];
   const types = await prisma.roomType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true } });
@@ -326,8 +329,10 @@ async function buildInput(
       roomTypeName: h.roomTypeName ?? typeName.get(h.roomTypeId) ?? null,
       roomId: h.roomId ?? null,
       roomNumber: h.roomId ? roomNumber.get(h.roomId) ?? h.roomNumber ?? null : null,
-      rateId: h.rateId ?? null,
-      price: h.precio ?? null,
+      rateId: money.priced[i]?.rateId ?? h.rateId ?? null,
+      price: money.priced[i]?.price ?? h.precio ?? null,
+      nights: money.priced[i]?.nights ?? null,
+      nightlyPrice: money.priced[i]?.nightlyPrice ?? null,
       adults: h.adults,
       children: h.children,
       unitStatus: h.roomId ? 'ASIGNADA' : 'RESERVADA',
@@ -490,8 +495,9 @@ export const reservationsService = {
   async create(scope: RequestScope, dto: CreateReservationDto) {
     const branchId = requireActiveBranch(scope);
     await assertRefs(branchId, dto);
-    await availabilityService.assertAssignedRoomsFree(scope, dto);
     const cfg = await reservationsConfigService.getForBranch(branchId);
+    const priced = await priceUnits(branchId, dto, cfg.horarios.checkoutHora);
+    await availabilityService.assertAssignedRoomsFree(scope, dto);
     const total = totalOf(dto);
     const paidSum = r2(dto.pagos.reduce((acc, p) => acc + p.importe, 0));
     if (paidSum > 0 && total <= 0) throw new ValidationError('Indica el precio de la reserva antes de registrar un pago.');
@@ -501,7 +507,7 @@ export const reservationsService = {
 
     const code = dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`;
     // Nace sin dinero (tentativa); cada pago entra por Caja y luego se recalcula el estado.
-    const { input } = await buildInput(branchId, scope, dto, code, { paid: 0, status: 'PENDING', paymentStatus: 'SIN_PAGO', cfg });
+    const { input } = await buildInput(branchId, scope, dto, code, { paid: 0, status: 'PENDING', paymentStatus: 'SIN_PAGO', cfg, priced });
     const r = await reservationsRepository.createFull(input);
     const ref: ResvRef = { id: r.id, code: r.code, contactName: r.contactName, guestName: r.guestName };
     for (const p of dto.pagos) await registerPayment(scope, branchId, ref, p);
@@ -527,8 +533,9 @@ export const reservationsService = {
     if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('Solo se pueden modificar reservas pendientes o confirmadas.');
     if (existing.rooms.some((u) => u.unitStatus === 'EN_ESTADIA')) throw new ConflictError('La reserva ya tiene habitaciones ingresadas; no se puede modificar desde aquí.');
     await assertRefs(branchId, dto);
-    await availabilityService.assertAssignedRoomsFree(scope, dto, id);
     const cfg = await reservationsConfigService.getForBranch(branchId);
+    const priced = await priceUnits(branchId, dto, cfg.horarios.checkoutHora);
+    await availabilityService.assertAssignedRoomsFree(scope, dto, id);
     // Los pagos NO se editan aquí (se registran desde el detalle y quedan con su vínculo a caja).
     const paid = Number(existing.paid ?? 0);
     const total = totalOf(dto);
@@ -536,7 +543,7 @@ export const reservationsService = {
     const st = paymentStateOf(total, paid, cfg.adelantos.minimoPct);
     assertContactPhone(cfg, st, dto.contacto.telefono);
     const code = existing.code ?? (dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`);
-    const { input } = await buildInput(branchId, scope, dto, code, { paid, status: statusForState(st), paymentStatus: st, cfg });
+    const { input } = await buildInput(branchId, scope, dto, code, { paid, status: statusForState(st), paymentStatus: st, cfg, priced });
     const { reservation, ...rest } = input;
     // Conserva la aceptación ya registrada y su fecha si el asistente no la cambia.
     const headerUpdate: Prisma.ReservationUncheckedUpdateInput = { ...reservation, branchId: undefined, createdByUserId: undefined };

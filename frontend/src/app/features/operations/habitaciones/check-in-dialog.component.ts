@@ -301,6 +301,7 @@ const PAY_TYPES = [
               <div class="kv"><span>Tarifa seleccionada:</span><strong>{{ rateLabel() }}</strong></div>
               <div class="kv"><span>Precio base:</span><strong>S/ {{ precioBase() | number: '1.2-2' }}</strong></div>
               @if (resvInfo(); as ri) {
+                @if (resvPrecioPactado() != null) { <div class="kv resv"><span>Precio pactado en la reserva:</span><strong>S/ {{ resvPrecioPactado() | number: '1.2-2' }}</strong></div> }
                 <div class="kv resv"><span>Prepago de reserva {{ ri.codigo }}:</span><strong>− S/ {{ creditoReserva() | number: '1.2-2' }}</strong></div>
                 @if (ingresoRegla(); as rg) { <div class="status {{ rg.ok ? 'ok' : 'warn' }}"><i class="pi" [class.pi-info-circle]="rg.ok" [class.pi-lock]="!rg.ok"></i> {{ rg.texto }}</div> }
               }
@@ -609,18 +610,47 @@ export class CheckInDialogComponent {
   /** Reserva que se cumple con este check-in (prepago disponible) y Políticas de ingreso. */
   readonly resvInfo = signal<{ codigo: string; disponible: number } | null>(null);
   readonly resvCfg = signal<ReservasConfigData | null>(null);
+  /** Habitación de la reserva que se cumple aquí: tarifa, noches y precio pactado (congelado). */
+  readonly resvUnit = signal<{ rateId: string | null; nights: number | null; price: number | null } | null>(null);
+  private resvPrefilled = false;
   private loadReservation(): void {
     this.resvInfo.set(null);
+    this.resvUnit.set(null);
+    this.resvPrefilled = false;
     const id = this._reservationId;
     if (!id) return;
     this.ops.reservationGet(id).subscribe({
       next: (res) => {
         const r = res.data as unknown as Reserva | undefined;
-        if (r && this._reservationId === id) this.resvInfo.set({ codigo: r.codigo, disponible: Math.max(0, Number(r.prepagoDisponible ?? r.pagado ?? 0)) });
+        if (r && this._reservationId === id) {
+          this.resvInfo.set({ codigo: r.codigo, disponible: Math.max(0, Number(r.prepagoDisponible ?? r.pagado ?? 0)) });
+          const roomId = this.targetRoomId ?? this._room?.id ?? null;
+          const typeId = this.freeRooms().find((x) => x.id === roomId)?.roomType?.id ?? this._room?.roomType?.id ?? null;
+          const open = r.habitaciones.filter((h) => h.estadoUnidad !== 'EN_ESTADIA' && h.estadoUnidad !== 'CANCELADA' && h.estadoUnidad !== 'FINALIZADA');
+          const u = open.find((h) => h.roomId && h.roomId === roomId) ?? open.find((h) => !h.roomId && h.roomTypeId === typeId) ?? null;
+          this.resvUnit.set(u ? { rateId: u.rateId ?? null, nights: u.noches ?? null, price: u.precio ?? null } : null);
+          this.applyResvUnit();
+        }
       },
       error: () => this.resvInfo.set(null),
     });
     this.ops.reservationsConfig().subscribe({ next: (res) => this.resvCfg.set((res.data as ReservasConfigData) ?? null), error: () => this.resvCfg.set(null) });
+  }
+  /** Precarga la tarifa, las noches y el precio pactado de la reserva (una vez, cuando ya hay tarifas). */
+  private applyResvUnit(): void {
+    const u = this.resvUnit();
+    if (!u || this.resvPrefilled || !u.rateId || !this.rates().some((r) => r.id === u.rateId)) return;
+    this.resvPrefilled = true;
+    this.selectedRateId = u.rateId;
+    this.onRate();
+    if (this.isPernoctaRate() && u.nights) this.setNights(u.nights);
+  }
+  /** ¿Se ingresa con la misma tarifa (y noches) de la reserva? Entonces rige su precio pactado. */
+  resvPrecioPactado(): number | null {
+    const u = this.resvUnit();
+    if (!u || u.price == null || this.isCustom() || this.selectedRateId !== u.rateId) return null;
+    if (this.isPernoctaRate() && u.nights != null && this.nights !== u.nights) return null;
+    return Number(u.price);
   }
   private loadPrefillGuest(): void {
     if (!this._prefillGuestId) return;
@@ -735,7 +765,7 @@ export class CheckInDialogComponent {
     this.lines.set([]); this.addGuests.set([]); this.pays.set([]); this.debts.set({ items: [], total: 0 }); this.foundGuestId = null; this.blacklistInfo.set(null);
 
     this.loadCommissions();
-    this.catalog.rates.list({ roomTypeId: room.roomType.id }).subscribe((res) => this.rates.set(res.data ?? []));
+    this.catalog.rates.list({ roomTypeId: room.roomType.id }).subscribe((res) => { this.rates.set(res.data ?? []); this.applyResvUnit(); });
     this.catalog.clientTiers.list({ pageSize: 100, sortBy: 'name' }).subscribe((res) => this.tiers.set(res.data ?? []));
     this.inventory.products.list({ pageSize: 300, status: 'active', area: 'RECEPTION' }).subscribe((res) => this.products.set(res.data ?? []));
     this.ops.map().subscribe((res) => this.freeRooms.set((res.data ?? []).filter((r) => r.status === 'FREE' || r.id === room.id)));
@@ -768,7 +798,7 @@ export class CheckInDialogComponent {
     this.prodSearch = ''; this.categoryFilter = null; this.comprobante = false;
     this.nights = 1; this.manualNights = false;
     this.lines.set([]); this.addGuests.set([]); this.pays.set([]); this.debts.set({ items: [], total: 0 });
-    this.foundGuestId = null; this.blacklistInfo.set(null); this._reservationId = null; this._prefillGuestId = null; this.resvInfo.set(null);
+    this.foundGuestId = null; this.blacklistInfo.set(null); this._reservationId = null; this._prefillGuestId = null; this.resvInfo.set(null); this.resvUnit.set(null); this.resvPrefilled = false;
     // Sin habitación → sin tarifas hasta que se elija una (no hay autoselección de tarifa).
     this.rates.set([]);
     this.loadCommissions();
@@ -828,7 +858,10 @@ export class CheckInDialogComponent {
     const target = this.freeRooms().find((r) => r.id === this.targetRoomId);
     if (!target) return;
     this.selectedRateId = null; this.finalPrice = null; this.customPrice = null;
-    this.catalog.rates.list({ roomTypeId: target.roomType.id }).subscribe((res) => this.rates.set(res.data ?? []));
+    this.rates.set([]);
+    this.catalog.rates.list({ roomTypeId: target.roomType.id }).subscribe((res) => { this.rates.set(res.data ?? []); this.applyResvUnit(); });
+    // Otra habitación: se vuelve a ubicar la habitación de la reserva que le corresponde.
+    if (this._reservationId) this.loadReservation();
   }
 
   /** Busca el huésped por documento: autocompleta nombre/teléfono y carga deudas. */
@@ -1001,7 +1034,7 @@ export class CheckInDialogComponent {
     this.recomputeNights();
   }
   recomputeNights(): void {
-    this.finalPrice = Math.round(this.nights * this.ratePrice() * 100) / 100;
+    this.finalPrice = this.resvPrecioPactado() ?? Math.round(this.nights * this.ratePrice() * 100) / 100;
     this.syncCheckoutInput(this.checkoutDate());
   }
   private syncCheckoutInput(out: Date): void {
@@ -1045,6 +1078,9 @@ export class CheckInDialogComponent {
     if (!rate) return 0;
     // Pernoctación: usa el precio final (noches × tarifa, editable).
     if (this.isPernocta(rate) && this.finalPrice != null) return this.finalPrice;
+    // Reserva por horas con la misma tarifa: precio pactado (el servidor aplica el mismo).
+    const pactado = this.resvPrecioPactado();
+    if (pactado != null) return pactado;
     const tier = this.tiers().find((t) => t.id === this.selectedTierId);
     const disc = tier ? Number(tier.discountPercent) : 0;
     return Math.round(Number(rate.price) * (1 - disc / 100) * 100) / 100;

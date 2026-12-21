@@ -1151,7 +1151,9 @@ model ReservationRoom {
   roomId        String?
   roomNumber    String?
   rateId        String?
-  price         Decimal? @db.Decimal(10, 2)
+  price         Decimal? @db.Decimal(10, 2) // total de la unidad (congelado)
+  nights        Int? // noches de pernocte (calculadas con la hora de salida de Políticas)
+  nightlyPrice  Decimal? @db.Decimal(10, 2) // precio por noche; null = precio total pactado
   adults        Int      @default(1)
   children      Int      @default(0)
   unitStatus    String   @default("RESERVADA") // RESERVADA | ASIGNADA | EN_ESTADIA | FINALIZADA | CANCELADA

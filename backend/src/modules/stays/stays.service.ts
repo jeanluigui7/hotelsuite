@@ -375,8 +375,23 @@ export const staysService = {
         plannedCheckoutAt = new Date(checkInAt.getTime() + rate.durationMinutes * 60_000);
       }
     }
-    // Precio final editable (priceOverride) o tarifa con descuento de tier.
-    const priceAgreed = dto.priceOverride != null ? round2(dto.priceOverride) : applyDiscount(basePrice, discount);
+    // Reserva: el precio pactado de la habitación queda CONGELADO (aunque la tarifa haya cambiado),
+    // siempre que se ingrese con la misma tarifa y, en pernocte, las mismas noches reservadas.
+    let reservedPrice: number | null = null;
+    if (dto.reservationId && rate && dto.priceOverride == null) {
+      const units = await prisma.reservationRoom.findMany({
+        where: { reservationId: dto.reservationId, unitStatus: { in: ['RESERVADA', 'ASIGNADA'] } },
+        select: { roomId: true, roomTypeId: true, rateId: true, price: true, nights: true },
+        orderBy: { sortOrder: 'asc' },
+      });
+      const unit = units.find((u) => u.roomId === dto.roomId) ?? units.find((u) => !u.roomId && u.roomTypeId === room.roomTypeId);
+      const isPern = rate.pernocta || /hotelero|pernocta|pernoctaci/i.test(rate.label);
+      if (unit?.price != null && unit.rateId === rate.id && (!isPern || unit.nights == null || unit.nights === (dto.nights ?? 1))) {
+        reservedPrice = round2(Number(unit.price));
+      }
+    }
+    // Precio final editable (priceOverride), precio pactado en la reserva o tarifa con descuento de tier.
+    const priceAgreed = dto.priceOverride != null ? round2(dto.priceOverride) : reservedPrice ?? applyDiscount(basePrice, discount);
 
     // Beneficios incluidos en la tarifa: se CONGELAN como StayBenefit (editar la tarifa luego no los
     // altera). La cantidad se resuelve por asignación (× personas) y frecuencia (× noches contratadas).
