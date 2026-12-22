@@ -88,6 +88,28 @@
           <p class="muted small">Es la única excepción a las condiciones de ingreso.</p>
         }
 
+        @case ('reparto') {
+          <h3>Reparto del abono entre habitaciones</h3>
+          <p class="muted small">Al hacer check-in de una reserva con varias habitaciones, el abono disponible se reparte en proporción al precio de cada habitación aún por ingresar; la última toma el resto. Nunca se acredita dos veces ni genera un nuevo movimiento de caja.</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.repartoAbono.permitirPersonalizado" /> Permitir aplicar otro monto en una habitación (cliente que pagó por una habitación concreta)</label>
+          <p class="muted small">El monto personalizado no puede superar lo disponible de la reserva ni el precio de la habitación, y queda registrado en la bitácora.</p>
+        }
+
+        @case ('conflictos') {
+          <h3>Alquiler sobre una habitación reservada</h3>
+          <p class="muted small">Si un alquiler choca con una reserva de esa habitación, recepción debe resolverla en un modal obligatorio antes de ocupar. Una reserva <strong>confirmada</strong> siempre bloquea su habitación en su horario (más el tiempo de preparación).</p>
+          <h4>Tentativa (sin abono)</h4>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.conflictos.tentativaReasignar" /> Permitir reasignarla a otra habitación compatible</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.conflictos.tentativaSinNumero" /> Permitir dejarla sin número (se asigna a su llegada)</label>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.conflictos.tentativaCancelar" /> Permitir cancelarla (con motivo)</label>
+          <h4>Abono insuficiente</h4>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.conflictos.abonoReasignar" /> Permitir reasignarla a otra habitación compatible</label>
+          <p class="muted small">Siempre se puede mantener la reserva (elegir otra habitación para el alquiler) o abrirla para gestionar su cancelación y el dinero recibido. El abono nunca se elimina ni se ignora.</p>
+          <h4>Aviso al cliente</h4>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.conflictos.avisarWhatsapp" /> Avisar por WhatsApp después de reasignar, dejar sin número o cancelar</label>
+          <p class="muted small">Si la sucursal tiene WhatsApp conectado se envía automático y se registra el estado real; si no, se abre el mensaje armado en WhatsApp para enviarlo.</p>
+        }
+
         @case ('cancelacion') {
           <h3>Cancelaciones y No show</h3>
           <div class="rules">

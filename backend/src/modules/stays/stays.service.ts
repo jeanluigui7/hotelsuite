@@ -24,6 +24,8 @@ import { staysRepository, type StayWithRelations } from './stays.repository';
 import { waEvents } from '../whatsapp/events/wa-events.service';
 import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
 import { availabilityService } from '../reservations/availability.service';
+import { reservationsConfigService } from '../reservations-config/reservations-config.service';
+import { assertEntryRule, planReservationCredit, priceExtras, type CreditPlan } from './reservation-checkin';
 import type { CancelCheckInDto, CancelRenewalDto, ChangeRoomDto, CheckInDto, CheckOutDto, RevertCheckOutDto, PayStayDto, RenewDto, UpdateStayDetailsDto } from './stays.schema';
 
 const SORTABLE = ['checkInAt', 'plannedCheckoutAt', 'status'] as const;
@@ -369,6 +371,29 @@ export const staysService = {
     // Precio final editable (priceOverride), precio pactado en la reserva o tarifa con descuento de tier.
     const priceAgreed = dto.priceOverride != null ? round2(dto.priceOverride) : reservedPrice ?? applyDiscount(basePrice, discount);
 
+    // R1-B3 · Check-in de reserva controlado por el servidor: reparto del abono (proporcional o
+    // personalizado) y condiciones de ingreso de Políticas, con los cobros de ESTA operación, ANTES de
+    // ocupar la habitación (no se puede omitir desde el navegador).
+    const saleArea = dto.sale?.sourceArea ?? 'RECEPTION';
+    const extrasTotal = dto.sale?.items.length ? await priceExtras(branchId, dto.sale.items, saleArea) : 0;
+    const payTotal = round2((dto.sale?.payments ?? []).reduce((a, p) => a + p.amount, 0));
+    let creditPlan: CreditPlan | null = null;
+    if (dto.reservationId) {
+      const rcfg = await reservationsConfigService.getForBranch(branchId);
+      creditPlan = await planReservationCredit(branchId, dto.reservationId, room, priceAgreed, dto.reservationCredit, rcfg);
+      const isPern = !!rate && (rate.pernocta || /hotelero|pernocta|pernoctaci/i.test(rate.label));
+      assertEntryRule(rcfg, {
+        custom: !rate,
+        pernocta: isPern,
+        nights: isPern ? dto.nights ?? 1 : 0,
+        total: priceAgreed + extrasTotal,
+        paid: creditPlan.credit + payTotal,
+      });
+    }
+    if (dto.sale && payTotal > round2(priceAgreed - (creditPlan?.credit ?? 0) + extrasTotal) + 0.009) {
+      throw new ValidationError('El pago excede el total a cobrar en el check-in.');
+    }
+
     // Beneficios incluidos en la tarifa: se CONGELAN como StayBenefit (editar la tarifa luego no los
     // altera). La cantidad se resuelve por asignación (× personas) y frecuencia (× noches contratadas).
     let benefitRows: StayBenefitRow[] = [];
@@ -423,15 +448,14 @@ export const staysService = {
     // R1-A (2026-12): el prepago se acredita UNA sola vez en total (disponible = pagado − ya acreditado a
     // otras habitaciones de la misma reserva) y la venta RESERVA cubre SOLO la parte prepagada de la
     // tarifa; el saldo lo cobra recepción en la venta del check-in (sin duplicar la tarifa).
+    // R1-B3: el monto acreditado sale del plan validado arriba (proporcional o personalizado).
     let reservationCreditApplied = 0;
-    if (dto.reservationId) {
-      const resv = await prisma.reservation.findUnique({ where: { id: dto.reservationId }, select: { paid: true, code: true } });
-      const alreadyApplied = await reservationsRepository.appliedPrepaid(dto.reservationId);
-      const prepaid = round2(Math.max(0, Number(resv?.paid ?? 0) - alreadyApplied));
-      if (prepaid > 0) {
+    if (dto.reservationId && creditPlan) {
+      const resv = { code: creditPlan.code };
+      {
         const existingSale = await prisma.sale.findFirst({ where: { stayId: created.id, status: { not: 'CANCELLED' } } });
         const price = round2(Number(created.priceAgreed));
-        const applied = round2(Math.min(prepaid, price));
+        const applied = round2(Math.min(creditPlan.credit, price));
         if (!existingSale && applied > 0) {
           reservationCreditApplied = applied;
           await prisma.sale.create({
@@ -445,8 +469,8 @@ export const staysService = {
           void recordActivity(scope, {
             activity: 'DEBT_PAYMENT', area: 'HOSPEDAJE', roomId: room.id, entityId: created.id,
             reference: `Hab. ${room.number}`,
-            detail: `Prepago de reserva acreditado · S/ ${applied.toFixed(2)}${applied < price ? ` de S/ ${price.toFixed(2)} (saldo por cobrar)` : ' (habitación cubierta)'} · sin reingreso de caja`,
-            meta: { stayId: created.id, reservationId: dto.reservationId, prepaidApplied: applied, roomPrice: price, method: 'RESERVA' },
+            detail: `Prepago de reserva acreditado · S/ ${applied.toFixed(2)}${applied < price ? ` de S/ ${price.toFixed(2)} (saldo por cobrar)` : ' (habitación cubierta)'}${creditPlan.custom ? ` · reparto personalizado (proporcional S/ ${creditPlan.suggested.toFixed(2)})` : ''} · sin reingreso de caja`,
+            meta: { stayId: created.id, reservationId: dto.reservationId, prepaidApplied: applied, roomPrice: price, method: 'RESERVA', available: creditPlan.available, suggested: creditPlan.suggested, custom: creditPlan.custom },
           });
         }
       }
@@ -480,9 +504,31 @@ export const staysService = {
         meta: { room: room.number, base: basePrice, final: finalP, tierId: dto.tierId ?? null, priceOverride: dto.priceOverride ?? null, guest: gName || null, stayId: created.id },
       });
     }
+    // R1-B3 · Cobro del check-in en la misma operación: saldo de la tarifa (precio − abono) + extras.
+    // Ya se validó (regla de ingreso, stock, sobrepago) antes de ocupar; si aun así falla, se informa
+    // sin ocultarlo para que recepción lo registre desde la estancia.
+    let saleId: string | null = null;
+    let saleError: string | null = null;
+    if (dto.sale) {
+      const tarifaSaldo = round2(Number(created.priceAgreed) - reservationCreditApplied);
+      const items = [
+        ...(tarifaSaldo > 0.009 || reservationCreditApplied <= 0
+          ? [{ description: `Tarifa: ${rate?.label ?? 'Tarifa personalizada'}${reservationCreditApplied > 0 ? ' · saldo' : ''}`, unitPrice: Math.max(0, tarifaSaldo), quantity: 1 }]
+          : []),
+        ...dto.sale.items,
+      ];
+      if (items.length || dto.sale.payments.length) {
+        try {
+          const sale = await salesService.create(scope, { stayId: created.id, items, payments: dto.sale.payments, sourceArea: saleArea, opToken: dto.sale.opToken });
+          saleId = (sale as { id: string }).id;
+        } catch (e) {
+          saleError = e instanceof Error ? e.message : 'No se pudo registrar el cobro.';
+        }
+      }
+    }
     // WhatsApp: bienvenida al huésped + nuevo alquiler (se arman ~60 s después, con pago/vuelto/WiFi).
     waEvents.checkIn({ branchId: created.branchId, stayId: created.id, userId: scope.userId });
-    return { ...serialize(created), reservationCreditApplied };
+    return { ...serialize(created), reservationCreditApplied, saleId, saleError };
   },
 
   /** Pendiente de pago de una estancia: recargos (balanceDue) + ventas OPEN no pagadas. */

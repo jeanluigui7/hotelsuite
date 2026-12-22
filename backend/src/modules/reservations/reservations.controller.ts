@@ -4,7 +4,8 @@ import { paginationSchema } from '../../shared/pagination';
 import { UnauthorizedError } from '../../shared/errors';
 import { reservationsService } from './reservations.service';
 import { availabilityService } from './availability.service';
-import { addPaymentSchema, assignRoomSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, createReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
+import { reservationNotifyService } from './reservation-notify.service';
+import { addPaymentSchema, assignRoomSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, createReservationSchema, notifyReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
 
 export const reservationsController = {
   async list(req: Request, res: Response): Promise<void> {
@@ -57,6 +58,12 @@ export const reservationsController = {
     const dto = cancelReservationSchema.parse(req.body);
     res.status(200).json(ok(await reservationsService.cancel(req.scope, req.params.id, dto)));
   },
+  async notify(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = notifyReservationSchema.parse(req.body);
+    res.status(200).json(ok(await reservationNotifyService.notify(req.scope, req.params.id, dto)));
+  },
+
   async share(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
     const dto = shareReservationSchema.parse(req.body);

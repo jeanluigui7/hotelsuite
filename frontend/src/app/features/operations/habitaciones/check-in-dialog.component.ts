@@ -24,7 +24,8 @@ import { FinanceApiService } from '../../finance/services/finance-api.service';
 import { OperationsApiService } from '../services/operations-api.service';
 import type { CheckInInput, RoomMapItem, Stay } from '../services/operations.models';
 import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
-import type { Reserva, ReservasConfigData } from '../reservas/reservas.model';
+import type { Reserva, ReservasConfigData, ReservationHoldConflict } from '../reservas/reservas.model';
+import { ReservaConflictoDialogComponent } from './reserva-conflicto-dialog.component';
 
 type Tab = 'huesped' | 'adicionales' | 'venta' | 'pago';
 interface TicketByStay {
@@ -57,7 +58,7 @@ const PAY_TYPES = [
 @Component({
   selector: 'app-check-in-dialog',
   standalone: true,
-  imports: [WaButtonComponent, DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, ToggleSwitchModule],
+  imports: [WaButtonComponent, ReservaConflictoDialogComponent, DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, ToggleSwitchModule],
   template: `
     <p-dialog [visible]="visible" (visibleChange)="onVisibleChange($event)" [modal]="true"
               [style]="{ width: '960px', maxWidth: '97vw' }" [header]="blankMode() ? 'Registrar Check-in' : 'Cambiar Estado de Habitación'" styleClass="ci-dialog">
@@ -302,7 +303,20 @@ const PAY_TYPES = [
               <div class="kv"><span>Precio base:</span><strong>S/ {{ precioBase() | number: '1.2-2' }}</strong></div>
               @if (resvInfo(); as ri) {
                 @if (resvPrecioPactado() != null) { <div class="kv resv"><span>Precio pactado en la reserva:</span><strong>S/ {{ resvPrecioPactado() | number: '1.2-2' }}</strong></div> }
-                <div class="kv resv"><span>Prepago de reserva {{ ri.codigo }}:</span><strong>− S/ {{ creditoReserva() | number: '1.2-2' }}</strong></div>
+                <div class="kv resv"><span>Abono de la reserva {{ ri.codigo }}:</span><strong>− S/ {{ creditoReserva() | number: '1.2-2' }}</strong></div>
+                @if (ri.othersCount > 0 || creditCustom != null) {
+                  <div class="resv-reparto">
+                    <small>Disponible S/ {{ ri.disponible | number: '1.2-2' }} · proporcional a esta habitación S/ {{ creditoSugerido() | number: '1.2-2' }}{{ ri.othersCount > 0 ? ' (quedan ' + ri.othersCount + ' hab. por ingresar)' : '' }}</small>
+                    @if (resvCfg()?.repartoAbono?.permitirPersonalizado) {
+                      @if (creditCustom == null) {
+                        <button type="button" class="link-btn" (click)="creditCustom = creditoSugerido()">Aplicar otro monto</button>
+                      } @else {
+                        <span class="rp-edit"><span class="cur">S/</span><input type="number" min="0" [max]="creditoMax()" step="0.01" [(ngModel)]="creditCustom" />
+                          <button type="button" class="link-btn" (click)="creditCustom = null">Usar proporcional</button></span>
+                      }
+                    }
+                  </div>
+                }
                 @if (ingresoRegla(); as rg) { <div class="status {{ rg.ok ? 'ok' : 'warn' }}"><i class="pi" [class.pi-info-circle]="rg.ok" [class.pi-lock]="!rg.ok"></i> {{ rg.texto }}</div> }
               }
               @if (isPernoctaRate() && applyEarly) {
@@ -407,6 +421,10 @@ const PAY_TYPES = [
       </ng-template>
     </p-dialog>
 
+    <!-- R1-B3 · Alquiler que choca con una reserva: modal obligatorio -->
+    <app-reserva-conflicto-dialog [conflict]="holdConflict()" [rentRoomId]="targetRoomId ?? room?.id ?? null"
+      (resolved)="onConflictResolved()" (closed)="onConflictClosed()" />
+
     <!-- Autorización Admin/Gerente para tarifa personalizada bloqueada -->
     <p-dialog [(visible)]="blockAuthVisible" [modal]="true" [style]="{ width: '30rem', maxWidth: '95vw' }" [closable]="false" header="Autorización de tarifa personalizada">
       <p class="vknote">La tarifa personalizada está <b>bloqueada</b> para este tipo de habitación. Como administrador, puedes autorizar esta operación indicando el motivo (quedará registrado).</p>
@@ -420,6 +438,10 @@ const PAY_TYPES = [
   `,
   styles: [
     `
+      .resv-reparto { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; margin: -0.15rem 0 0.4rem; font-size: 0.78rem; color: #94a3b8; }
+      .link-btn { background: none; border: 0; padding: 0; color: var(--p-primary-color, #60a5fa); cursor: pointer; font: inherit; text-decoration: underline; }
+      .rp-edit { display: inline-flex; align-items: center; gap: 0.35rem; }
+      .rp-edit input { width: 6.5rem; background: transparent; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 6px; color: inherit; padding: 0.2rem 0.4rem; font: inherit; }
       .bl-wrap { text-align: center; padding: 0.5rem 0.3rem; }
       .ph-row { display: flex; gap: 0.4rem; align-items: stretch; }
       .ph-row input { flex: 1; min-width: 0; }
@@ -608,7 +630,13 @@ export class CheckInDialogComponent {
   get reservationId(): string | null { return this._reservationId; }
 
   /** Reserva que se cumple con este check-in (prepago disponible) y Políticas de ingreso. */
-  readonly resvInfo = signal<{ codigo: string; disponible: number } | null>(null);
+  readonly resvInfo = signal<{ codigo: string; disponible: number; thisW: number | null; othersW: number; othersCount: number } | null>(null);
+  /** R1-B3 · Abono personalizado para esta habitación (null = proporcional al precio). */
+  creditCustom: number | null = null;
+  /** R1-B3 · Conflicto con una reserva devuelto por el servidor (abre el modal obligatorio). */
+  readonly holdConflict = signal<ReservationHoldConflict | null>(null);
+  /** Token idempotente del cobro del check-in (anti doble envío); se reinicia al completar. */
+  private checkinOpToken = '';
   readonly resvCfg = signal<ReservasConfigData | null>(null);
   /** Habitación de la reserva que se cumple aquí: tarifa, noches y precio pactado (congelado). */
   readonly resvUnit = signal<{ rateId: string | null; nights: number | null; price: number | null } | null>(null);
@@ -623,11 +651,19 @@ export class CheckInDialogComponent {
       next: (res) => {
         const r = res.data as unknown as Reserva | undefined;
         if (r && this._reservationId === id) {
-          this.resvInfo.set({ codigo: r.codigo, disponible: Math.max(0, Number(r.prepagoDisponible ?? r.pagado ?? 0)) });
           const roomId = this.targetRoomId ?? this._room?.id ?? null;
           const typeId = this.freeRooms().find((x) => x.id === roomId)?.roomType?.id ?? this._room?.roomType?.id ?? null;
           const open = r.habitaciones.filter((h) => h.estadoUnidad !== 'EN_ESTADIA' && h.estadoUnidad !== 'CANCELADA' && h.estadoUnidad !== 'FINALIZADA');
-          const u = open.find((h) => h.roomId && h.roomId === roomId) ?? open.find((h) => !h.roomId && h.roomTypeId === typeId) ?? null;
+          const u = open.find((h) => h.roomId && h.roomId === roomId) ?? open.find((h) => !h.roomId && h.roomTypeId === typeId) ?? open.find((h) => !h.roomId) ?? null;
+          const others = open.filter((h) => h !== u);
+          this.creditCustom = null;
+          this.resvInfo.set({
+            codigo: r.codigo,
+            disponible: Math.max(0, Number(r.prepagoDisponible ?? r.pagado ?? 0)),
+            thisW: u?.precio != null ? Number(u.precio) : null,
+            othersW: others.reduce((a, h) => a + (Number(h.precio ?? 0) || 0), 0),
+            othersCount: others.length,
+          });
           this.resvUnit.set(u ? { rateId: u.rateId ?? null, nights: u.noches ?? null, price: u.precio ?? null } : null);
           this.applyResvUnit();
         }
@@ -661,9 +697,30 @@ export class CheckInDialogComponent {
   }
   /** Prepago de la reserva que se descuenta de la tarifa (una sola vez, sin reingreso de caja). */
   creditoReserva(): number {
+    if (!this.resvInfo()) return 0;
+    if (this.creditCustom != null && this.resvCfg()?.repartoAbono?.permitirPersonalizado) {
+      return Math.round(Math.max(0, Math.min(Number(this.creditCustom) || 0, this.creditoMax())) * 100) / 100;
+    }
+    return this.creditoSugerido();
+  }
+  /** Tope del abono en esta habitación: lo disponible de la reserva y el precio de la habitación. */
+  creditoMax(): number {
+    const ri = this.resvInfo();
+    return ri ? Math.round(Math.min(ri.disponible, this.precioBase()) * 100) / 100 : 0;
+  }
+  /**
+   * R1-B3 · Reparto proporcional (misma fórmula que el servidor): disponible × precio de esta
+   * habitación / precio de las habitaciones aún por ingresar; la última toma todo lo disponible.
+   */
+  creditoSugerido(): number {
     const ri = this.resvInfo();
     if (!ri) return 0;
-    return Math.round(Math.min(ri.disponible, this.precioBase()) * 100) / 100;
+    let share: number;
+    const thisW = ri.thisW ?? this.precioBase();
+    if (ri.othersCount === 0) share = ri.disponible;
+    else if (thisW + ri.othersW > 0.009) share = Math.round(((ri.disponible * thisW) / (thisW + ri.othersW)) * 100) / 100;
+    else share = Math.round((ri.disponible / (ri.othersCount + 1)) * 100) / 100;
+    return Math.min(share, this.creditoMax());
   }
   /**
    * Condiciones de ingreso (Políticas de reservas): por horas, personalizada y 1 noche exigen el pago
@@ -1272,9 +1329,41 @@ export class CheckInDialogComponent {
     } else {
       input.newGuest = { documentType: this.docType as never, documentNumber: this.docNumber, firstName: this.guestName, lastName: '', phone: this.phone || '', email: '', nationality: this.nationality.trim() || undefined, documentPhotoUrl: this.docPhoto() || undefined };
     }
+    // R1-B3 · Reserva: el cobro viaja en la MISMA operación; el servidor arma el saldo de la tarifa
+    // (precio − abono), reparte el abono y valida las condiciones de ingreso antes de ocupar.
+    const resvMode = !!this.reservationId;
+    if (resvMode) {
+      input.reservationCredit = this.creditCustom != null && this.resvCfg()?.repartoAbono?.permitirPersonalizado ? this.creditoReserva() : undefined;
+      input.sale = {
+        items: [
+          ...(this.earlyCharge() > 0 ? [{ description: 'Early Check-in', unitPrice: this.earlyCharge(), quantity: 1 }] : []),
+          ...this.lines().map((l) => ({ productId: l.product.id, quantity: l.quantity })),
+        ],
+        payments: this.pays().filter((p) => (p.amount || 0) > 0).map((p) => ({ method: this.payMeta(p.type).backend, amount: Math.round(this.payNet(p) * 100) / 100, reference: p.reference?.trim() || undefined })),
+        sourceArea: 'RECEPTION',
+        opToken: this.checkinOpToken ||= `ci-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      };
+    }
     this.ops.checkIn(input).subscribe({
       next: (res) => {
-        const stay = res.data as (Stay & { reservationCreditApplied?: number }) | undefined;
+        const stay = res.data as (Stay & { reservationCreditApplied?: number; saleId?: string | null; saleError?: string | null }) | undefined;
+        if (resvMode && stay?.id) {
+          this.checkinOpToken = '';
+          const paid = (input.sale?.payments.length ?? 0) > 0;
+          this.waNotify = { stayId: stay.id, sale: false, vuelto: !stay.saleId || this.cashVuelto() <= 0, sent: false };
+          this.afterCheckin(stay.id);
+          this.markWaStep('sale');
+          if (stay.saleError) {
+            this.messages.add({
+              severity: 'error', sticky: true, summary: '⚠ Cobro NO registrado',
+              detail: `La habitación quedó ocupada, pero el cobro no se guardó: ${stay.saleError}. Regístralo desde la estancia (Ticket/Vender) para que figure en la caja.`,
+            });
+            this.finish('Habitación ocupada — FALTA registrar el cobro.');
+          } else {
+            this.finish(!stay.saleId ? 'Habitación ocupada. Tarifa cubierta con el abono de la reserva.' : paid ? 'Habitación ocupada. Pago registrado.' : 'Habitación ocupada. Saldo pendiente de cobro.');
+          }
+          return;
+        }
         // El servidor ya registró la parte prepagada de la tarifa (venta RESERVA); aquí va solo el saldo.
         const credit = Math.round(Number(stay?.reservationCreditApplied ?? 0) * 100) / 100;
         const tarifaSaldo = Math.max(0, Math.round((this.precioBase() - credit) * 100) / 100);
@@ -1320,6 +1409,12 @@ export class CheckInDialogComponent {
       error: (err: HttpErrorResponse) => {
         this.saving.set(false);
         const msg = err.error?.error?.message ?? 'No se pudo registrar el check-in.';
+        // R1-B3 · Choque con una reserva: modal obligatorio con las alternativas permitidas.
+        const det = err.error?.error?.details as ReservationHoldConflict | undefined;
+        if (err.status === 409 && det?.type === 'RESERVATION_HOLD') {
+          this.holdConflict.set(det);
+          return;
+        }
         // Bloqueo de tarifa personalizada: si el usuario puede autorizar, ofrecer autorización con motivo.
         if (err.status === 403 && /tarifa personalizada bloqueada/i.test(msg) && this.canAuthorizeCustomRate() && !this.blockAuthReason.trim()) {
           this.blockAuthVisible = true;
@@ -1329,6 +1424,17 @@ export class CheckInDialogComponent {
         this.messages.add({ severity: 'error', summary: 'Error', detail: msg });
       },
     });
+  }
+
+  /** R1-B3 · Reserva resuelta en el modal: se reintenta el check-in con los mismos datos. */
+  onConflictResolved(): void {
+    this.holdConflict.set(null);
+    this.confirm();
+  }
+  /** Se mantuvo la reserva: recepción elige otra habitación o un horario que no la afecte. */
+  onConflictClosed(): void {
+    this.holdConflict.set(null);
+    this.tab.set('huesped');
   }
 
   /** Confirma la autorización Admin/Gerente y reintenta el check-in con el motivo. */

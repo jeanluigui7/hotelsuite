@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { PAYMENT_METHODS, PAYMENT_REFERENCE_REQUIRED, hasRequiredReference } from '../../shared/payments';
 
-const saleItemSchema = z
+export const saleItemSchema = z
   .object({
     productId: z.string().min(1).optional(),
     description: z.string().max(200).optional(),
@@ -18,7 +18,7 @@ const saleItemSchema = z
 
 // El código de operación es OBLIGATORIO para pagos virtuales (Yape/Plin/Transferencia/Tarjeta).
 // Los frontends lo exigen antes de enviar; este refine es la red de seguridad del backend.
-const paymentSchema = z
+export const salePaymentSchema = z
   .object({
     method: z.enum(PAYMENT_METHODS),
     amount: z.coerce.number().positive(),
@@ -32,7 +32,7 @@ export const createSaleSchema = z
     guestId: z.string().min(1).optional().nullable(),
     customerName: z.string().max(160).optional().or(z.literal('')),
     items: z.array(saleItemSchema).min(1, 'Agregue al menos un ítem'),
-    payments: z.array(paymentSchema).default([]),
+    payments: z.array(salePaymentSchema).default([]),
     // Área de la que sale el stock: PRODUCTS (general, por defecto) | RECEPTION | FRIGOBAR.
     sourceArea: z.enum(['PRODUCTS', 'RECEPTION', 'FRIGOBAR']).optional(),
     // Token idempotente de la operación (anti doble-clic/reintento): si ya existe una venta con el
@@ -55,7 +55,7 @@ export const correctSaleSchema = z.object({
 /** Corrección del DESGLOSE de pagos de una venta (método+monto por línea). El total NO cambia:
  * solo se re-reparte cómo se pagó (p. ej. un Yape de 31 → Yape 25 + Efectivo 6). */
 export const correctPaymentsSchema = z.object({
-  payments: z.array(paymentSchema).min(1, 'Agregue al menos un pago'),
+  payments: z.array(salePaymentSchema).min(1, 'Agregue al menos un pago'),
   reason: z.string().max(500).optional(),
 });
 
@@ -66,7 +66,7 @@ export const correctSaleLinesSchema = z.object({
     id: z.string().min(1),
     productId: z.string().min(1).nullable().optional(), // producto de reemplazo (mismo precio); null/omitido = sin cambio
   })).min(1, 'Envía las líneas de la venta'),
-  payments: z.array(paymentSchema).min(1, 'Agregue al menos un pago'),
+  payments: z.array(salePaymentSchema).min(1, 'Agregue al menos un pago'),
   stayId: z.string().min(1).nullable().optional(), // habitación/origen correcto (estancia destino)
   reason: z.string().max(500).optional(),
 });

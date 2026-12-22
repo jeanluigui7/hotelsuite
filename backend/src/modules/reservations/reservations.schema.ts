@@ -147,3 +147,12 @@ export const shareReservationSchema = z.object({
   docTipo: z.string().max(40).default('TENTATIVA'),
 });
 export type ShareReservationDto = z.infer<typeof shareReservationSchema>;
+
+/** R1-B3 · Aviso al cliente tras resolver un conflicto de alquiler con su reserva. */
+export const notifyReservationSchema = z.object({
+  evento: z.enum(['REASIGNADA', 'SIN_NUMERO', 'CANCELADA']),
+  unitId: z.string().min(1).optional(),
+  // AUTO: Evolution si está conectado (si no, devuelve el enlace wa.me). ENLACE_ABIERTO: el navegador abrió wa.me.
+  modo: z.enum(['AUTO', 'ENLACE_ABIERTO']).default('AUTO'),
+});
+export type NotifyReservationDto = z.infer<typeof notifyReservationSchema>;

@@ -153,6 +153,15 @@ export interface CheckInInput {
   reservationId?: string;
   /** Autorización Admin/Gerente para usar personalizada bloqueada (motivo obligatorio). */
   customRateReason?: string;
+  /** R1-B3 · Cobro en la misma operación (el servidor arma el saldo de la tarifa y valida el ingreso). */
+  sale?: {
+    items: { productId?: string; description?: string; unitPrice?: number; quantity: number }[];
+    payments: { method: string; amount: number; reference?: string }[];
+    sourceArea?: 'PRODUCTS' | 'RECEPTION' | 'FRIGOBAR';
+    opToken?: string;
+  };
+  /** R1-B3 · Abono de la reserva a aplicar en esta habitación (personalizado; sin valor = proporcional). */
+  reservationCredit?: number;
 }
 
 export type ReservationStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'FULFILLED';

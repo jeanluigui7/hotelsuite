@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PAYMENT_METHODS, PAYMENT_REFERENCE_REQUIRED, hasRequiredReference } from '../../shared/payments';
+import { saleItemSchema, salePaymentSchema } from '../sales/sales.schema';
 
 const newGuestSchema = z.object({
   documentType: z.enum(['DNI', 'RUC', 'PASAPORTE', 'CE', 'DNI_EXT']).default('DNI'),
@@ -37,6 +38,18 @@ export const checkInSchema = z
     reservationId: z.string().min(1).optional(),
     // Autorización expresa Admin/Gerente para usar personalizada bloqueada (motivo obligatorio).
     customRateReason: z.string().max(300).optional().or(z.literal('')),
+    // R1-B3 · Cobro del check-in en la MISMA operación: el servidor arma la línea del saldo de la
+    // tarifa (precio − abono acreditado) y valida las condiciones de ingreso antes de ocupar.
+    sale: z
+      .object({
+        items: z.array(saleItemSchema).default([]),
+        payments: z.array(salePaymentSchema).default([]),
+        sourceArea: z.enum(['PRODUCTS', 'RECEPTION', 'FRIGOBAR']).optional(),
+        opToken: z.string().min(8).max(80).optional(),
+      })
+      .optional(),
+    // R1-B3 · Abono de la reserva a aplicar en esta habitación (personalizado). Sin valor = proporcional.
+    reservationCredit: z.coerce.number().min(0).optional(),
   })
   .refine((v) => v.guestId || v.newGuest, {
     message: 'Debe indicar un huésped existente (guestId) o los datos de uno nuevo (newGuest)',

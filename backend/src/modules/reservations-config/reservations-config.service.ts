@@ -81,6 +81,21 @@ export const reservasConfigSchema = z
       nochesMinimas: z.coerce.number().int().min(2),
       minimoPagadoPct: pct, // % del total que debe estar pagado al ingresar
     }),
+    /** R1-B3 · Reparto del abono entre las habitaciones de la reserva al hacer check-in. */
+    repartoAbono: z.object({
+      // Por defecto proporcional al precio de cada habitación; se permite indicar otro monto
+      // (cliente que pagó por una habitación concreta) sin duplicar créditos.
+      permitirPersonalizado: z.boolean(),
+    }),
+    /** R1-B3 · Alquiler que choca con una reserva asignada a la habitación (modal obligatorio). */
+    conflictos: z.object({
+      tentativaReasignar: z.boolean(),
+      tentativaSinNumero: z.boolean(),
+      tentativaCancelar: z.boolean(),
+      abonoReasignar: z.boolean(),
+      // Aviso al cliente tras resolver (Evolution si está conectado; si no, enlace wa.me).
+      avisarWhatsapp: z.boolean(),
+    }),
     pagos: z.object({
       adelantoPct: pct, // legado: reemplazado por adelantos.minimoPct
       plazoPagoHoras: z.coerce.number().min(0),
@@ -149,6 +164,8 @@ export const DEFAULT_RESERVAS_CONFIG: ReservasConfigDto = {
   tolerancia: { porDefectoMin: 0, acordarPorReserva: true },
   ingreso: { exigirPagoTotalHoras: true, exigirPagoTotalPersonalizada: true, exigirPagoTotalUnaNoche: true },
   variasNoches: { permitirSaldo: true, nochesMinimas: 2, minimoPagadoPct: 35 },
+  repartoAbono: { permitirPersonalizado: true },
+  conflictos: { tentativaReasignar: true, tentativaSinNumero: true, tentativaCancelar: true, abonoReasignar: true, avisarWhatsapp: true },
   pagos: { adelantoPct: 35, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: [...SELECTABLE_PAYMENT_METHODS] },
   cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
   devoluciones: { permitirTotal: true, permitirParcial: true, permitirSinDevolucion: true, permitirReprogramacion: true, reprogramacionRequiereAceptacion: true },

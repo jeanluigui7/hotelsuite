@@ -3,6 +3,7 @@ import { ConflictError, ValidationError } from '../../shared/errors';
 import { requireActiveBranch } from '../../shared/scope';
 import { prisma } from '../../config/prisma';
 import type { CreateReservationDto } from './reservations.schema';
+import { reservationsConfigService, type ReservasConfigDto } from '../reservations-config/reservations-config.service';
 import { HOLD_LABEL, holdRef, isProtected, loadCapRooms, loadHolds, prepSettings, shortfall, withBusy, type HoldKind, type UnitHold } from './reservation-holds';
 
 const ACTIVE = ['PENDING', 'CONFIRMED'];
@@ -73,6 +74,58 @@ const uniq = (xs: Array<string | null>): string[] => [...new Set(xs.filter((x): 
 function conflictMessage(roomNumber: string, h: UnitHold, prepMin: number): string {
   const latest = new Date(h.from - prepMin * 60000).toLocaleString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
   return `La Hab. ${roomNumber} está reservada: ${holdRef(h)} · reserva ${HOLD_LABEL[h.kind]}. La estadía no puede terminar después de las ${latest} (entrada de la reserva menos ${prepMin} min de preparación).`;
+}
+
+/**
+ * R1-B3 · Alternativas para resolver un alquiler que choca con una reserva (modal obligatorio en el
+ * check-in). Dependen del tipo de compromiso y de Políticas › Conflictos; nunca se ignora el abono.
+ */
+export type ConflictOption = 'OTRA_HABITACION' | 'REASIGNAR' | 'SIN_NUMERO' | 'CANCELAR' | 'GESTIONAR';
+export const RESERVATION_HOLD_CONFLICT = 'RESERVATION_HOLD';
+
+function conflictOptions(kind: HoldKind, scopeKind: 'ROOM' | 'CUPO', cfg: ReservasConfigDto): ConflictOption[] {
+  const c = cfg.conflictos;
+  const out: ConflictOption[] = ['OTRA_HABITACION'];
+  if (kind === 'TENTATIVA') {
+    if (scopeKind === 'ROOM' && c.tentativaReasignar) out.push('REASIGNAR');
+    if (scopeKind === 'ROOM' && c.tentativaSinNumero) out.push('SIN_NUMERO');
+    if (c.tentativaCancelar) out.push('CANCELAR');
+  } else if (kind === 'ABONO_INSUFICIENTE') {
+    if (scopeKind === 'ROOM' && c.abonoReasignar) out.push('REASIGNAR');
+    out.push('GESTIONAR'); // cancelación y dinero recibido: desde el detalle de la reserva
+  }
+  return out;
+}
+
+/** Datos del conflicto para el modal del check-in (sin exponer el teléfono completo). */
+async function conflictDetails(h: UnitHold, scopeKind: 'ROOM' | 'CUPO', prepMin: number, cfg: ReservasConfigDto) {
+  const r = await prisma.reservation.findUnique({ where: { id: h.reservationId }, select: { contactPhone: true, phone: true, paid: true, total: true } });
+  const phone = (r?.contactPhone || r?.phone || '').replace(/\D/g, '');
+  return {
+    type: RESERVATION_HOLD_CONFLICT,
+    scope: scopeKind,
+    kind: h.kind,
+    kindLabel: HOLD_LABEL[h.kind],
+    reservationId: h.reservationId,
+    unitId: h.unitId,
+    code: h.code,
+    who: h.who,
+    roomId: h.roomId,
+    roomNumber: h.roomNumber,
+    roomTypeId: h.roomTypeId,
+    roomTypeName: h.roomTypeName,
+    requisitos: h.requisitos,
+    from: new Date(h.from).toISOString(),
+    to: new Date(h.to).toISOString(),
+    latestEnd: new Date(h.from - prepMin * 60000).toISOString(),
+    prepMin,
+    paid: Number(r?.paid ?? 0),
+    total: Number(r?.total ?? 0),
+    hasPhone: phone.length >= 8,
+    phoneTail: phone.length >= 8 ? phone.slice(-3) : null,
+    avisarWhatsapp: cfg.conflictos.avisarWhatsapp,
+    options: conflictOptions(h.kind, scopeKind, cfg),
+  };
 }
 
 export const availabilityService = {
@@ -323,31 +376,68 @@ export const availabilityService = {
     }
     const holds = allHolds.filter((h) => h.unitId !== consumed);
 
+    const cfg = await reservationsConfigService.getForBranch(branchId);
     // 1) Reservas asignadas a ESTA habitación cuya ventana se cruza con la estadía (+ preparación).
+    //    Confirmada = bloqueo firme; abono insuficiente = protección flexible (modal para resolverla).
+    //    La tentativa no bloquea la disponibilidad, pero si se alquila SU habitación hay que resolverla
+    //    (reasignar / dejar sin número / cancelar) antes de ocupar: se evalúa al final (R1-B3).
+    let tentative: UnitHold | null = null;
     for (const h of holds) {
       if (h.roomId !== p.roomId) continue;
       if (p.reservationId && h.reservationId === p.reservationId) continue;
       if (p.guestId && h.guestId === p.guestId) continue; // misma persona: se exime
-      if (!isProtected(h.kind, ps.tentativeBlocks)) continue;
       if (!overlaps(from, to + prepMs, h.from, h.to)) continue;
+      if (!isProtected(h.kind, ps.tentativeBlocks)) { tentative ??= h; continue; }
       const msg = conflictMessage(p.roomNumber, h, ps.prepMin);
-      throw new ConflictError(h.kind === 'ABONO_INSUFICIENTE' ? `${msg} Para usarla, primero resuelve esa reserva (reasignarla a otra habitación o gestionar su cancelación y el dinero recibido) desde Reservas.` : `${msg} Elige otra habitación o una estadía más corta.`);
+      const details = await conflictDetails(h, 'ROOM', ps.prepMin, cfg);
+      throw new ConflictError(
+        h.kind === 'ABONO_INSUFICIENTE'
+          ? `${msg} Para usarla, primero resuelve esa reserva: reasignarla a otra habitación o gestionar su cancelación y el dinero recibido.`
+          : h.kind === 'TENTATIVA'
+            ? `${msg} Resuelve la tentativa (reasignarla, dejarla sin número o cancelarla) o elige otra habitación.`
+            : `${msg} Elige otra habitación o una estadía más corta.`,
+        details,
+      );
     }
 
     // 2) Cupo: ¿esta estadía deja sin habitación a una reserva confirmada/con abono sin número?
     const unassigned = holds.filter((h) => !h.roomId && isProtected(h.kind, ps.tentativeBlocks) && !(p.guestId && h.guestId === p.guestId));
-    if (!unassigned.length) return;
+    if (unassigned.length) await this.assertCupo(branchId, p, holds, unassigned, ps, cfg);
+
+    // 3) Tentativa asignada a esta habitación: modal obligatorio (no bloquea cupo, pero no se ignora).
+    if (tentative) {
+      throw new ConflictError(
+        `La Hab. ${p.roomNumber} tiene una reserva tentativa (sin abono): ${holdRef(tentative)}. Para alquilarla, primero reasígnala, déjala sin número o cancélala; o elige otra habitación.`,
+        await conflictDetails(tentative, 'ROOM', ps.prepMin, cfg),
+      );
+    }
+  },
+
+  /** Cupo: ¿la estadía deja sin habitación a una reserva confirmada/con abono que aún no tiene número? */
+  async assertCupo(
+    branchId: string,
+    p: { roomId: string; roomNumber: string; from: Date; to: Date },
+    holds: UnitHold[],
+    unassigned: UnitHold[],
+    ps: { prepMin: number; cleaningBufferMin: number; tentativeBlocks: boolean },
+    cfg: ReservasConfigDto,
+  ): Promise<void> {
+    const prepMs = ps.prepMin * 60000;
+    const from = p.from.getTime();
+    const to = p.to.getTime();
     const capRooms = await loadCapRooms(branchId, holds, { tentativeBlocks: ps.tentativeBlocks, cleaningBufferMin: ps.cleaningBufferMin });
     const before = shortfall(unassigned, capRooms, prepMs);
     const after = shortfall(unassigned, withBusy(capRooms, p.roomId, from, to), prepMs);
     const victims = unassigned.filter((u) => after.has(u.unitId) && !before.has(u.unitId));
     if (!victims.length) return;
     const abono = victims.every((v) => v.kind === 'ABONO_INSUFICIENTE');
+    const lead = abono ? victims[0] : victims.find((v) => v.kind !== 'ABONO_INSUFICIENTE') ?? victims[0];
     throw new ConflictError(
       `La Hab. ${p.roomNumber} es la última compatible para ${victims.map(holdRef).join('; ')}. ` +
         (abono
           ? 'Esa reserva tiene abono insuficiente: resuélvela primero (reasignarla o gestionar su cancelación y el dinero recibido) desde Reservas, o elige otra habitación.'
           : 'Elige otra habitación, una estadía que termine antes, o asigna número a esa reserva.'),
+      await conflictDetails(lead, 'CUPO', ps.prepMin, cfg),
     );
   },
 

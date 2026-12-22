@@ -26,7 +26,7 @@ import type {
   RoomStatus,
   Stay,
 } from './operations.models';
-import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData } from '../reservas/reservas.model';
+import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData, ReservationNotifyResult } from '../reservas/reservas.model';
 
 @Injectable({ providedIn: 'root' })
 export class OperationsApiService {
@@ -76,6 +76,10 @@ export class OperationsApiService {
   /** R1-B2 · asigna (roomId) o quita (null) el número de habitación de una unidad de la reserva. */
   reservationAssignRoom(id: string, unitId: string, roomId: string | null): Observable<ApiResponse<ReservaLike>> {
     return this.http.post<ApiResponse<ReservaLike>>(`${this.api}/reservations/${id}/rooms/${unitId}/assign`, { roomId });
+  }
+  /** R1-B3 · aviso al cliente tras resolver un conflicto (Evolution si está conectado; si no, enlace wa.me). */
+  reservationNotify(id: string, body: { evento: 'REASIGNADA' | 'SIN_NUMERO' | 'CANCELADA'; unitId?: string; modo?: 'AUTO' | 'ENLACE_ABIERTO' }): Observable<ApiResponse<ReservationNotifyResult>> {
+    return this.http.post<ApiResponse<ReservationNotifyResult>>(`${this.api}/reservations/${id}/notify`, body);
   }
   reservationsConfig(): Observable<ApiResponse<ReservasConfigData>> {
     return this.http.get<ApiResponse<ReservasConfigData>>(`${this.api}/reservations-config`);

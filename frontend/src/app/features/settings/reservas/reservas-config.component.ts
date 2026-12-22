@@ -18,7 +18,7 @@ import type { ReservasConfigData } from '../../operations/reservas/reservas.mode
 import { PAYMENT_METHOD_OPTIONS } from '../../../shared/payment-methods';
 
 type Section =
-  | 'adelantos' | 'tentativas' | 'tolerancia' | 'ingreso' | 'variasNoches' | 'cancelacion' | 'devoluciones' | 'contacto' | 'notificaciones' | 'permisos'
+  | 'adelantos' | 'tentativas' | 'tolerancia' | 'ingreso' | 'variasNoches' | 'reparto' | 'conflictos' | 'cancelacion' | 'devoluciones' | 'contacto' | 'notificaciones' | 'permisos'
   | 'horarios' | 'promociones' | 'politicas' | 'documentos';
 
 interface Promo {
@@ -56,6 +56,8 @@ function defaultConfig(): ReservasConfig {
     tolerancia: { porDefectoMin: 0, acordarPorReserva: true },
     ingreso: { exigirPagoTotalHoras: true, exigirPagoTotalPersonalizada: true, exigirPagoTotalUnaNoche: true },
     variasNoches: { permitirSaldo: true, nochesMinimas: 2, minimoPagadoPct: 35 },
+    repartoAbono: { permitirPersonalizado: true },
+    conflictos: { tentativaReasignar: true, tentativaSinNumero: true, tentativaCancelar: true, abonoReasignar: true, avisarWhatsapp: true },
     pagos: { adelantoPct: 35, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: PAYMENT_METHOD_OPTIONS.map((m) => m.value) },
     cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
     devoluciones: { permitirTotal: true, permitirParcial: true, permitirSinDevolucion: true, permitirReprogramacion: true, reprogramacionRequiereAceptacion: true },
@@ -104,6 +106,8 @@ export class ReservasConfigComponent implements OnInit {
     { key: 'tolerancia', label: 'Tolerancia de llegada', icon: 'pi pi-clock', group: 'POL' },
     { key: 'ingreso', label: 'Condiciones de ingreso', icon: 'pi pi-sign-in', group: 'POL' },
     { key: 'variasNoches', label: 'Excepciones: varias noches', icon: 'pi pi-moon', group: 'POL' },
+    { key: 'reparto', label: 'Reparto del abono', icon: 'pi pi-sitemap', group: 'POL' },
+    { key: 'conflictos', label: 'Alquiler sobre una reserva', icon: 'pi pi-exclamation-triangle', group: 'POL' },
     { key: 'cancelacion', label: 'Cancelaciones y No show', icon: 'pi pi-times-circle', group: 'POL' },
     { key: 'devoluciones', label: 'Devoluciones y reprogramaciones', icon: 'pi pi-replay', group: 'POL' },
     { key: 'contacto', label: 'Requisitos de contacto', icon: 'pi pi-whatsapp', group: 'POL' },

@@ -343,11 +343,48 @@ export interface ReservasConfigData {
   pagos: { adelantoPct: number; plazoPagoHoras: number; permitirParcial: boolean; mediosPermitidos: string[] };
   cancelacion: { textoCancelacion: string; penalidadPct: number; ventanaSinPenalidadHoras: number; noShowPenalidadPct: number; textoNoShow: string; requiereMotivo: boolean };
   devoluciones: { permitirTotal: boolean; permitirParcial: boolean; permitirSinDevolucion: boolean; permitirReprogramacion: boolean; reprogramacionRequiereAceptacion: boolean };
+  repartoAbono: { permitirPersonalizado: boolean };
+  conflictos: { tentativaReasignar: boolean; tentativaSinNumero: boolean; tentativaCancelar: boolean; abonoReasignar: boolean; avisarWhatsapp: boolean };
   contacto: { whatsappTentativa: boolean; whatsappAbonoInsuficiente: boolean; whatsappPagoParcial: boolean; whatsappPagoTotal: boolean };
   notificaciones: { confirmacion: boolean; cancelacion: boolean; recordatorio: boolean; retraso: boolean; pagoPendiente: boolean; reprogramacion: boolean };
   documentos: { mostrarLogo: boolean; formatoDefecto: 'A4' | 'TICKET'; textoLegal: string; pie: string };
   promociones: { id: string; nombre: string; tipo: 'FIJO' | 'PORCENTAJE' | 'TIEMPO'; valor: number; desde: string; hasta: string; tarifas: string; condicionPago: string; compatible: boolean }[];
   politicas: { id: string; nombre: string; version: string; ambito: 'RESERVA' | 'ESTADIA'; vigenciaDesde: string; vigenciaHasta: string; textoCliente: string; reglas: string }[];
+}
+
+/** R1-B3 · Alquiler que choca con una reserva (409 con details.type = RESERVATION_HOLD). */
+export type ConflictOption = 'OTRA_HABITACION' | 'REASIGNAR' | 'SIN_NUMERO' | 'CANCELAR' | 'GESTIONAR';
+export interface ReservationHoldConflict {
+  type: 'RESERVATION_HOLD';
+  scope: 'ROOM' | 'CUPO';
+  kind: 'CONFIRMADA' | 'ABONO_INSUFICIENTE' | 'TENTATIVA';
+  kindLabel: string;
+  reservationId: string;
+  unitId: string;
+  code: string | null;
+  who: string | null;
+  roomId: string | null;
+  roomNumber: string | null;
+  roomTypeId: string | null;
+  roomTypeName: string | null;
+  requisitos: string[];
+  from: string;
+  to: string;
+  latestEnd: string;
+  prepMin: number;
+  paid: number;
+  total: number;
+  hasPhone: boolean;
+  phoneTail: string | null;
+  avisarWhatsapp: boolean;
+  options: ConflictOption[];
+}
+export interface ReservationNotifyResult {
+  estado: 'ENVIADO' | 'FALLIDO' | 'EN_COLA' | 'ENLACE' | 'SIN_TELEFONO' | 'REGISTRADO';
+  via: 'EVOLUTION' | 'WA_ME' | null;
+  detalle: string | null;
+  texto: string;
+  waLink: string | null;
 }
 
 /** Porcentaje → importe (2 decimales), igual que el servidor. */
