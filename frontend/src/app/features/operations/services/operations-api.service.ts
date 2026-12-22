@@ -26,7 +26,7 @@ import type {
   RoomStatus,
   Stay,
 } from './operations.models';
-import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData, ReservationNotifyResult } from '../reservas/reservas.model';
+import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData, ReservationNotifyResult, ConciliacionBandeja } from '../reservas/reservas.model';
 
 @Injectable({ providedIn: 'root' })
 export class OperationsApiService {
@@ -90,13 +90,29 @@ export class OperationsApiService {
   reservationShare(id: string, body: { canal: 'WHATSAPP' | 'CORREO'; to: string; docTipo: string }): Observable<ApiResponse<{ ok: boolean }>> {
     return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/reservations/${id}/share`, body);
   }
-  reservationAddPayment(id: string, dto: { importe: number; medio: string; destino?: string; operacion?: string; observacion?: string; fecha?: string }): Observable<ApiResponse<ReservaLike>> {
+  reservationAddPayment(id: string, dto: { importe: number; medio: string; destino?: string; operacion?: string; observacion?: string; fecha?: string; porVerificar?: boolean | null }): Observable<ApiResponse<ReservaLike>> {
     return this.http.post<ApiResponse<ReservaLike>>(`${this.api}/reservations/${id}/payments`, dto);
+  }
+  // ── R1-B4 · bandeja «Por conciliar» (pagos de reserva y anticipos) ──
+  reconciliationList(): Observable<ApiResponse<ConciliacionBandeja>> {
+    return this.http.get<ApiResponse<ConciliacionBandeja>>(`${this.api}/payment-reconciliation`);
+  }
+  reconciliationCount(): Observable<ApiResponse<{ pendientes: number; porVerificar: number }>> {
+    return this.http.get<ApiResponse<{ pendientes: number; porVerificar: number }>>(`${this.api}/payment-reconciliation/count`);
+  }
+  reconciliationVerify(source: 'RESERVA' | 'ANTICIPO', id: string): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/${source}/${id}/verify`, {});
+  }
+  reconciliationConciliate(source: 'RESERVA' | 'ANTICIPO', id: string, confirmoEfectivo: boolean): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/${source}/${id}/conciliate`, { confirmoEfectivo });
+  }
+  reconciliationVoid(source: 'RESERVA' | 'ANTICIPO', id: string, motivo: string): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/${source}/${id}/void`, { motivo });
   }
   advanceList(): Observable<ApiResponse<Anticipo[]>> {
     return this.http.get<ApiResponse<Anticipo[]>>(`${this.api}/advances`);
   }
-  advanceCreate(dto: { cliente: string; telefono?: string; importe: number; medio?: string; destino?: string; operacion?: string; referencia?: string; observacion?: string; fecha?: string }): Observable<ApiResponse<Anticipo>> {
+  advanceCreate(dto: { cliente: string; telefono?: string; importe: number; medio?: string; destino?: string; operacion?: string; referencia?: string; observacion?: string; fecha?: string; porVerificar?: boolean | null }): Observable<ApiResponse<Anticipo>> {
     return this.http.post<ApiResponse<Anticipo>>(`${this.api}/advances`, dto);
   }
   advanceApply(id: string, dto: { reservationId: string; importe: number }): Observable<ApiResponse<Anticipo>> {

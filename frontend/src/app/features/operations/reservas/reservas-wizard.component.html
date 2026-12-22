@@ -203,13 +203,14 @@
             <div class="line"><span>S/ {{ p.importe | number: '1.2-2' }} · {{ p.medioLabel || methodLabel(p.medio) }} @if (p.operacion) { · op. {{ p.operacion }} } <span class="muted small">· ya registrado</span></span></div>
           }
           @if (pagos.length === 0 && pagosExistentes.length === 0) { <span class="muted small">Sin abono: se guardará como tentativa (no garantiza la habitación).</span> }
+          @if (porVerificarVal > 0) { <span class="muted small note"><i class="pi pi-exclamation-circle"></i> S/ {{ porVerificarVal | number: '1.2-2' }} por verificar: no cuentan para el adelanto mínimo hasta verificarlos en Reservas › Por conciliar.</span> }
           @for (p of pagos; track p.id) {
-            <div class="line"><span>S/ {{ p.importe | number: '1.2-2' }} · {{ methodLabel(p.medio) }} @if (p.operacion) { · op. {{ p.operacion }} }</span><p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" (onClick)="removePago(p)" /></div>
+            <div class="line"><span>S/ {{ p.importe | number: '1.2-2' }} · {{ methodLabel(p.medio) }} @if (p.operacion) { · op. {{ p.operacion }} } @if (p.porVerificar) { <span class="pend-chip">POR VERIFICAR</span> }</span><p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" (onClick)="removePago(p)" /></div>
           }
           @if (mode === 'edit' && !editingDemo) {
             <span class="muted small note"><i class="pi pi-info-circle"></i> Los pagos de una reserva guardada se registran desde su detalle (botón «Registrar pago»). Editar la reserva no modifica los pagos.</span>
           } @else {
-            <span class="muted small note"><i class="pi pi-wallet"></i> Al guardar, cada pago entra a la caja abierta con su medio. Sin caja abierta queda registrado como «pendiente de conciliar».</span>
+            <span class="muted small note"><i class="pi pi-wallet"></i> Al guardar, cada pago verificado entra a la caja abierta (el efectivo, solo a la caja de quien la abrió); si no, queda «verificado sin caja» y se concilia desde Reservas › Por conciliar. Los pagos por verificar no entran a caja.</span>
           }
         </div>
 
@@ -312,7 +313,7 @@
   <div class="grid">
     @if (pagoModo === 'PCT') { <div class="fld"><label>Porcentaje del total (%)</label><p-inputNumber [(ngModel)]="pagoPct" [min]="1" [max]="100" (ngModelChange)="onPagoPct()" styleClass="w-full" /></div> }
     <div class="fld"><label>Importe (S/)</label><p-inputNumber [(ngModel)]="pagoForm.importe" mode="decimal" [minFractionDigits]="2" (onInput)="pagoModo = 'IMPORTE'" styleClass="w-full" /></div>
-    <div class="fld"><label>Medio de pago</label><p-select [options]="payMethods" optionLabel="label" optionValue="value" [(ngModel)]="pagoForm.medio" styleClass="w-full" /></div>
+    <div class="fld"><label>Medio de pago</label><p-select [options]="payMethods" optionLabel="label" optionValue="value" [(ngModel)]="pagoForm.medio" (ngModelChange)="onPagoMedio()" styleClass="w-full" /></div>
     <div class="fld"><label>Caja / cuenta destino</label><input pInputText [(ngModel)]="pagoForm.destino" /></div>
     <div class="fld"><label>Fecha y hora</label><input type="datetime-local" [(ngModel)]="pagoForm.fecha" /></div>
     <div class="fld"><label>N° de operación @if (pagoForm.medio !== 'CASH') { <span class="req">*</span> }</label><input pInputText [(ngModel)]="pagoForm.operacion" /></div>
@@ -320,12 +321,16 @@
   </div>
   <div class="totals">
     <div><span>Total</span><b>S/ {{ totalVal | number: '1.2-2' }}</b></div>
-    <div><span>Abonado tras el pago</span><b>S/ {{ (pagadoTotal + (pagoForm.importe || 0)) | number: '1.2-2' }}</b></div>
+    <div><span>Abonado que cuenta tras el pago</span><b>S/ {{ (pagadoCuenta + (pagoForm.porVerificar ? 0 : (pagoForm.importe || 0))) | number: '1.2-2' }}</b></div>
     <div><span>Saldo pendiente</span><b [class.neg]="saldoTrasPago < 0">S/ {{ saldoTrasPago | number: '1.2-2' }}</b></div>
     <div><span>Resultado</span><b><span class="st-chip" [attr.data-st]="estadoTrasPago">{{ pagoMeta[estadoTrasPago].label }}</span></b></div>
   </div>
   @if (estadoTrasPago === 'ABONO_INSUFICIENTE') { <p class="warn-line"><i class="pi pi-exclamation-triangle"></i> Abono por debajo del mínimo: la reserva quedará pendiente de confirmación. Faltarán S/ {{ (faltaPara(minPct) - (pagoForm.importe || 0)) | number: '1.2-2' }} para el {{ minPct }}%.</p> }
-  <span class="muted small"><i class="pi pi-wallet"></i> El dinero entra a la caja abierta con el medio elegido al guardar la reserva.</span>
+  <div class="pv-row">
+    <p-checkbox [(ngModel)]="pagoForm.porVerificar" [binary]="true" inputId="pvWiz" [disabled]="pvLocked" />
+    <label for="pvWiz"><b>Pago por verificar</b> <span class="muted small">— aún no se confirmó que el dinero llegó. No cuenta para el adelanto mínimo ni entra a caja hasta verificarlo.@if (pvLocked) { Según las Políticas este medio queda por verificar; solo un perfil con aprobación puede registrarlo como verificado. }</span></label>
+  </div>
+  <span class="muted small"><i class="pi pi-wallet"></i> Verificado: entra a la caja abierta al guardar la reserva (el efectivo, solo a la caja de quien la abrió).</span>
   <ng-template pTemplate="footer">
     <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="pagoDialog = false" />
     <p-button label="Agregar pago" icon="pi pi-check" (onClick)="savePago()" />

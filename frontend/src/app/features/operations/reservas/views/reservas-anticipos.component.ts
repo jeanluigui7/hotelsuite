@@ -9,10 +9,12 @@ import { InputNumberModule } from 'primeng/inputnumber';
 import { SelectModule } from 'primeng/select';
 import { TableModule } from 'primeng/table';
 import { TagModule } from 'primeng/tag';
+import { CheckboxModule } from 'primeng/checkbox';
+import { AuthService } from '../../../../core/auth/auth.service';
 import { MessageService } from 'primeng/api';
 import { OperationsApiService } from '../../services/operations-api.service';
 import { ReservasStore } from '../reservas-store.service';
-import type { Anticipo, Reserva } from '../reservas.model';
+import { porVerificarPorDefecto, type Anticipo, type Reserva, type ReservasConfigData } from '../reservas.model';
 import { PAYMENT_METHOD_OPTIONS } from '../../../../shared/payment-methods';
 
 const PAY_METHODS = PAYMENT_METHOD_OPTIONS;
@@ -21,7 +23,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 @Component({
   selector: 'app-reservas-anticipos',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, TableModule, TagModule],
+  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, CheckboxModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, TableModule, TagModule],
   templateUrl: './reservas-anticipos.component.html',
   styleUrls: ['../reservas.styles.scss', '../reservas-wizard.component.scss', '../reservas-detalle.component.scss'],
 })
@@ -51,7 +53,13 @@ export class ReservasAnticiposComponent implements OnInit {
   }
 
   regDialog = false;
-  regForm = { cliente: '', telefono: '', importe: 0, medio: 'CASH', destino: '', fecha: '', operacion: '', referencia: '', condiciones: '', observacion: '' };
+  regForm = { cliente: '', telefono: '', importe: 0, medio: 'CASH', destino: '', fecha: '', operacion: '', referencia: '', condiciones: '', observacion: '', porVerificar: false };
+  // R1-B4 · Políticas (medios por verificar) y permiso de aprobación.
+  private readonly auth = inject(AuthService);
+  readonly canApprove = this.auth.can('operations', 'approve');
+  readonly resvCfg = signal<ReservasConfigData | null>(null);
+  onRegMedio(): void { this.regForm.porVerificar = porVerificarPorDefecto(this.resvCfg(), this.regForm.medio); }
+  get pvLocked(): boolean { return porVerificarPorDefecto(this.resvCfg(), this.regForm.medio) && !this.canApprove; }
 
   applyDialog = false;
   applyAnticipo: Anticipo | null = null;
@@ -64,12 +72,16 @@ export class ReservasAnticiposComponent implements OnInit {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
+  verifLabel(a: Anticipo): string | null {
+    return a.verificacion === 'POR_VERIFICAR' ? 'POR VERIFICAR' : a.verificacion === 'ANULADO' ? 'ANULADO' : null;
+  }
   estadoLabel(e: Anticipo['estado']): string {
     return e === 'POR_APLICAR' ? 'Por aplicar' : e === 'PARCIAL' ? 'Parcialmente aplicado' : 'Aplicado';
   }
 
   openReg(): void {
-    this.regForm = { cliente: '', telefono: '', importe: 0, medio: 'CASH', destino: '', fecha: this.nowLocal(), operacion: '', referencia: '', condiciones: '', observacion: '' };
+    this.regForm = { cliente: '', telefono: '', importe: 0, medio: 'CASH', destino: '', fecha: this.nowLocal(), operacion: '', referencia: '', condiciones: '', observacion: '', porVerificar: porVerificarPorDefecto(this.resvCfg(), 'CASH') };
+    if (!this.resvCfg()) this.ops.reservationsConfig().subscribe({ next: (c) => { this.resvCfg.set(c.data ?? null); this.onRegMedio(); }, error: () => undefined });
     this.regDialog = true;
   }
   saveReg(): void {
@@ -86,7 +98,7 @@ export class ReservasAnticiposComponent implements OnInit {
       return;
     }
     this.ops
-      .advanceCreate({ cliente: this.regForm.cliente, telefono: this.regForm.telefono || undefined, importe: this.regForm.importe, medio: this.regForm.medio, destino: this.regForm.destino || undefined, operacion: this.regForm.operacion || undefined, referencia: this.regForm.referencia || undefined, observacion: this.regForm.observacion || undefined, fecha: new Date(this.regForm.fecha).toISOString() })
+      .advanceCreate({ cliente: this.regForm.cliente, telefono: this.regForm.telefono || undefined, importe: this.regForm.importe, medio: this.regForm.medio, destino: this.regForm.destino || undefined, operacion: this.regForm.operacion || undefined, referencia: this.regForm.referencia || undefined, observacion: this.regForm.observacion || undefined, fecha: new Date(this.regForm.fecha).toISOString(), porVerificar: this.regForm.porVerificar })
       .subscribe({
         next: () => { this.regDialog = false; this.reload(); this.messages.add({ severity: 'success', summary: 'Anticipo registrado', detail: 'Saldo a favor creado. No garantiza habitaciones ni fechas hasta crear y confirmar una reserva.' }); },
         error: (e: HttpErrorResponse) => this.messages.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo registrar.' }),

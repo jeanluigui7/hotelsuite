@@ -2,13 +2,14 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
 import { DialogModule } from 'primeng/dialog';
 import { InputTextModule } from 'primeng/inputtext';
 import { InputNumberModule } from 'primeng/inputnumber';
 import { SelectModule } from 'primeng/select';
 import { TagModule } from 'primeng/tag';
+import { CheckboxModule } from 'primeng/checkbox';
 import { MenuModule } from 'primeng/menu';
 import type { MenuItem } from 'primeng/api';
 import { MessageService } from 'primeng/api';
@@ -33,6 +34,8 @@ import {
   type PagoEstado,
   type Reserva,
   type ReservaDocumento,
+  porVerificarPorDefecto,
+  type ReservasConfigData,
 } from './reservas.model';
 import type { DocHotel } from './reservas-documento.component';
 
@@ -50,7 +53,7 @@ type Tab = 'resumen' | 'habitaciones' | 'pagos' | 'documentos' | 'historial';
     InputTextModule,
     InputNumberModule,
     SelectModule,
-    TagModule,
+    TagModule, CheckboxModule, RouterLink,
     MenuModule,
     CheckInDialogComponent,
     ReservasDocumentoComponent,
@@ -81,7 +84,10 @@ export class ReservasDetalleComponent implements OnInit {
 
   // Modales
   pagoDialog = false;
-  pagoForm = { importe: 0, medio: 'CASH', destino: '', fecha: '', operacion: '', observacion: '' };
+  pagoForm = { importe: 0, medio: 'CASH', destino: '', fecha: '', operacion: '', observacion: '', porVerificar: false };
+  // R1-B4 · Políticas (medios que quedan «por verificar» por defecto) y permiso de aprobación.
+  readonly resvCfg = signal<ReservasConfigData | null>(null);
+  readonly canApprove = this.auth.can('operations', 'approve');
   // R1-B2 · asignación posterior del número de habitación (por unidad).
   assignDialog = false;
   assignHab: Reserva['habitaciones'][number] | null = null;
@@ -251,7 +257,8 @@ export class ReservasDetalleComponent implements OnInit {
       this.messages.add({ severity: 'warn', summary: 'Falta el precio', detail: 'Indica el precio de la reserva (Modificar) antes de registrar un pago.' });
       return;
     }
-    this.pagoForm = { importe: 0, medio: 'CASH', destino: '', fecha: this.nowLocal(), operacion: '', observacion: '' };
+    this.pagoForm = { importe: 0, medio: 'CASH', destino: '', fecha: this.nowLocal(), operacion: '', observacion: '', porVerificar: porVerificarPorDefecto(this.resvCfg(), 'CASH') };
+    if (!this.resvCfg()) this.ops.reservationsConfig().subscribe({ next: (c) => { this.resvCfg.set(c.data ?? null); this.onPagoMedio(); }, error: () => undefined });
     this.pagoPct = null;
     this.setPagoModo(this.adelantoFalta('optimo') > 0 ? 'OPTIMO' : 'TOTAL');
     this.pagoDialog = true;
@@ -277,12 +284,26 @@ export class ReservasDetalleComponent implements OnInit {
   get saldoActual(): number {
     return this.reserva()?.saldo ?? 0;
   }
+  /** Abonado que CUENTA tras el pago (un pago por verificar no suma hasta verificarlo). */
   get abonadoResultante(): number {
-    return (this.reserva()?.pagado ?? 0) + (this.pagoForm.importe || 0);
+    return (this.reserva()?.pagado ?? 0) + (this.pagoForm.porVerificar ? 0 : this.pagoForm.importe || 0);
   }
+  /** Saldo tras el pago: los pagos por verificar ocupan saldo (no se permiten sobrepagos). */
   get saldoResultante(): number {
-    const total = this.reserva()?.total ?? 0;
-    return total - this.abonadoResultante;
+    const r = this.reserva();
+    return Math.round(((r?.total ?? 0) - (r?.pagado ?? 0) - (r?.porVerificar ?? 0) - (this.pagoForm.importe || 0)) * 100) / 100;
+  }
+  /** R1-B4 · ¿hay pagos por verificar o verificados sin caja? */
+  hasPendientes(r: Reserva): boolean {
+    return r.pagos.some((p) => p.estado === 'POR_VERIFICAR' || (p.estado !== 'ANULADO' && p.tipo === 'RECIBIDO' && p.conciliado === false));
+  }
+  /** R1-B4 · el medio define si el pago queda por verificar (Políticas). */
+  onPagoMedio(): void {
+    this.pagoForm.porVerificar = porVerificarPorDefecto(this.resvCfg(), this.pagoForm.medio);
+  }
+  /** Declarar verificado un medio que por defecto queda por verificar exige aprobación. */
+  get pvLocked(): boolean {
+    return porVerificarPorDefecto(this.resvCfg(), this.pagoForm.medio) && !this.canApprove;
   }
   get excedente(): number {
     return this.saldoResultante < 0 ? -this.saldoResultante : 0;
@@ -301,13 +322,13 @@ export class ReservasDetalleComponent implements OnInit {
       return;
     }
     this.ops
-      .reservationAddPayment(r.id, { importe: this.pagoForm.importe, medio: this.pagoForm.medio, destino: this.pagoForm.destino || undefined, operacion: this.pagoForm.operacion || undefined, observacion: this.pagoForm.observacion || undefined, fecha: new Date(this.pagoForm.fecha).toISOString() })
+      .reservationAddPayment(r.id, { importe: this.pagoForm.importe, medio: this.pagoForm.medio, destino: this.pagoForm.destino || undefined, operacion: this.pagoForm.operacion || undefined, observacion: this.pagoForm.observacion || undefined, fecha: new Date(this.pagoForm.fecha).toISOString(), porVerificar: this.pagoForm.porVerificar })
       .subscribe({
         next: (res) => {
           this.pagoDialog = false;
           const after = res.data as Reserva | undefined;
           const confirmed = after && r.estadoReserva === 'TENTATIVA' && after.estadoReserva === 'CONFIRMADA';
-          this.messages.add({ severity: 'success', summary: confirmed ? 'Pago registrado · reserva confirmada' : 'Pago registrado', detail: confirmed ? 'El abono alcanzó el adelanto mínimo.' : 'Abono registrado en la reserva y en caja.' });
+          this.messages.add({ severity: 'success', summary: confirmed ? 'Pago registrado · reserva confirmada' : 'Pago registrado', detail: confirmed ? 'El abono alcanzó el adelanto mínimo.' : this.pagoForm.porVerificar ? 'Quedó POR VERIFICAR: no cuenta para el adelanto hasta verificarlo en Reservas › Por conciliar.' : 'Abono registrado en la reserva.' });
           this.refresh();
         },
         error: (e: HttpErrorResponse) => this.messages.add({ severity: 'error', summary: 'No se registró', detail: e.error?.error?.message ?? 'No se pudo registrar el pago.' }),

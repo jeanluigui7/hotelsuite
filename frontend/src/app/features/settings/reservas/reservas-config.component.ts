@@ -18,7 +18,7 @@ import type { ReservasConfigData } from '../../operations/reservas/reservas.mode
 import { PAYMENT_METHOD_OPTIONS } from '../../../shared/payment-methods';
 
 type Section =
-  | 'adelantos' | 'tentativas' | 'tolerancia' | 'ingreso' | 'variasNoches' | 'reparto' | 'conflictos' | 'cancelacion' | 'devoluciones' | 'contacto' | 'notificaciones' | 'permisos'
+  | 'adelantos' | 'tentativas' | 'tolerancia' | 'ingreso' | 'variasNoches' | 'reparto' | 'conflictos' | 'verificacion' | 'cancelacion' | 'devoluciones' | 'contacto' | 'notificaciones' | 'permisos'
   | 'horarios' | 'promociones' | 'politicas' | 'documentos';
 
 interface Promo {
@@ -57,6 +57,7 @@ function defaultConfig(): ReservasConfig {
     ingreso: { exigirPagoTotalHoras: true, exigirPagoTotalPersonalizada: true, exigirPagoTotalUnaNoche: true },
     variasNoches: { permitirSaldo: true, nochesMinimas: 2, minimoPagadoPct: 35 },
     repartoAbono: { permitirPersonalizado: true },
+    verificacion: { CASH: false, YAPE: false, CARD: false, TRANSFER: true, PLIN: false, OTHER: false },
     conflictos: { tentativaReasignar: true, tentativaSinNumero: true, tentativaCancelar: true, abonoReasignar: true, avisarWhatsapp: true },
     pagos: { adelantoPct: 35, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: PAYMENT_METHOD_OPTIONS.map((m) => m.value) },
     cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
@@ -108,6 +109,7 @@ export class ReservasConfigComponent implements OnInit {
     { key: 'variasNoches', label: 'Excepciones: varias noches', icon: 'pi pi-moon', group: 'POL' },
     { key: 'reparto', label: 'Reparto del abono', icon: 'pi pi-sitemap', group: 'POL' },
     { key: 'conflictos', label: 'Alquiler sobre una reserva', icon: 'pi pi-exclamation-triangle', group: 'POL' },
+    { key: 'verificacion', label: 'Pagos por verificar', icon: 'pi pi-check-square', group: 'POL' },
     { key: 'cancelacion', label: 'Cancelaciones y No show', icon: 'pi pi-times-circle', group: 'POL' },
     { key: 'devoluciones', label: 'Devoluciones y reprogramaciones', icon: 'pi pi-replay', group: 'POL' },
     { key: 'contacto', label: 'Requisitos de contacto', icon: 'pi pi-whatsapp', group: 'POL' },
@@ -151,6 +153,11 @@ export class ReservasConfigComponent implements OnInit {
   }
 
   /** Carga la config real de la sucursal; si falla, cae a un borrador local previo (si lo hubiera). */
+  /** R1-B4 · los seis medios del catálogo de Caja, uno por fila. */
+  readonly verifMedios = PAYMENT_METHOD_OPTIONS as readonly { value: string; label: string }[];
+  verifOf(m: string): boolean { return (this.cfg.verificacion as Record<string, boolean>)[m] === true; }
+  setVerif(m: string, v: boolean): void { (this.cfg.verificacion as Record<string, boolean>)[m] = v; }
+
   private load(): void {
     this.http.get<ApiResponse<ReservasConfig>>(`${this.api}/reservations-config`).subscribe({
       next: (res) => { if (res.data) this.cfg = mergeCfg(res.data); },

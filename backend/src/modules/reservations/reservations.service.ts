@@ -16,6 +16,8 @@ import { waEvents } from '../whatsapp/events/wa-events.service';
 import { normalizePhone } from '../whatsapp/wa-phone';
 import { guestsRepository } from '../guests/guests.repository';
 import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
+import { registrationCashSession, resolvePorVerificar } from './payment-verification';
+import { paymentReconciliationRepository } from './payment-reconciliation.repository';
 
 /**
  * Estado de pago de una reserva frente a las Políticas de reservas:
@@ -144,7 +146,8 @@ function serialize(r: ReservationFull, ctx: SerializeCtx = {}) {
     adelanto: ctx.cfg ? advanceInfo(Number(r.total ?? 0), Number(r.paid ?? 0), ctx.cfg) : null,
     prepagoAplicado: ctx.prepagoAplicado ?? null,
     prepagoDisponible: ctx.prepagoAplicado != null ? r2(Math.max(0, Number(r.paid ?? 0) - ctx.prepagoAplicado)) : null,
-    pagos: r.payments.map((p) => ({ id: p.id, importe: num(p.amount) ?? 0, medio: p.method, medioLabel: PAYMENT_METHOD_LABELS[p.method] ?? p.method, destino: p.destination ?? undefined, fecha: p.paidAt.toISOString(), operacion: p.reference ?? undefined, observacion: p.note ?? undefined, tipo: p.kind, conciliado: p.conciliated })),
+    pagos: r.payments.map((p) => ({ id: p.id, importe: num(p.amount) ?? 0, medio: p.method, medioLabel: PAYMENT_METHOD_LABELS[p.method] ?? p.method, destino: p.destination ?? undefined, fecha: p.paidAt.toISOString(), operacion: p.reference ?? undefined, observacion: p.note ?? undefined, tipo: p.kind, conciliado: p.conciliated, estado: p.verification, verificadoAt: iso(p.verifiedAt) ?? null, conciliadoAt: iso(p.conciliatedAt) ?? null, anuladoAt: iso(p.voidedAt) ?? null, motivoAnulacion: p.voidReason ?? null })),
+    porVerificar: r2(r.payments.filter((p) => p.verification === 'POR_VERIFICAR').reduce((acc, p) => acc + Number(p.amount), 0)),
     pagosProgramados: r.scheduledPayments.map((s) => ({ id: s.id, vence: iso(s.dueAt) ?? '', modo: s.mode, valor: num(s.value) ?? 0, base: s.base, importeCalculado: num(s.amount) ?? 0 })),
     documentos: r.documents.map((d) => ({ id: d.id, tipo: d.type, version: d.version, vigente: d.current, final: d.final, emitidoAt: d.issuedAt.toISOString() })),
     condiciones: {
@@ -363,8 +366,10 @@ type PaymentInputDto = AddPaymentDto;
  * CashMovement IN (método real del catálogo) y queda conciliado; sin caja abierta se registra igual y
  * queda "pendiente de conciliar". Nunca se borra ni se reescribe al editar la reserva.
  */
-async function registerPayment(scope: RequestScope, branchId: string, resv: ResvRef, p: PaymentInputDto): Promise<{ total: number; paid: number; conciliated: boolean }> {
-  const open = await cashRepository.findOpen(branchId);
+async function registerPayment(scope: RequestScope, branchId: string, resv: ResvRef, p: PaymentInputDto, porVerificar: boolean): Promise<{ total: number; paid: number; conciliated: boolean }> {
+  // R1-B4 · por verificar: no entra a caja ni suma al pagado. Verificado: a la caja abierta si
+  // corresponde (el efectivo solo a la caja de quien la abrió); si no, «verificado sin caja».
+  const open = porVerificar ? null : await registrationCashSession(scope, branchId, p.medio);
   let cashMovementId: string | null = null;
   let cashSessionId: string | null = null;
   if (open) {
@@ -395,11 +400,18 @@ async function registerPayment(scope: RequestScope, branchId: string, resv: Resv
     cashMovementId,
     cashSessionId,
     conciliated: !!open,
+    verification: porVerificar ? 'POR_VERIFICAR' : 'VERIFICADO',
+    verifiedAt: porVerificar ? null : new Date(),
+    verifiedByUserId: porVerificar ? null : scope.userId,
+    conciliatedAt: open ? new Date() : null,
+    conciliatedByUserId: open ? scope.userId : null,
   });
   void recordActivity(scope, {
     activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: resv.id, reference: `Reserva ${resv.code ?? resv.id.slice(0, 6)}`,
-    detail: `Pago recibido S/ ${p.importe.toFixed(2)} (${PAYMENT_METHOD_LABELS[p.medio] ?? p.medio})${open ? '' : ' · pendiente de conciliar (sin caja abierta)'}`,
-    meta: { reservationId: resv.id, amount: p.importe, method: p.medio, conciliated: !!open, cashSessionId },
+    detail: porVerificar
+      ? `Pago registrado POR VERIFICAR S/ ${p.importe.toFixed(2)} (${PAYMENT_METHOD_LABELS[p.medio] ?? p.medio}) · no cuenta para el adelanto hasta verificarlo`
+      : `Pago recibido S/ ${p.importe.toFixed(2)} (${PAYMENT_METHOD_LABELS[p.medio] ?? p.medio})${open ? '' : ' · verificado, pendiente de conciliar con Caja'}`,
+    meta: { reservationId: resv.id, amount: p.importe, method: p.medio, porVerificar, conciliated: !!open, cashSessionId },
   });
   return { ...totals, conciliated: !!open };
 }
@@ -412,6 +424,7 @@ async function syncGuestPhone(guestId: string | null | undefined, phone: string 
   if (g && normalizePhone(g.phone ?? '') !== norm) await guestsRepository.update(guestId, { phone: (phone ?? '').trim() });
 }
 
+const PENDING_VERIFY_LOCKED = 'Tiene pagos por verificar. Verifícalos o anula el registro en la bandeja «Por conciliar» antes de cancelar la reserva.';
 const MONEY_LOCKED = 'Tiene pagos registrados. Debes gestionar el tratamiento del dinero recibido (devolución, retención o reprogramación) antes de cancelarla; esa gestión aún no está disponible, por lo que la reserva se mantiene.';
 
 export const reservationsService = {
@@ -502,7 +515,10 @@ export const reservationsService = {
     const paidSum = r2(dto.pagos.reduce((acc, p) => acc + p.importe, 0));
     if (paidSum > 0 && total <= 0) throw new ValidationError('Indica el precio de la reserva antes de registrar un pago.');
     if (paidSum > total + EPS) throw new ConflictError(`Los pagos (S/ ${paidSum.toFixed(2)}) exceden el total de la reserva (S/ ${total.toFixed(2)}). No se permiten sobrepagos.`);
-    const finalState = paymentStateOf(total, paidSum, cfg.adelantos.minimoPct);
+    // R1-B4 · solo lo verificado cuenta para el adelanto mínimo (los «por verificar» no).
+    const porVerif = dto.pagos.map((p) => resolvePorVerificar(scope, cfg, p.medio, p.porVerificar));
+    const verifiedSum = r2(dto.pagos.reduce((acc, p, i) => acc + (porVerif[i] ? 0 : p.importe), 0));
+    const finalState = paymentStateOf(total, verifiedSum, cfg.adelantos.minimoPct);
     // R1-B2 · habitaciones asignadas libres + cupo para las unidades sin número (según cómo quedará).
     await availabilityService.assertReservationFits(scope, dto, holdKindOf(statusForState(finalState), finalState));
     assertContactPhone(cfg, finalState, dto.contacto.telefono);
@@ -512,10 +528,10 @@ export const reservationsService = {
     const { input } = await buildInput(branchId, scope, dto, code, { paid: 0, status: 'PENDING', paymentStatus: 'SIN_PAGO', cfg, priced });
     const r = await reservationsRepository.createFull(input);
     const ref: ResvRef = { id: r.id, code: r.code, contactName: r.contactName, guestName: r.guestName };
-    for (const p of dto.pagos) await registerPayment(scope, branchId, ref, p);
+    for (const [i, p] of dto.pagos.entries()) await registerPayment(scope, branchId, ref, p, porVerif[i]);
     await syncGuestPhone(dto.contacto.guestId, dto.contacto.telefono);
 
-    const st = paymentStateOf(total, paidSum, cfg.adelantos.minimoPct);
+    const st = paymentStateOf(total, verifiedSum, cfg.adelantos.minimoPct);
     await reservationsRepository.patchHeader(r.id, { paymentStatus: st, status: statusForState(st) });
     const fullNew = (await reservationsRepository.findById(r.id))!;
     const isConfirmed = fullNew.status === 'CONFIRMED';
@@ -523,7 +539,7 @@ export const reservationsService = {
     void recordActivity(scope, {
       activity: 'RESERVATION_CREATE', area: 'RESERVAS', entityId: r.id, reference: `Reserva ${code}`,
       detail: `${dto.contacto.nombre ?? 'Cliente'} · ${dto.habitaciones.length} hab · ${dto.entradaAt.toLocaleString('es-PE')} · ${STATE_LABEL[st]}`,
-      meta: { reservationId: r.id, code, rooms: dto.habitaciones.length, paymentStatus: st, paid: paidSum, total },
+      meta: { reservationId: r.id, code, rooms: dto.habitaciones.length, paymentStatus: st, paid: verifiedSum, porVerificar: r2(paidSum - verifiedSum), total },
     });
     if (isConfirmed && cfg.notificaciones.confirmacion) notifyConfirmed(branchId, scope.userId, fullNew);
     return this.getById(scope, r.id);
@@ -540,7 +556,8 @@ export const reservationsService = {
     // Los pagos NO se editan aquí (se registran desde el detalle y quedan con su vínculo a caja).
     const paid = Number(existing.paid ?? 0);
     const total = totalOf(dto);
-    if (paid > total + EPS) throw new ConflictError(`El nuevo total (S/ ${total.toFixed(2)}) es menor que lo ya abonado (S/ ${paid.toFixed(2)}). Ajusta el precio o gestiona el excedente.`);
+    const comprometido = r2(paid + (await paymentReconciliationRepository.porVerificarSum(id)));
+    if (comprometido > total + EPS) throw new ConflictError(`El nuevo total (S/ ${total.toFixed(2)}) es menor que lo ya abonado (S/ ${comprometido.toFixed(2)}, incluye pagos por verificar). Ajusta el precio o gestiona el excedente.`);
     const st = paymentStateOf(total, paid, cfg.adelantos.minimoPct);
     await availabilityService.assertReservationFits(scope, dto, holdKindOf(statusForState(st), st), id);
     assertContactPhone(cfg, st, dto.contacto.telefono);
@@ -568,6 +585,7 @@ export const reservationsService = {
     if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('La reserva ya no está activa.');
     // Con pagos registrados no se cancela sin gestionar el dinero (Políticas › Cancelaciones).
     if (Number(existing.paid ?? 0) > EPS) throw new ConflictError(MONEY_LOCKED);
+    if ((await paymentReconciliationRepository.countPorVerificar(id)) > 0) throw new ConflictError(PENDING_VERIFY_LOCKED);
     const cfg = await reservationsConfigService.getForBranch(existing.branchId);
     if ((cfg.cancelacion.requiereMotivo || cfg.tentativas.requiereMotivoAlQuitar) && !(dto.motivo ?? '').trim()) throw new ValidationError('Indica el motivo de la cancelación.');
     const allRoomIds = existing.rooms.map((r) => r.id);
@@ -624,11 +642,15 @@ export const reservationsService = {
     if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('Solo se registran pagos en reservas pendientes o confirmadas.');
     const total = Number(existing.total ?? 0);
     if (total <= 0) throw new ValidationError('La reserva no tiene precio: indícalo (Modificar) antes de registrar un pago.');
-    const balance = total - Number(existing.paid ?? 0);
+    // R1-B4 · los pagos por verificar no cuentan como pagado, pero sí ocupan saldo (evita sobrepagos).
+    const pend = await paymentReconciliationRepository.porVerificarSum(id);
+    const balance = r2(total - Number(existing.paid ?? 0) - pend);
     if (dto.importe > balance + EPS) {
-      throw new ConflictError(`El pago (S/ ${dto.importe.toFixed(2)}) excede el saldo pendiente (S/ ${balance.toFixed(2)}). No se permiten sobrepagos.`);
+      throw new ConflictError(`El pago (S/ ${dto.importe.toFixed(2)}) excede el saldo pendiente (S/ ${balance.toFixed(2)}${pend > EPS ? `, descontando S/ ${pend.toFixed(2)} por verificar` : ''}). No se permiten sobrepagos.`);
     }
-    await registerPayment(scope, branchId, { id, code: existing.code, contactName: existing.contactName, guestName: existing.guestName }, dto);
+    const cfg = await reservationsConfigService.getForBranch(branchId);
+    const porVerificar = resolvePorVerificar(scope, cfg, dto.medio, dto.porVerificar);
+    await registerPayment(scope, branchId, { id, code: existing.code, contactName: existing.contactName, guestName: existing.guestName }, dto, porVerificar);
     await this.syncMoneyState(scope, id);
     return this.getById(scope, id);
   },
@@ -646,6 +668,8 @@ export const reservationsService = {
       }
     } else if (Number(before.paid ?? 0) > EPS) {
       throw new ConflictError(MONEY_LOCKED);
+    } else if ((await paymentReconciliationRepository.countPorVerificar(id)) > 0) {
+      throw new ConflictError(PENDING_VERIFY_LOCKED);
     } else if ((cfg.cancelacion.requiereMotivo || cfg.tentativas.requiereMotivoAlQuitar) && !(dto.motivo ?? '').trim()) {
       throw new ValidationError('Indica el motivo.');
     }

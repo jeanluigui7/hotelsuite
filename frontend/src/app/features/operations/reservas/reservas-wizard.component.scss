@@ -264,3 +264,6 @@
 .danger-text {
   color: var(--p-red-600, #dc2626);
 }
+
+/* R1-B4 · pago por verificar */
+.pv-row { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.6rem 0 0.3rem; }

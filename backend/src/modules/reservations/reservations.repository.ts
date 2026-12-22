@@ -116,7 +116,8 @@ export const reservationsRepository = {
   async addPayment(reservationId: string, payment: Omit<Prisma.ReservationPaymentUncheckedCreateInput, 'reservationId'>): Promise<{ total: number; paid: number }> {
     return prisma.$transaction(async (tx) => {
       await tx.reservationPayment.create({ data: { ...payment, reservationId } });
-      const agg = await tx.reservationPayment.aggregate({ where: { reservationId }, _sum: { amount: true } });
+      // R1-B4 · solo lo VERIFICADO suma al pagado (POR_VERIFICAR y ANULADO no cuentan).
+      const agg = await tx.reservationPayment.aggregate({ where: { reservationId, verification: 'VERIFICADO' }, _sum: { amount: true } });
       const paid = Number(agg._sum.amount ?? 0);
       const r = await tx.reservation.findUnique({ where: { id: reservationId }, select: { total: true } });
       const total = Number(r?.total ?? 0);

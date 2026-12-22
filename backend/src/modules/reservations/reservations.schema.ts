@@ -58,6 +58,8 @@ const pagoSchema = z
     operacion: z.string().max(120).optional().nullable(),
     observacion: z.string().max(300).optional().nullable(),
     fecha: z.coerce.date().optional(),
+    // R1-B4 · null/omitido = lo que digan las Políticas para el medio.
+    porVerificar: z.boolean().optional().nullable(),
   })
   .refine(refOk, { message: PAYMENT_REFERENCE_REQUIRED, path: ['operacion'] });
 
@@ -156,3 +158,10 @@ export const notifyReservationSchema = z.object({
   modo: z.enum(['AUTO', 'ENLACE_ABIERTO']).default('AUTO'),
 });
 export type NotifyReservationDto = z.infer<typeof notifyReservationSchema>;
+
+/** R1-B4 · Conciliar un pago con la caja abierta (el efectivo exige confirmar la recepción física). */
+export const conciliatePaymentSchema = z.object({ confirmoEfectivo: z.boolean().optional() });
+export type ConciliatePaymentDto = z.infer<typeof conciliatePaymentSchema>;
+/** R1-B4 · Anular un registro de pago por verificar (motivo obligatorio). */
+export const voidPaymentSchema = z.object({ motivo: z.string().trim().min(5, 'Indica el motivo de la anulación (mínimo 5 caracteres).').max(300) });
+export type VoidPaymentDto = z.infer<typeof voidPaymentSchema>;

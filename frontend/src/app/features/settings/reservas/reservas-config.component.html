@@ -95,6 +95,16 @@
           <p class="muted small">El monto personalizado no puede superar lo disponible de la reserva ni el precio de la habitación, y queda registrado en la bitácora.</p>
         }
 
+        @case ('verificacion') {
+          <h3>Pagos por verificar</h3>
+          <p class="muted small">Un pago <strong>por verificar</strong> es dinero que aún no se confirmó (por ejemplo, una transferencia que todavía no aparece en el banco). No cuenta para el adelanto mínimo de confirmación, no entra a caja y un anticipo así no se puede aplicar. Se verifica, concilia o anula (solo perfiles con aprobación, con motivo) desde <strong>Reservas › Por conciliar</strong>.</p>
+          <p class="muted small">Marca los medios que, por defecto, quedan por verificar al registrar un pago de reserva o un anticipo. Al registrar se puede marcar cualquier pago como por verificar; declarar verificado un medio marcado aquí exige permiso de aprobación.</p>
+          @for (m of verifMedios; track m.value) {
+            <label class="chk"><p-toggleswitch [ngModel]="verifOf(m.value)" (ngModelChange)="setVerif(m.value, $event)" /> {{ m.label }} · queda por verificar</label>
+          }
+          <p class="muted small">La conciliación con Caja es siempre manual (nunca al abrir turno). El efectivo solo se concilia en la caja de quien recibe el dinero físico; los medios virtuales no cambian el efectivo a entregar.</p>
+        }
+
         @case ('conflictos') {
           <h3>Alquiler sobre una habitación reservada</h3>
           <p class="muted small">Si un alquiler choca con una reserva de esa habitación, recepción debe resolverla en un modal obligatorio antes de ocupar. Una reserva <strong>confirmada</strong> siempre bloquea su habitación en su horario (más el tiempo de preparación).</p>

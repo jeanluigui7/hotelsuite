@@ -145,6 +145,42 @@ export interface ReservaPago {
   tipo: 'RECIBIDO' | 'ANTICIPO_APLICADO';
   /** ETAPA 3: true si el pago se registró en una caja abierta; false = pendiente de conciliar. */
   conciliado?: boolean;
+  /** R1-B4 · solo VERIFICADO cuenta como pagado. */
+  estado?: PagoVerificacion;
+  verificadoAt?: string | null;
+  conciliadoAt?: string | null;
+  anuladoAt?: string | null;
+  motivoAnulacion?: string | null;
+}
+
+/** R1-B4 · estado de verificación de un pago de reserva o anticipo. */
+export type PagoVerificacion = 'POR_VERIFICAR' | 'VERIFICADO' | 'ANULADO';
+
+/** R1-B4 · fila de la bandeja «Por conciliar». */
+export interface ConciliacionItem {
+  source: 'RESERVA' | 'ANTICIPO';
+  id: string;
+  parentId: string;
+  codigo: string;
+  cliente: string;
+  importe: number;
+  medio: string;
+  medioLabel: string;
+  efectivo: boolean;
+  operacion: string | null;
+  destino: string | null;
+  observacion: string | null;
+  fecha: string;
+  estado: 'POR_VERIFICAR' | 'VERIFICADO';
+  verificadoAt: string | null;
+  verificadoPor: string | null;
+  registradoPor: string | null;
+  antiguedadHoras: number;
+}
+export interface ConciliacionBandeja {
+  items: ConciliacionItem[];
+  resumen: { porVerificar: { n: number; total: number }; sinCaja: { n: number; total: number; efectivo: number; virtual: number }; pendientes: number };
+  caja: { abierta: boolean; numero: number | null; propia: boolean; responsable: string | null };
 }
 
 export interface ReservaPagoProgramado {
@@ -213,6 +249,8 @@ export interface Reserva {
   /** Prepago ya acreditado a estancias y el disponible para el próximo check-in. */
   prepagoAplicado?: number | null;
   prepagoDisponible?: number | null;
+  /** R1-B4 · suma de pagos por verificar (no cuentan como pagado). */
+  porVerificar?: number;
   notaInterna?: string | null;
   observacionCliente?: string | null;
   createdAt: string;
@@ -247,6 +285,11 @@ export interface Anticipo {
   /** ETAPA 3: true si entró a una caja abierta; false = pendiente de conciliar. */
   conciliado?: boolean;
   pendienteConciliar?: boolean;
+  /** R1-B4 · un anticipo por verificar no se puede aplicar. */
+  verificacion?: PagoVerificacion;
+  medio?: string;
+  medioLabel?: string;
+  motivoAnulacion?: string | null;
   origin: DataOrigin;
 }
 
@@ -283,7 +326,7 @@ export interface ReservaApiInput {
     huespedes: { guestId?: string | null; firstName: string; lastName?: string | null; documentType?: string | null; documentNumber?: string | null; nationality?: string | null; phone?: string | null }[];
   }[];
   cochera?: { requiere: boolean; vehiculos: number; estado: 'SOLICITADA' | 'CONFIRMADA'; precio?: number | null; placas: string[] };
-  pagos: { importe: number; medio: string; destino?: string | null; operacion?: string | null; observacion?: string | null; fecha?: string }[];
+  pagos: { importe: number; medio: string; destino?: string | null; operacion?: string | null; observacion?: string | null; fecha?: string; porVerificar?: boolean | null }[];
   pagosProgramados: { vence?: string | null; modo: 'FIJO' | 'PORCENTAJE'; valor: number; base: 'TOTAL' | 'SALDO' }[];
   condiciones?: {
     politicaNombre?: string | null;
@@ -344,6 +387,8 @@ export interface ReservasConfigData {
   cancelacion: { textoCancelacion: string; penalidadPct: number; ventanaSinPenalidadHoras: number; noShowPenalidadPct: number; textoNoShow: string; requiereMotivo: boolean };
   devoluciones: { permitirTotal: boolean; permitirParcial: boolean; permitirSinDevolucion: boolean; permitirReprogramacion: boolean; reprogramacionRequiereAceptacion: boolean };
   repartoAbono: { permitirPersonalizado: boolean };
+  /** R1-B4 · medios que por defecto quedan «por verificar». */
+  verificacion: Record<'CASH' | 'YAPE' | 'CARD' | 'TRANSFER' | 'PLIN' | 'OTHER', boolean>;
   conflictos: { tentativaReasignar: boolean; tentativaSinNumero: boolean; tentativaCancelar: boolean; abonoReasignar: boolean; avisarWhatsapp: boolean };
   contacto: { whatsappTentativa: boolean; whatsappAbonoInsuficiente: boolean; whatsappPagoParcial: boolean; whatsappPagoTotal: boolean };
   notificaciones: { confirmacion: boolean; cancelacion: boolean; recordatorio: boolean; retraso: boolean; pagoPendiente: boolean; reprogramacion: boolean };
@@ -574,4 +619,9 @@ export function habitacionesResumen(res: Reserva): { total: number; asignadas: n
   const asignadas = res.habitaciones.filter((h) => !!h.roomId).length;
   const tipos = [...new Set(res.habitaciones.map((h) => h.roomTypeName || 'Tipo'))].join(', ');
   return { total, asignadas, tipos };
+}
+
+/** R1-B4 · ¿el medio queda «por verificar» por defecto según las Políticas? */
+export function porVerificarPorDefecto(cfg: ReservasConfigData | null | undefined, medio: string): boolean {
+  return !!(cfg?.verificacion as Record<string, boolean> | undefined)?.[medio];
 }

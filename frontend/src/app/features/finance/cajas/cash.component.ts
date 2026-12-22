@@ -16,6 +16,7 @@ import { FinanceApiService } from '../services/finance-api.service';
 import type { CashCurrent, CashDetail, CashDetailMovement, CashSessionRow } from '../services/finance.models';
 import { buildCuadreTicket, buildBlindTicket, shiftOf } from '../services/cuadre-ticket';
 import { MovementDialogComponent } from './movement-dialog.component';
+import { RouterLink } from '@angular/router';
 
 /** Denominaciones de soles (billetes y monedas) para el conteo de cierre. */
 const DENOMS = [200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05];
@@ -55,12 +56,16 @@ const TYPE_COLOR: Record<string, [string, string]> = {
 @Component({
   selector: 'app-cash',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, SelectModule, TagModule, MovementDialogComponent],
+  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, SelectModule, TagModule, MovementDialogComponent, RouterLink],
   template: `
     <section class="wrap">
       <header class="head">
         <h1>Cajas</h1>
         <div class="actions">
+          @if (canSeeRecon) {
+            <!-- R1-B4 · acceso a la bandeja única de Reservas › Por conciliar (no se duplica aquí). -->
+            <a class="btn rec" [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }" title="Pagos de reservas y anticipos por verificar o sin caja"><i class="pi pi-check-square"></i> POR CONCILIAR @if (reconPending() > 0) { <span class="rec-n">{{ reconPending() }}</span> }</a>
+          }
           @if (openSession()) {
             <button class="btn in" (click)="openMovement('IN')"><i class="pi pi-plus-circle"></i> INGRESOS</button>
             <button class="btn out" (click)="openMovement('OUT')"><i class="pi pi-minus-circle"></i> EGRESOS</button>
@@ -350,6 +355,7 @@ const TYPE_COLOR: Record<string, [string, string]> = {
       .actions { display: flex; gap: 0.6rem; flex-wrap: wrap; }
       .btn { display: inline-flex; align-items: center; gap: 0.4rem; border-radius: 8px; padding: 0.5rem 0.9rem; font-weight: 700; font-size: 0.82rem; cursor: pointer; border: 1px solid transparent; background: transparent; }
       .btn.in { color: #34d399; border-color: #14633f; } .btn.out { color: #f87171; border-color: #7f1d1d; }
+      .btn.rec { border: 1px solid #f59e0b; color: #f59e0b; text-decoration: none; } .btn.rec .rec-n { background: #f59e0b; color: #1f2937; border-radius: 999px; padding: 0 0.4rem; font-size: 0.72rem; }
       .btn.new { background: #10b981; color: #04130d; border: 0; } .btn.new:disabled { opacity: 0.45; cursor: not-allowed; }
       .ajustes { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 1rem 0; padding: 0.9rem 1.2rem; border: 1px solid var(--p-content-border-color, #1c2c44); border-radius: 12px; background: var(--p-content-background, #0e1622); flex-wrap: wrap; }
       .a-tit { color: #8aa0bd; letter-spacing: 1px; font-size: 0.8rem; } .a-sub { color: #64748b; font-size: 0.78rem; }
@@ -553,6 +559,18 @@ export class CashComponent implements OnInit {
   ngOnInit(): void {
     this.reloadCurrent();
     this.reload();
+    this.loadReconCount();
+  }
+
+  /** R1-B4 · contador de pagos de reserva/anticipos pendientes de verificar o de conciliar. */
+  readonly canSeeRecon = this.auth.can('operations', 'view');
+  readonly reconPending = signal(0);
+  private loadReconCount(): void {
+    if (!this.canSeeRecon) return;
+    this.http.get<ApiResponse<{ pendientes: number }>>(`${this.api}/payment-reconciliation/count`).subscribe({
+      next: (r) => this.reconPending.set(r.data?.pendientes ?? 0),
+      error: () => undefined,
+    });
   }
 
   label(key: string): string { return METHOD_LABEL[key] ?? key; }

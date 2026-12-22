@@ -1199,22 +1199,31 @@ model ReservationGuest {
 
 /// Pago recibido a nivel de reserva (NO mueve caja todavía — eso es ETAPA 3).
 model ReservationPayment {
-  id              String   @id @default(uuid())
-  reservationId   String
-  amount          Decimal  @db.Decimal(10, 2)
-  method          String
-  destination     String?
-  reference       String?
-  note            String?
-  kind            String   @default("RECIBIDO") // RECIBIDO | ANTICIPO_APLICADO
-  advanceId       String?
-  paidAt          DateTime @default(now())
-  createdByUserId String?
+  id                  String    @id @default(uuid())
+  reservationId       String
+  amount              Decimal   @db.Decimal(10, 2)
+  method              String
+  destination         String?
+  reference           String?
+  note                String?
+  kind                String    @default("RECIBIDO") // RECIBIDO | ANTICIPO_APLICADO
+  advanceId           String?
+  paidAt              DateTime  @default(now())
+  createdByUserId     String?
   // ETAPA 3 · enlace a caja real: si hay turno abierto el pago genera un CashMovement IN y queda
   // conciliado; sin turno abierto se registra igual y queda "pendiente de conciliar" (conciliated=false).
-  cashMovementId  String?
-  cashSessionId   String?
-  conciliated     Boolean  @default(false)
+  cashMovementId      String?
+  cashSessionId       String?
+  conciliated         Boolean   @default(false)
+  // R1-B4 · verificación y conciliación manual. Solo VERIFICADO suma al pagado/adelanto mínimo.
+  verification        String    @default("VERIFICADO") // POR_VERIFICAR | VERIFICADO | ANULADO
+  verifiedAt          DateTime?
+  verifiedByUserId    String?
+  conciliatedAt       DateTime?
+  conciliatedByUserId String?
+  voidedAt            DateTime?
+  voidedByUserId      String?
+  voidReason          String?
 
   reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -1223,25 +1232,34 @@ model ReservationPayment {
 
 /// Anticipo de un cliente sin reserva definida (saldo a favor que luego se aplica).
 model Advance {
-  id              String   @id @default(uuid())
-  branchId        String
-  code            String? // A-0001
-  clientName      String
-  phone           String?
-  amount          Decimal  @db.Decimal(10, 2) // importe recibido
-  applied         Decimal  @default(0) @db.Decimal(10, 2) // importe aplicado a reservas
-  status          String   @default("POR_APLICAR") // POR_APLICAR | PARCIAL | APLICADO
-  method          String?
-  destination     String?
-  reference       String?
-  note            String?
-  createdByUserId String?
+  id                  String    @id @default(uuid())
+  branchId            String
+  code                String? // A-0001
+  clientName          String
+  phone               String?
+  amount              Decimal   @db.Decimal(10, 2) // importe recibido
+  applied             Decimal   @default(0) @db.Decimal(10, 2) // importe aplicado a reservas
+  status              String    @default("POR_APLICAR") // POR_APLICAR | PARCIAL | APLICADO
+  method              String?
+  destination         String?
+  reference           String?
+  note                String?
+  createdByUserId     String?
   // ETAPA 3 · enlace a caja real al recibir el anticipo (igual criterio que ReservationPayment).
-  cashMovementId  String?
-  cashSessionId   String?
-  conciliated     Boolean  @default(false)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  cashMovementId      String?
+  cashSessionId       String?
+  conciliated         Boolean   @default(false)
+  // R1-B4 · verificación y conciliación manual. Un anticipo POR_VERIFICAR no se puede aplicar.
+  verification        String    @default("VERIFICADO") // POR_VERIFICAR | VERIFICADO | ANULADO
+  verifiedAt          DateTime?
+  verifiedByUserId    String?
+  conciliatedAt       DateTime?
+  conciliatedByUserId String?
+  voidedAt            DateTime?
+  voidedByUserId      String?
+  voidReason          String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   @@index([branchId])
 }

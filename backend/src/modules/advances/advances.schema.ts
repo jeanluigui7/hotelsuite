@@ -10,6 +10,8 @@ export const createAdvanceSchema = z.object({
   referencia: z.string().max(160).optional().nullable(),
   observacion: z.string().max(300).optional().nullable(),
   fecha: z.coerce.date().optional(),
+  // R1-B4 · null/omitido = lo que digan las Políticas para el medio.
+  porVerificar: z.boolean().optional().nullable(),
 });
 
 export const applyAdvanceSchema = z.object({

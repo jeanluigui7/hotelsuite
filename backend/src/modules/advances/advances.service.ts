@@ -8,6 +8,10 @@ import { reservationsRepository } from '../reservations/reservations.repository'
 import { reservationsService } from '../reservations/reservations.service';
 import { advancesRepository } from './advances.repository';
 import type { ApplyAdvanceDto, CreateAdvanceDto } from './advances.schema';
+import { paymentReconciliationRepository } from '../reservations/payment-reconciliation.repository';
+import { reservationsConfigService } from '../reservations-config/reservations-config.service';
+import { registrationCashSession, resolvePorVerificar } from '../reservations/payment-verification';
+import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
 
 function serialize(a: Advance) {
   const amount = Number(a.amount);
@@ -20,10 +24,15 @@ function serialize(a: Advance) {
     fecha: a.createdAt.toISOString(),
     recibido: amount,
     aplicado: applied,
-    disponible: Math.max(0, amount - applied),
+    // R1-B4 · un anticipo por verificar o anulado no tiene saldo disponible para aplicar.
+    disponible: a.verification === 'VERIFICADO' ? Math.max(0, amount - applied) : 0,
     estado: a.status,
+    verificacion: a.verification,
+    medio: a.method ?? 'CASH',
+    medioLabel: PAYMENT_METHOD_LABELS[a.method ?? 'CASH'] ?? a.method,
     conciliado: a.conciliated,
-    pendienteConciliar: !a.conciliated,
+    pendienteConciliar: a.verification === 'VERIFICADO' && !a.conciliated,
+    motivoAnulacion: a.voidReason ?? null,
     origin: 'REAL' as const,
   };
 }
@@ -40,7 +49,11 @@ export const advancesService = {
     const code = `A-${String((await advancesRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`;
     // ETAPA 3 (3B): recibir un anticipo es dinero que entra. Con caja abierta genera un CashMovement
     // IN y queda conciliado; sin caja abierta se registra igual y queda "pendiente de conciliar".
-    const open = await cashRepository.findOpen(branchId);
+    const cfg = await reservationsConfigService.getForBranch(branchId);
+    const method = dto.medio ?? 'CASH';
+    const porVerificar = resolvePorVerificar(scope, cfg, method, dto.porVerificar);
+    // R1-B4 · por verificar: no entra a caja. El efectivo solo entra a la caja de quien la abrió.
+    const open = porVerificar ? null : await registrationCashSession(scope, branchId, method);
     let cashMovementId: string | null = null;
     let cashSessionId: string | null = null;
     if (open) {
@@ -50,7 +63,7 @@ export const advancesService = {
         type: 'IN',
         amount: dto.importe,
         concept: `Anticipo ${code} · ${dto.cliente}`,
-        method: dto.medio ?? 'CASH',
+        method,
         reference: dto.operacion ?? null,
         note: dto.observacion ?? null,
         category: 'ANTICIPO',
@@ -76,11 +89,16 @@ export const advancesService = {
       cashMovementId,
       cashSessionId,
       conciliated: !!open,
+      verification: porVerificar ? 'POR_VERIFICAR' : 'VERIFICADO',
+      verifiedAt: porVerificar ? null : new Date(),
+      verifiedByUserId: porVerificar ? null : scope.userId,
+      conciliatedAt: open ? new Date() : null,
+      conciliatedByUserId: open ? scope.userId : null,
     });
     void recordActivity(scope, {
       activity: 'RESERVATION_CREATE', area: 'RESERVAS', entityId: a.id, reference: `Anticipo ${code}`,
-      detail: `Anticipo de ${dto.cliente} · S/ ${dto.importe.toFixed(2)}${open ? '' : ' · pendiente de conciliar (sin caja abierta)'}`,
-      meta: { advanceId: a.id, amount: dto.importe, conciliated: !!open, cashSessionId },
+      detail: `Anticipo de ${dto.cliente} · S/ ${dto.importe.toFixed(2)}${porVerificar ? ' · POR VERIFICAR (no se puede aplicar hasta verificarlo)' : open ? '' : ' · verificado, pendiente de conciliar con Caja'}`,
+      meta: { advanceId: a.id, amount: dto.importe, porVerificar, conciliated: !!open, cashSessionId },
     });
     return serialize(a);
   },
@@ -90,13 +108,16 @@ export const advancesService = {
     const branchId = requireActiveBranch(scope);
     const adv = await advancesRepository.findById(advanceId);
     if (!adv || adv.branchId !== branchId) throw new NotFoundError('Anticipo no encontrado');
+    if (adv.verification === 'POR_VERIFICAR') throw new ConflictError('El anticipo está por verificar: verifícalo en la bandeja «Por conciliar» antes de aplicarlo.');
+    if (adv.verification === 'ANULADO') throw new ConflictError('El anticipo está anulado.');
     const available = Number(adv.amount) - Number(adv.applied);
     if (dto.importe <= 0) throw new ValidationError('Importe inválido');
     if (dto.importe > available + 0.009) throw new ConflictError(`Anticipo insuficiente (disponible S/ ${available.toFixed(2)}).`);
 
     const resv = await reservationsRepository.findById(dto.reservationId);
     if (!resv || resv.branchId !== branchId) throw new NotFoundError('Reserva no encontrada');
-    const balance = Number(resv.total ?? 0) - Number(resv.paid ?? 0);
+    // Los pagos por verificar de la reserva ocupan saldo (evita sobrepagos al verificarlos).
+    const balance = Number(resv.total ?? 0) - Number(resv.paid ?? 0) - (await paymentReconciliationRepository.porVerificarSum(dto.reservationId));
     if (Number(resv.total ?? 0) > 0 && dto.importe > balance + 0.009) {
       throw new ConflictError(`El importe excede el saldo de la reserva (S/ ${balance.toFixed(2)}).`);
     }
@@ -110,6 +131,9 @@ export const advancesService = {
       createdByUserId: scope.userId,
       // El dinero ya ingresó a caja al crear el anticipo; aplicarlo no es un segundo ingreso.
       conciliated: true,
+      verification: 'VERIFICADO',
+      verifiedAt: new Date(),
+      verifiedByUserId: scope.userId,
     });
     // Recalcula estado de pago / confirmación según el adelanto mínimo de las Políticas.
     await reservationsService.syncMoneyState(scope, dto.reservationId);

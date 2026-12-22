@@ -9,6 +9,13 @@ export const reservationsRouter = Router();
 
 reservationsRouter.use(authenticate(), tenant());
 
+// R1-B4 · bandeja «Por conciliar» (pagos de reserva y anticipos). Anular exige aprobación.
+reservationsRouter.get('/payment-reconciliation', requirePermission('operations', 'view'), asyncHandler(reservationsController.reconciliationList));
+reservationsRouter.get('/payment-reconciliation/count', requirePermission('operations', 'view'), asyncHandler(reservationsController.reconciliationCount));
+reservationsRouter.post('/payment-reconciliation/:source/:id/verify', requirePermission('operations', 'edit'), asyncHandler(reservationsController.reconciliationVerify));
+reservationsRouter.post('/payment-reconciliation/:source/:id/conciliate', requirePermission('operations', 'edit'), asyncHandler(reservationsController.reconciliationConciliate));
+reservationsRouter.post('/payment-reconciliation/:source/:id/void', requirePermission('operations', 'approve'), asyncHandler(reservationsController.reconciliationVoid));
+
 reservationsRouter.get('/reservations', requirePermission('operations', 'view'), asyncHandler(reservationsController.list));
 reservationsRouter.get('/reservations/availability', requirePermission('operations', 'view'), asyncHandler(reservationsController.availability));
 reservationsRouter.get('/reservations/:id', requirePermission('operations', 'view'), asyncHandler(reservationsController.getById));

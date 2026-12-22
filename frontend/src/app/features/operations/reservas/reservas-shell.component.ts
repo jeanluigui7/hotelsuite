@@ -13,6 +13,8 @@ import { ReservasListaComponent, type ReservaAction } from './views/reservas-lis
 import { ReservasCalendarioComponent } from './views/reservas-calendario.component';
 import { ReservasAnticiposComponent } from './views/reservas-anticipos.component';
 import { ReservasProformasComponent } from './views/reservas-proformas.component';
+import { ReservasConciliacionComponent } from './views/reservas-conciliacion.component';
+import { OperationsApiService } from '../services/operations-api.service';
 import {
   ASIGNACION_META,
   MODALIDAD_LABEL,
@@ -23,7 +25,7 @@ import {
   type Reserva,
 } from './reservas.model';
 
-type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos';
+type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos' | 'conciliacion';
 
 @Component({
   selector: 'app-reservas-shell',
@@ -40,6 +42,7 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos';
     ReservasCalendarioComponent,
     ReservasAnticiposComponent,
     ReservasProformasComponent,
+    ReservasConciliacionComponent,
   ],
   template: `
     <section>
@@ -87,6 +90,7 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos';
         <button class="rv-tab" [class.active]="vista() === 'lista'" (click)="setVista('lista')"><i class="pi pi-list"></i> Lista</button>
         <button class="rv-tab" [class.active]="vista() === 'proformas'" (click)="setVista('proformas')"><i class="pi pi-file"></i> Proformas</button>
         <button class="rv-tab" [class.active]="vista() === 'anticipos'" (click)="setVista('anticipos')"><i class="pi pi-wallet"></i> Anticipos</button>
+        <button class="rv-tab" [class.active]="vista() === 'conciliacion'" (click)="setVista('conciliacion')"><i class="pi pi-check-square"></i> Por conciliar @if (pendientes() > 0) { <span class="rv-badge" [title]="porVerificar() + ' por verificar'">{{ pendientes() }}</span> }</button>
       </nav>
 
       @switch (vista()) {
@@ -101,6 +105,9 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos';
         }
         @case ('anticipos') {
           <app-reservas-anticipos />
+        }
+        @case ('conciliacion') {
+          <app-reservas-conciliacion (changed)="onConciliacionChanged()" />
         }
       }
     </section>
@@ -149,6 +156,7 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos';
   `,
   styles: [
     `
+      .rv-badge { display: inline-block; min-width: 1.2rem; padding: 0 0.35rem; margin-left: 0.3rem; border-radius: 999px; background: #f59e0b; color: #1f2937; font-size: 0.72rem; font-weight: 700; text-align: center; }
       .demo-toggle { display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 0.3rem; }
       .detail .tags { display: flex; gap: 0.3rem; flex-wrap: wrap; margin: 0.4rem 0; }
       .detail h3 { margin: 0.5rem 0 0; }
@@ -166,6 +174,7 @@ export class ReservasShellComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
   private readonly messages = inject(MessageService);
+  private readonly ops = inject(OperationsApiService);
 
   readonly vista = signal<Vista>('calendario');
   readonly escala = signal<'mes' | 'semana' | 'dia'>('mes');
@@ -185,10 +194,22 @@ export class ReservasShellComponent implements OnInit {
   ngOnInit(): void {
     this.route.queryParamMap.subscribe((q) => {
       const v = q.get('vista') as Vista | null;
-      if (v && ['calendario', 'lista', 'proformas', 'anticipos'].includes(v)) this.vista.set(v);
+      if (v && ['calendario', 'lista', 'proformas', 'anticipos', 'conciliacion'].includes(v)) this.vista.set(v);
       const e = q.get('escala') as 'mes' | 'semana' | 'dia' | null;
       if (e && ['mes', 'semana', 'dia'].includes(e)) this.escala.set(e);
     });
+    this.store.load();
+    this.loadPendientes();
+  }
+
+  /** R1-B4 · contador de la bandeja «Por conciliar». */
+  readonly pendientes = signal(0);
+  readonly porVerificar = signal(0);
+  loadPendientes(): void {
+    this.ops.reconciliationCount().subscribe({ next: (r) => { this.pendientes.set(r.data?.pendientes ?? 0); this.porVerificar.set(r.data?.porVerificar ?? 0); }, error: () => undefined });
+  }
+  onConciliacionChanged(): void {
+    this.loadPendientes();
     this.store.load();
   }
 

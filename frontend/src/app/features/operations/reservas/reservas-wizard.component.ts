@@ -11,6 +11,7 @@ import { SelectModule } from 'primeng/select';
 import { MultiSelectModule } from 'primeng/multiselect';
 import { TagModule } from 'primeng/tag';
 import { MessageService } from 'primeng/api';
+import { CheckboxModule } from 'primeng/checkbox';
 import { AuthService } from '../../../core/auth/auth.service';
 import { CatalogApiService } from '../../settings/catalogs/catalog-api.service';
 import type { Guest, Rate, RoomAttribute, RoomType } from '../../settings/catalogs/catalog.models';
@@ -40,6 +41,7 @@ import {
   type Reserva,
   type ReservaApiInput,
   type ReservaEstado,
+  porVerificarPorDefecto,
 } from './reservas.model';
 
 /** Cómo se fija el importe del pago en el modal (Políticas › Adelantos). */
@@ -80,6 +82,8 @@ interface WPago {
   fecha: string;
   operacion: string;
   observacion: string;
+  /** R1-B4 · por verificar: no cuenta para el adelanto ni entra a caja hasta verificarlo. */
+  porVerificar: boolean;
 }
 interface WProg {
   id: string;
@@ -95,6 +99,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
   selector: 'app-reservas-wizard',
   standalone: true,
   imports: [
+    CheckboxModule,
     DatePipe,
     DecimalPipe,
     FormsModule,
@@ -303,7 +308,7 @@ export class ReservasWizardComponent implements OnInit {
     return { uid: uid(), firstName: '', lastName: '', documentType: 'DNI', documentNumber: '', nationality: '', phone: '' };
   }
   emptyPago(): WPago {
-    return { id: uid(), importe: 0, medio: 'CASH', destino: '', fecha: this.toLocal(new Date()), operacion: '', observacion: '' };
+    return { id: uid(), importe: 0, medio: 'CASH', destino: '', fecha: this.toLocal(new Date()), operacion: '', observacion: '', porVerificar: porVerificarPorDefecto(this.cfg(), 'CASH') };
   }
   emptyProg(): WProg {
     return { id: uid(), vence: '', modo: 'PORCENTAJE', valor: 0, base: 'TOTAL' };
@@ -627,7 +632,12 @@ export class ReservasWizardComponent implements OnInit {
   get optPct(): number { return this.cfg()?.adelantos.optimoPct ?? 0; }
   get notaAdelanto(): string { return this.cfg()?.adelantos.notaInterna ?? ''; }
   /** Importe que falta abonar para llegar al % indicado (descontando lo ya abonado). */
-  faltaPara(pct: number): number { return Math.max(0, Math.round((pctOf(this.totalVal, pct) - this.pagadoTotal) * 100) / 100); }
+  faltaPara(pct: number): number { return Math.max(0, Math.round((pctOf(this.totalVal, pct) - this.pagadoCuenta) * 100) / 100); }
+  /** R1-B4 · el medio define si el pago queda por verificar (Políticas). */
+  onPagoMedio(): void { this.pagoForm.porVerificar = porVerificarPorDefecto(this.cfg(), this.pagoForm.medio); }
+  readonly canApprove = this.auth.can('operations', 'approve');
+  /** Declarar verificado un medio que por defecto queda por verificar exige aprobación. */
+  get pvLocked(): boolean { return porVerificarPorDefecto(this.cfg(), this.pagoForm.medio) && !this.canApprove; }
   setPagoModo(m: PagoModo): void {
     this.pagoModo = m;
     const r = (n: number): number => Math.round(n * 100) / 100;
@@ -638,7 +648,7 @@ export class ReservasWizardComponent implements OnInit {
   }
   onPagoPct(): void { if (this.pagoModo === 'PCT') this.setPagoModo('PCT'); }
   /** Estado de pago que resultaría tras agregar el pago del modal. */
-  get estadoTrasPago(): PagoEstado { return pagoEstadoOf(this.totalVal, this.pagadoTotal + (this.pagoForm.importe || 0), this.minPct); }
+  get estadoTrasPago(): PagoEstado { return pagoEstadoOf(this.totalVal, this.pagadoCuenta + (this.pagoForm.porVerificar ? 0 : this.pagoForm.importe || 0), this.minPct); }
   get saldoTrasPago(): number { return Math.round((this.totalVal - this.pagadoTotal - (this.pagoForm.importe || 0)) * 100) / 100; }
   savePago(): void {
     if (this.pagoForm.importe <= 0) {
@@ -682,14 +692,23 @@ export class ReservasWizardComponent implements OnInit {
   }
   /** Abonado total = pagos ya registrados (edición) + pagos nuevos del asistente. */
   get pagadoTotal(): number {
-    return Math.round((this.pagosExistentes.reduce((s, p) => s + (p.importe ?? 0), 0) + this.pagadoVal) * 100) / 100;
+    return Math.round((this.pagosExistentes.filter((p) => p.estado !== 'ANULADO').reduce((s, p) => s + (p.importe ?? 0), 0) + this.pagadoVal) * 100) / 100;
+  }
+  /** R1-B4 · abonado que CUENTA para el adelanto (sin pagos por verificar ni anulados). */
+  get pagadoCuenta(): number {
+    const prev = this.pagosExistentes.filter((p) => p.estado !== 'ANULADO' && p.estado !== 'POR_VERIFICAR').reduce((s, p) => s + (p.importe ?? 0), 0);
+    const nuevos = this.pagos.filter((p) => !p.porVerificar).reduce((s, p) => s + (p.importe ?? 0), 0);
+    return Math.round((prev + nuevos) * 100) / 100;
+  }
+  get porVerificarVal(): number {
+    return Math.round(this.pagos.filter((p) => p.porVerificar).reduce((s, p) => s + (p.importe ?? 0), 0) * 100) / 100;
   }
   get saldoVal(): number {
     return Math.round((this.totalVal - this.pagadoTotal) * 100) / 100;
   }
   /** Estado de pago con el que quedará la reserva al guardar. */
   get estadoResultante(): PagoEstado {
-    return pagoEstadoOf(this.totalVal, this.pagadoTotal, this.minPct);
+    return pagoEstadoOf(this.totalVal, this.pagadoCuenta, this.minPct);
   }
   get estadoResultanteLabel(): string {
     const st = this.estadoResultante;
@@ -866,7 +885,7 @@ export class ReservasWizardComponent implements OnInit {
     };
     this.origen = r.origen;
     if (r.origin === 'DEMO') {
-      this.pagos = r.pagos.map((p) => ({ id: p.id, importe: p.importe, medio: p.medio, destino: p.destino ?? '', fecha: this.toLocal(new Date(p.fecha)), operacion: p.operacion ?? '', observacion: p.observacion ?? '' }));
+      this.pagos = r.pagos.map((p) => ({ id: p.id, importe: p.importe, medio: p.medio, destino: p.destino ?? '', fecha: this.toLocal(new Date(p.fecha)), operacion: p.operacion ?? '', observacion: p.observacion ?? '', porVerificar: p.estado === 'POR_VERIFICAR' }));
     } else {
       // Reserva real: los pagos ya están en caja; se muestran sin poder editarlos ni duplicarlos.
       this.pagosExistentes = r.pagos;
@@ -953,7 +972,7 @@ export class ReservasWizardComponent implements OnInit {
       })),
       cochera: { requiere: this.cochera.requiere, vehiculos: this.cochera.vehiculos, estado: this.cochera.estado, precio: this.cochera.precio, placas },
       // En edición los pagos no se reenvían: el servidor los conserva intactos.
-      pagos: this.mode === 'edit' ? [] : this.pagos.map((p) => ({ importe: p.importe, medio: p.medio, destino: p.destino, operacion: p.operacion, observacion: p.observacion, fecha: new Date(p.fecha).toISOString() })),
+      pagos: this.mode === 'edit' ? [] : this.pagos.map((p) => ({ importe: p.importe, medio: p.medio, destino: p.destino, operacion: p.operacion, observacion: p.observacion, fecha: new Date(p.fecha).toISOString(), porVerificar: p.porVerificar })),
       pagosProgramados: this.programados.map((p) => ({ vence: p.vence ? new Date(p.vence).toISOString() : null, modo: p.modo, valor: p.valor, base: p.base })),
       condiciones: {
         politicaNombre: this.condiciones.politica || null,

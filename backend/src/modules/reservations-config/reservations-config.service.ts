@@ -102,6 +102,18 @@ export const reservasConfigSchema = z
       permitirParcial: z.boolean(),
       mediosPermitidos: z.array(z.string()),
     }),
+    /**
+     * R1-B4 · medios que por defecto quedan «por verificar» al registrar un pago de reserva o un
+     * anticipo (no suman al adelanto mínimo ni entran a caja hasta verificarlos). Uno por medio.
+     */
+    verificacion: z.object({
+      CASH: z.boolean(),
+      YAPE: z.boolean(),
+      CARD: z.boolean(),
+      TRANSFER: z.boolean(),
+      PLIN: z.boolean(),
+      OTHER: z.boolean(),
+    }),
     /** Cancelaciones y No show (sin porcentajes fijos por ahora). */
     cancelacion: z.object({
       textoCancelacion: z.string(),
@@ -166,6 +178,7 @@ export const DEFAULT_RESERVAS_CONFIG: ReservasConfigDto = {
   variasNoches: { permitirSaldo: true, nochesMinimas: 2, minimoPagadoPct: 35 },
   repartoAbono: { permitirPersonalizado: true },
   conflictos: { tentativaReasignar: true, tentativaSinNumero: true, tentativaCancelar: true, abonoReasignar: true, avisarWhatsapp: true },
+  verificacion: { CASH: false, YAPE: false, CARD: false, TRANSFER: true, PLIN: false, OTHER: false },
   pagos: { adelantoPct: 35, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: [...SELECTABLE_PAYMENT_METHODS] },
   cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
   devoluciones: { permitirTotal: true, permitirParcial: true, permitirSinDevolucion: true, permitirReprogramacion: true, reprogramacionRequiereAceptacion: true },
@@ -239,3 +252,8 @@ export const reservationsConfigService = {
     return clean;
   },
 };
+
+/** R1-B4 · ¿el medio queda «por verificar» por defecto según las Políticas? */
+export function defaultPorVerificar(cfg: ReservasConfigDto, method: string): boolean {
+  return (cfg.verificacion as Record<string, boolean>)[method] === true;
+}

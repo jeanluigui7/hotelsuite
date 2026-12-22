@@ -16,7 +16,7 @@
     </ng-template>
     <ng-template pTemplate="body" let-a>
       <tr>
-        <td><span class="code">{{ a.codigo }}</span> @if (a.origin === 'DEMO') { <span class="demo-chip">DEMO</span> } @if (a.pendienteConciliar) { <span class="pend-chip" title="Se registró sin caja abierta; se conciliará al abrir turno">PENDIENTE DE CONCILIAR</span> }</td>
+        <td><span class="code">{{ a.codigo }}</span> @if (a.origin === 'DEMO') { <span class="demo-chip">DEMO</span> } @if (verifLabel(a); as v) { <span class="pend-chip" [title]="a.motivoAnulacion ?? 'No se puede aplicar hasta verificarlo en Por conciliar'">{{ v }}</span> } @else if (a.pendienteConciliar) { <span class="pend-chip" title="Verificado: falta conciliarlo con Caja (manual, desde Reservas › Por conciliar)">VERIFICADO · SIN CAJA</span> }</td>
         <td>{{ a.cliente }}<div class="muted small">{{ a.telefono }}</div></td>
         <td>{{ a.fecha | date: 'dd/MM/yy' }}</td>
         <td>S/ {{ a.recibido | number: '1.2-2' }}</td>
@@ -35,7 +35,7 @@
     <div class="fld"><label>Cliente</label><input pInputText [(ngModel)]="regForm.cliente" /></div>
     <div class="fld"><label>Teléfono</label><input pInputText [(ngModel)]="regForm.telefono" /></div>
     <div class="fld"><label>Importe (S/)</label><p-inputNumber [(ngModel)]="regForm.importe" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
-    <div class="fld"><label>Medio de pago</label><p-select [options]="payMethods" optionLabel="label" optionValue="value" [(ngModel)]="regForm.medio" styleClass="w-full" /></div>
+    <div class="fld"><label>Medio de pago</label><p-select [options]="payMethods" optionLabel="label" optionValue="value" [(ngModel)]="regForm.medio" (ngModelChange)="onRegMedio()" styleClass="w-full" /></div>
     <div class="fld"><label>Caja / cuenta destino</label><input pInputText [(ngModel)]="regForm.destino" /></div>
     <div class="fld"><label>Fecha y hora</label><input type="datetime-local" [(ngModel)]="regForm.fecha" /></div>
     <div class="fld"><label>N° de operación</label><input pInputText [(ngModel)]="regForm.operacion" /></div>
@@ -43,7 +43,11 @@
     <div class="fld"><label>Condiciones</label><input pInputText [(ngModel)]="regForm.condiciones" /></div>
     <div class="fld"><label>Observación</label><input pInputText [(ngModel)]="regForm.observacion" /></div>
   </div>
-  <p class="muted small"><i class="pi pi-info-circle"></i> Este anticipo conserva un saldo a favor. No garantiza habitaciones ni fechas hasta crear y confirmar una reserva. El importe ingresa a la caja abierta; si no hay turno abierto se registra igual y queda <b>pendiente de conciliar</b>.</p>
+  <p class="muted small"><i class="pi pi-info-circle"></i> Este anticipo conserva un saldo a favor. No garantiza habitaciones ni fechas hasta crear y confirmar una reserva. Si está verificado, ingresa a la caja abierta (el efectivo, solo a la caja de quien la abrió); si no, queda <b>verificado sin caja</b> y se concilia desde Reservas › Por conciliar.</p>
+  <div class="pv-row">
+    <p-checkbox [(ngModel)]="regForm.porVerificar" [binary]="true" inputId="pvAnt" [disabled]="pvLocked" />
+    <label for="pvAnt"><b>Anticipo por verificar</b> <span class="muted small">— aún no se confirmó que el dinero llegó. No entra a caja ni se puede aplicar a una reserva hasta verificarlo.@if (pvLocked) { Según las Políticas este medio queda por verificar; solo un perfil con aprobación puede registrarlo como verificado. }</span></label>
+  </div>
   <ng-template pTemplate="footer">
     <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="regDialog = false" />
     <p-button label="Registrar" icon="pi pi-check" (onClick)="saveReg()" />

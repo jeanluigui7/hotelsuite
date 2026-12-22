@@ -5,7 +5,8 @@ import { UnauthorizedError } from '../../shared/errors';
 import { reservationsService } from './reservations.service';
 import { availabilityService } from './availability.service';
 import { reservationNotifyService } from './reservation-notify.service';
-import { addPaymentSchema, assignRoomSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, createReservationSchema, notifyReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
+import { paymentReconciliationService } from './payment-reconciliation.service';
+import { addPaymentSchema, assignRoomSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, conciliatePaymentSchema, voidPaymentSchema, createReservationSchema, notifyReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
 
 export const reservationsController = {
   async list(req: Request, res: Response): Promise<void> {
@@ -58,6 +59,30 @@ export const reservationsController = {
     const dto = cancelReservationSchema.parse(req.body);
     res.status(200).json(ok(await reservationsService.cancel(req.scope, req.params.id, dto)));
   },
+  // ── R1-B4 · bandeja «Por conciliar» ──
+  async reconciliationList(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await paymentReconciliationService.list(req.scope)));
+  },
+  async reconciliationCount(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await paymentReconciliationService.count(req.scope)));
+  },
+  async reconciliationVerify(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await paymentReconciliationService.verify(req.scope, req.params.source, req.params.id)));
+  },
+  async reconciliationConciliate(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = conciliatePaymentSchema.parse(req.body ?? {});
+    res.status(200).json(ok(await paymentReconciliationService.conciliate(req.scope, req.params.source, req.params.id, dto)));
+  },
+  async reconciliationVoid(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = voidPaymentSchema.parse(req.body ?? {});
+    res.status(200).json(ok(await paymentReconciliationService.voidPayment(req.scope, req.params.source, req.params.id, dto)));
+  },
+
   async notify(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
     const dto = notifyReservationSchema.parse(req.body);
