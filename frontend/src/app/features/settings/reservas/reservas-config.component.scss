@@ -194,3 +194,7 @@
   font-size: 0.82rem;
   color: var(--p-orange-500, #f97316);
 }
+
+// R2-A · retención propuesta (penalidad)
+.pen-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.6rem 0.9rem; margin: 0.4rem 0; }
+.num-in { width: 100%; max-width: 160px; padding: 0.4rem 0.55rem; border: 1px solid var(--p-content-border-color, #cbd5e1); border-radius: 6px; font: inherit; font-variant-numeric: tabular-nums; background: transparent; color: inherit; }

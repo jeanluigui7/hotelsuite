@@ -1104,6 +1104,63 @@ model Reservation {
   @@index([roomTypeId])
 }
 
+/// R2-A · Gestión del dinero al cancelar / No show / tentativa vencida (total o parcial por habitación).
+/// Nunca toca los pagos originales: registra qué parte de lo recibido (verificado) se retiene y qué se
+/// devuelve. La devolución real vive en ReservationRefund y solo cuenta cuando se ejecuta.
+model ReservationSettlement {
+  id               String   @id @default(uuid())
+  reservationId    String
+  branchId         String
+  kind             String // CANCELACION_CLIENTE | CANCELACION_HOSPEDAJE | NO_SHOW | TENTATIVA_VENCIDA
+  scope            String // TOTAL | PARCIAL
+  units            String?  @db.NVarChar(Max) // JSON [{id,label,price,abono}] de las habitaciones gestionadas
+  reason           String   @db.NVarChar(1000)
+  observations     String?  @db.NVarChar(2000)
+  totalBefore      Decimal  @db.Decimal(10, 2)
+  totalAfter       Decimal  @db.Decimal(10, 2)
+  received         Decimal  @db.Decimal(10, 2) // recibido verificado de la reserva al gestionar
+  available        Decimal  @db.Decimal(10, 2) // disponible para gestionar (recibido − ya gestionado − acreditado)
+  affected         Decimal  @db.Decimal(10, 2) // importe gestionado = retenido + devuelto
+  retained         Decimal  @db.Decimal(10, 2) // penalidad retenida (sigue siendo ingreso; sin movimiento nuevo)
+  refund           Decimal  @db.Decimal(10, 2) // importe a devolver (ver ReservationRefund)
+  proposedRetained Decimal  @db.Decimal(10, 2) // retención sugerida por la política
+  penaltyPct       Decimal  @db.Decimal(5, 2)
+  penaltyBase      Decimal  @db.Decimal(10, 2)
+  treatment        String // DEVOLUCION_TOTAL | DEVOLUCION_PARCIAL | SIN_DEVOLUCION | SIN_DINERO
+  exception        Boolean  @default(false) // se apartó de la política (exigió operations:approve)
+  exceptionNote    String?  @db.NVarChar(1000)
+  policySnapshot   String?  @db.NVarChar(Max) // JSON de la política aplicada
+  createdByUserId  String?
+  createdAt        DateTime @default(now())
+
+  @@index([reservationId])
+  @@index([branchId])
+}
+
+/// R2-A · Devolución de dinero de una reserva. PENDIENTE no genera egreso; al ejecutarse crea el
+/// CashMovement OUT (efectivo solo desde la caja de su dueño; virtual no toca el efectivo esperado).
+model ReservationRefund {
+  id               String    @id @default(uuid())
+  settlementId     String
+  reservationId    String
+  branchId         String
+  amount           Decimal   @db.Decimal(10, 2)
+  method           String? // medio propuesto / usado al ejecutar
+  status           String    @default("PENDIENTE") // PENDIENTE | REALIZADA
+  reference        String? // N° de operación
+  note             String?   @db.NVarChar(1000)
+  cashMovementId   String?
+  cashSessionId    String?
+  executedAt       DateTime?
+  executedByUserId String?
+  createdByUserId  String?
+  createdAt        DateTime  @default(now())
+
+  @@index([reservationId])
+  @@index([branchId, status])
+  @@index([settlementId])
+}
+
 /// Documento emitido de una reserva (constancia de tentativa / confirmación), versionado.
 model ReservationDocument {
   id            String   @id @default(uuid())

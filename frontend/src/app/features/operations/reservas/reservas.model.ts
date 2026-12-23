@@ -179,8 +179,117 @@ export interface ConciliacionItem {
 }
 export interface ConciliacionBandeja {
   items: ConciliacionItem[];
-  resumen: { porVerificar: { n: number; total: number }; sinCaja: { n: number; total: number; efectivo: number; virtual: number }; pendientes: number };
+  resumen: { porVerificar: { n: number; total: number }; sinCaja: { n: number; total: number; efectivo: number; virtual: number }; pendientes: number; devolucionesPendientes?: { n: number; total: number } };
   caja: { abierta: boolean; numero: number | null; propia: boolean; responsable: string | null };
+  /** R2-A · devoluciones pendientes (sin egreso de caja hasta ejecutarlas). */
+  devoluciones?: DevolucionPendiente[];
+}
+
+// ── R2-A · gestión del dinero (cancelación / No show / tentativa vencida) y devoluciones ──
+export type GestionTipo = 'CANCELACION_CLIENTE' | 'CANCELACION_HOSPEDAJE' | 'NO_SHOW' | 'TENTATIVA_VENCIDA';
+export const GESTION_TIPO_LABEL: Record<GestionTipo, string> = {
+  CANCELACION_CLIENTE: 'Cancelación del cliente',
+  CANCELACION_HOSPEDAJE: 'Cancelación del hospedaje',
+  NO_SHOW: 'No show',
+  TENTATIVA_VENCIDA: 'Tentativa vencida',
+};
+export type MedioDevolucion = 'CASH' | 'YAPE' | 'CARD' | 'TRANSFER' | 'PLIN' | 'OTHER';
+
+export interface GestionPropuesta {
+  tipo: GestionTipo;
+  tipoLabel: string;
+  alcance: 'TOTAL' | 'PARCIAL';
+  unidades: { id: string; label: string; precio: number; abonoAsignado: number; gestionada: boolean }[];
+  totalActual: number;
+  nuevoTotal: number;
+  recibido: number;
+  yaGestionado: number;
+  acreditado: number;
+  disponible: number;
+  porVerificar: number;
+  importeSugerido: number;
+  importeMin: number;
+  importeMax: number;
+  repartoPersonalizado: boolean;
+  penalidad: { pct: number; base: number; motivo: string };
+  retencionSugerida: number;
+  devolucionSugerida: number;
+  tratamientos: { total: boolean; parcial: boolean; sinDevolucion: boolean };
+  politicaTexto: string | null;
+  requiereMotivo: boolean;
+  puedeAprobar: boolean;
+  horasParaIngreso: number;
+}
+
+export interface GestionInput {
+  tipo: GestionTipo;
+  rooms?: string[];
+  motivo: string;
+  observaciones?: string | null;
+  importeGestionado?: number | null;
+  retener: number;
+  devolver: number;
+  notaExcepcion?: string | null;
+  devolucion?: { modo: 'AHORA' | 'PENDIENTE'; medio: MedioDevolucion; operacion?: string | null; nota?: string | null; confirmoEfectivo?: boolean | null } | null;
+}
+
+export interface GestionResultado {
+  settlementId: string;
+  refundId: string | null;
+  devolucion: 'REALIZADA' | 'PENDIENTE' | null;
+  notificar: boolean;
+}
+
+export interface GestionRegistrada {
+  id: string;
+  tipo: GestionTipo;
+  tipoLabel: string;
+  alcance: 'TOTAL' | 'PARCIAL';
+  unidades: { id: string; label: string; price: number; abono: number }[];
+  motivo: string;
+  observaciones: string | null;
+  totalAntes: number;
+  totalDespues: number;
+  recibido: number;
+  gestionado: number;
+  retenido: number;
+  devolucion: number;
+  retencionPropuesta: number;
+  penalidadPct: number;
+  tratamiento: string;
+  tratamientoLabel: string;
+  excepcion: boolean;
+  notaExcepcion: string | null;
+  fecha: string;
+  usuario: string | null;
+  devoluciones: { id: string; importe: number; medio: string | null; medioLabel: string | null; estado: 'PENDIENTE' | 'REALIZADA'; operacion: string | null; realizadaAt: string | null; realizadaPor: string | null }[];
+}
+
+export interface DevolucionPendiente {
+  id: string;
+  reservationId: string;
+  codigo: string;
+  cliente: string;
+  importe: number;
+  medio: string;
+  medioLabel: string;
+  efectivo: boolean;
+  motivo: string | null;
+  tipo: GestionTipo | null;
+  nota: string | null;
+  fecha: string;
+  registradoPor: string | null;
+  antiguedadHoras: number;
+}
+
+export interface ResumenDineroReservas {
+  desde: string;
+  hasta: string;
+  adelantosRecibidos: { n: number; total: number };
+  anticiposRecibidos: { n: number; total: number };
+  devolucionesRealizadas: { n: number; total: number };
+  devolucionesPendientes: { n: number; total: number };
+  penalidadesRetenidas: { n: number; total: number };
 }
 
 export interface ReservaPagoProgramado {
@@ -251,6 +360,10 @@ export interface Reserva {
   prepagoDisponible?: number | null;
   /** R1-B4 · suma de pagos por verificar (no cuentan como pagado). */
   porVerificar?: number;
+  /** R2-A · recibido verificado, ya gestionado (retenido + devuelto) e historial de gestiones. */
+  recibido?: number;
+  gestionado?: number;
+  gestiones?: GestionRegistrada[];
   notaInterna?: string | null;
   observacionCliente?: string | null;
   createdAt: string;

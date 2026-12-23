@@ -133,7 +133,14 @@
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.cancelacion.requiereMotivo" /> Exigir el motivo de la cancelación</label>
           <div class="fld"><label>Condiciones de cancelación (texto para el cliente)</label><textarea rows="2" [(ngModel)]="cfg.cancelacion.textoCancelacion" class="ta"></textarea></div>
           <div class="fld"><label>Condiciones de no presentación (texto para el cliente)</label><textarea rows="2" [(ngModel)]="cfg.cancelacion.textoNoShow" class="ta"></textarea></div>
-          <p class="fixed-rule"><i class="pi pi-lock"></i> No hay porcentajes fijos de penalidad. Una reserva con pagos no se puede cancelar sin gestionar antes el dinero recibido.</p>
+          <h4>Retención propuesta (penalidad)</h4>
+          <div class="pen-grid">
+            <div class="fld"><label>Penalidad por cancelación del cliente (% del total)</label><input type="number" min="0" max="100" step="0.5" class="num-in" [(ngModel)]="cfg.cancelacion.penalidadPct" /></div>
+            <div class="fld"><label>Sin penalidad si avisa con al menos (horas)</label><input type="number" min="0" step="1" class="num-in" [(ngModel)]="cfg.cancelacion.ventanaSinPenalidadHoras" /></div>
+            <div class="fld"><label>Penalidad por No show (% del total)</label><input type="number" min="0" max="100" step="0.5" class="num-in" [(ngModel)]="cfg.cancelacion.noShowPenalidadPct" /></div>
+          </div>
+          <p class="muted small">El modal de cancelación propone retener ese % (con tope en el dinero recibido y verificado); en una cancelación parcial se aplica sobre el precio de las habitaciones canceladas. La cancelación del hospedaje y la tentativa vencida no retienen. Horas en 0 = la penalidad aplica siempre. Apartarse de la propuesta exige permiso de aprobación.</p>
+          <p class="fixed-rule"><i class="pi pi-lock"></i> No hay porcentajes fijos en el sistema: en 0 la propuesta es devolver todo, hasta que se aprueben las políticas comerciales. Una reserva con pagos solo se cancela gestionando el dinero recibido.</p>
         }
 
         @case ('devoluciones') {
@@ -145,7 +152,8 @@
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.devoluciones.permitirReprogramacion" /> Reprogramación conservando el adelanto</label>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.devoluciones.reprogramacionRequiereAceptacion" /> La reprogramación requiere la aceptación del cliente</label>
           <p class="fixed-rule"><i class="pi pi-lock"></i> Los pagos originales nunca se eliminan y no se registran devoluciones que aún no se hicieron.</p>
-          <p class="pend-note"><i class="pi pi-hourglass"></i> El modal de gestión del dinero al cancelar se habilita en la siguiente etapa. Mientras tanto, una reserva con pagos no se puede cancelar.</p>
+          <p class="muted small">La devolución puede hacerse en el momento (egreso de la caja abierta; el efectivo solo desde la caja de quien la abrió) o quedar pendiente en «Conciliaciones y devoluciones» hasta realizarla. Elegir un tratamiento deshabilitado exige permiso de aprobación.</p>
+          <p class="pend-note"><i class="pi pi-hourglass"></i> La reprogramación (cambiar fechas conservando el adelanto o convertirlo en anticipo) se habilita en la siguiente etapa.</p>
         }
 
         @case ('contacto') {
@@ -162,7 +170,7 @@
           <h3>Notificaciones por WhatsApp</h3>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.confirmacion" /> Confirmación de la reserva</label>
           <p class="muted small">Usa la plantilla «Reserva confirmada» de WhatsApp › Eventos (debe estar activa allí).</p>
-          <p class="pend-note"><i class="pi pi-hourglass"></i> Pendientes de conexión, se guardan desde ya: recordatorios, retrasos, pagos pendientes, cancelaciones y reprogramaciones.</p>
+          <p class="pend-note"><i class="pi pi-hourglass"></i> Pendientes de conexión, se guardan desde ya: recordatorios, retrasos, pagos pendientes y reprogramaciones. El aviso de cancelación / No show ya se envía al registrar la gestión.</p>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.recordatorio" /> Recordatorio de llegada</label>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.retraso" /> Retraso / tolerancia</label>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.pagoPendiente" /> Pago pendiente o abono insuficiente</label>

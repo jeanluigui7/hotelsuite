@@ -67,6 +67,10 @@
               <div class="kv"><span>Total</span><b>S/ {{ r.total | number: '1.2-2' }}</b></div>
               <div class="kv"><span>Pagado</span><b>S/ {{ r.pagado | number: '1.2-2' }}</b></div>
               <div class="kv"><span>Saldo</span><b>S/ {{ r.saldo | number: '1.2-2' }}</b></div>
+              @if ((r.gestionado ?? 0) > 0) {
+                <div class="kv"><span>Recibido (verificado)</span><b>S/ {{ (r.recibido ?? 0) | number: '1.2-2' }}</b></div>
+                <div class="kv"><span>Gestionado (retenido + devuelto)</span><b>S/ {{ (r.gestionado ?? 0) | number: '1.2-2' }}</b></div>
+              }
               @if (r.adelanto; as a) {
                 <div class="kv"><span>Adelanto mínimo ({{ a.minimoPct }}%)</span><b>S/ {{ a.minimo | number: '1.2-2' }}@if (a.faltaMinimo > 0) { <small class="pend-pill">· faltan S/ {{ a.faltaMinimo | number: '1.2-2' }}</small> }</b></div>
                 <div class="kv"><span>Adelanto óptimo ({{ a.optimoPct }}%)</span><b>S/ {{ a.optimo | number: '1.2-2' }}@if (a.faltaOptimo > 0) { <small class="muted">· faltan S/ {{ a.faltaOptimo | number: '1.2-2' }}</small> }</b></div>
@@ -117,14 +121,39 @@
             <div class="line" [class.pv-void]="p.estado === 'ANULADO'"><span>{{ p.fecha | date: 'dd/MM/yy HH:mm' }} · {{ p.medioLabel || methodLabel(p.medio) }} @if (p.operacion) { <span class="muted small">· op. {{ p.operacion }}</span> } @if (p.tipo === 'ANTICIPO_APLICADO') { <span class="demo-chip">ANTICIPO</span> }
               @if (p.estado === 'POR_VERIFICAR') { <span class="pend-chip" title="No cuenta para el adelanto mínimo ni entra a caja hasta verificarlo">POR VERIFICAR</span> }
               @else if (p.estado === 'ANULADO') { <span class="pv-void-chip" [title]="p.motivoAnulacion ?? ''">ANULADO</span> @if (p.motivoAnulacion) { <span class="muted small">· {{ p.motivoAnulacion }}</span> } }
-              @else if (p.conciliado === false) { <span class="pend-chip pv-info" title="Verificado: cuenta como pagado. Falta conciliarlo con Caja (manual, desde Por conciliar)">VERIFICADO · SIN CAJA</span> }
+              @else if (p.conciliado === false) { <span class="pend-chip pv-info" title="Verificado: cuenta como pagado. Falta conciliarlo con Caja (manual, desde Conciliaciones y devoluciones)">VERIFICADO · SIN CAJA</span> }
               @else if (p.tipo === 'RECIBIDO' && p.conciliadoAt) { <span class="muted small">· en caja {{ p.conciliadoAt | date: 'dd/MM HH:mm' }}</span> }
             </span><b>S/ {{ p.importe | number: '1.2-2' }}</b></div>
           }
           @if (r.origin !== 'DEMO' && hasPendientes(r)) {
-            <p class="muted small"><i class="pi pi-info-circle"></i> @if ((r.porVerificar ?? 0) > 0) { S/ {{ r.porVerificar | number: '1.2-2' }} por verificar no cuentan para el adelanto. } Gestiónalos en <a [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }">Reservas › Por conciliar</a>.</p>
+            <p class="muted small"><i class="pi pi-info-circle"></i> @if ((r.porVerificar ?? 0) > 0) { S/ {{ r.porVerificar | number: '1.2-2' }} por verificar no cuentan para el adelanto. } Gestiónalos en <a [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }">Reservas › Conciliaciones y devoluciones</a>.</p>
           }
         </div>
+        @if (r.gestiones?.length) {
+          <div class="box">
+            <h4>Cancelaciones y devoluciones</h4>
+            @for (g of r.gestiones; track g.id) {
+              <div class="gs-item">
+                <div class="line"><span><b>{{ g.tipoLabel }}</b> · {{ g.alcance === 'PARCIAL' ? 'parcial' : 'toda la reserva' }} · {{ g.fecha | date: 'dd/MM/yy HH:mm' }}@if (g.usuario) { · {{ g.usuario }} }
+                  @if (g.excepcion) { <span class="pend-chip" [title]="g.notaExcepcion ?? ''">EXCEPCIÓN APROBADA</span> }</span>
+                  <b>{{ g.tratamientoLabel }}</b></div>
+                @if (g.alcance === 'PARCIAL') { <p class="muted small">Habitaciones: @for (u of g.unidades; track u.id; let last = $last) { {{ u.label }} (abono S/ {{ u.abono | number: '1.2-2' }}){{ last ? '' : ', ' }} } · total S/ {{ g.totalAntes | number: '1.2-2' }} → S/ {{ g.totalDespues | number: '1.2-2' }}</p> }
+                <p class="muted small">Motivo: {{ g.motivo }}@if (g.observaciones) { · {{ g.observaciones }} }</p>
+                @if (g.gestionado > 0) {
+                  <div class="line"><span>Retenido (penalidad{{ g.penalidadPct ? ' ' + g.penalidadPct + '%' : '' }})</span><b>S/ {{ g.retenido | number: '1.2-2' }}</b></div>
+                  @for (d of g.devoluciones; track d.id) {
+                    <div class="line"><span>Devolución{{ d.medioLabel ? ' · ' + d.medioLabel : '' }}@if (d.operacion) { <span class="muted small">· op. {{ d.operacion }}</span> }
+                      @if (d.estado === 'PENDIENTE') { <span class="pend-chip">PENDIENTE DE DEVOLVER</span> } @else { <span class="muted small">· realizada {{ d.realizadaAt | date: 'dd/MM HH:mm' }}{{ d.realizadaPor ? ' · ' + d.realizadaPor : '' }}</span> }</span>
+                      <b>S/ {{ d.importe | number: '1.2-2' }}</b></div>
+                  }
+                }
+              </div>
+            }
+            @if (hasDevolucionPendiente(r)) {
+              <p class="muted small"><i class="pi pi-info-circle"></i> Las devoluciones pendientes se registran cuando se realizan, desde <a [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }">Reservas › Conciliaciones y devoluciones</a>.</p>
+            }
+          </div>
+        }
         @if (r.pagosProgramados.length) {
           <div class="box">
             <h4>Próximos pagos (programados)</h4>
@@ -208,7 +237,7 @@
         <label for="pvDet"><b>Pago por verificar</b> <span class="muted small">— aún no se confirmó que el dinero llegó. No cuenta para el adelanto mínimo ni entra a caja hasta verificarlo.@if (pvLocked) { Según las Políticas este medio queda por verificar; solo un perfil con aprobación puede registrarlo como verificado. }</span></label>
       </div>
     }
-    <p class="muted small"><i class="pi pi-wallet"></i> Verificado: entra a la caja abierta (el efectivo, solo a la caja de quien la abrió). Si no, queda «verificado sin caja» y se concilia manualmente desde Reservas › Por conciliar. No realiza un cargo en tarjeta.</p>
+    <p class="muted small"><i class="pi pi-wallet"></i> Verificado: entra a la caja abierta (el efectivo, solo a la caja de quien la abrió). Si no, queda «verificado sin caja» y se concilia manualmente desde Reservas › Conciliaciones y devoluciones. No realiza un cargo en tarjeta.</p>
     <ng-template pTemplate="footer">
       <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="pagoDialog = false" />
       <p-button label="Registrar pago" icon="pi pi-check" (onClick)="savePago()" />
@@ -308,3 +337,5 @@
     <p-button label="Ir a Reservas" (onClick)="volver()" />
   </div>
 }
+
+<app-reservas-gestion-dialog (done)="onGestionDone()" />

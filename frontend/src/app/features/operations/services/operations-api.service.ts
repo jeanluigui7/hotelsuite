@@ -26,7 +26,7 @@ import type {
   RoomStatus,
   Stay,
 } from './operations.models';
-import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData, ReservationNotifyResult, ConciliacionBandeja } from '../reservas/reservas.model';
+import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData, ReservationNotifyResult, ConciliacionBandeja, GestionInput, GestionPropuesta, GestionResultado, GestionTipo, MedioDevolucion, ResumenDineroReservas } from '../reservas/reservas.model';
 
 @Injectable({ providedIn: 'root' })
 export class OperationsApiService {
@@ -78,7 +78,7 @@ export class OperationsApiService {
     return this.http.post<ApiResponse<ReservaLike>>(`${this.api}/reservations/${id}/rooms/${unitId}/assign`, { roomId });
   }
   /** R1-B3 · aviso al cliente tras resolver un conflicto (Evolution si está conectado; si no, enlace wa.me). */
-  reservationNotify(id: string, body: { evento: 'REASIGNADA' | 'SIN_NUMERO' | 'CANCELADA'; unitId?: string; modo?: 'AUTO' | 'ENLACE_ABIERTO' }): Observable<ApiResponse<ReservationNotifyResult>> {
+  reservationNotify(id: string, body: { evento: 'REASIGNADA' | 'SIN_NUMERO' | 'CANCELADA' | GestionTipo; unitId?: string; settlementId?: string; modo?: 'AUTO' | 'ENLACE_ABIERTO' }): Observable<ApiResponse<ReservationNotifyResult>> {
     return this.http.post<ApiResponse<ReservationNotifyResult>>(`${this.api}/reservations/${id}/notify`, body);
   }
   reservationsConfig(): Observable<ApiResponse<ReservasConfigData>> {
@@ -94,11 +94,24 @@ export class OperationsApiService {
     return this.http.post<ApiResponse<ReservaLike>>(`${this.api}/reservations/${id}/payments`, dto);
   }
   // ── R1-B4 · bandeja «Por conciliar» (pagos de reserva y anticipos) ──
+  /** R2-A · propuesta de gestión del dinero según Políticas (no guarda nada). */
+  settlementPreview(id: string, tipo: GestionTipo, rooms?: string[]): Observable<ApiResponse<GestionPropuesta>> {
+    return this.http.get<ApiResponse<GestionPropuesta>>(`${this.api}/reservations/${id}/settlement-preview`, { params: toHttpParams({ tipo, rooms: rooms && rooms.length ? rooms.join(',') : undefined }) });
+  }
+  settle(id: string, body: GestionInput): Observable<ApiResponse<GestionResultado>> {
+    return this.http.post<ApiResponse<GestionResultado>>(`${this.api}/reservations/${id}/settle`, body);
+  }
+  refundExecute(id: string, body: { medio: MedioDevolucion; operacion?: string | null; nota?: string | null; confirmoEfectivo?: boolean }): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/refunds/${id}/execute`, body);
+  }
+  reservationsMoneySummary(params: { desde?: string; hasta?: string } = {}): Observable<ApiResponse<ResumenDineroReservas>> {
+    return this.http.get<ApiResponse<ResumenDineroReservas>>(`${this.api}/reservations/money-summary`, { params: toHttpParams(params) });
+  }
   reconciliationList(): Observable<ApiResponse<ConciliacionBandeja>> {
     return this.http.get<ApiResponse<ConciliacionBandeja>>(`${this.api}/payment-reconciliation`);
   }
-  reconciliationCount(): Observable<ApiResponse<{ pendientes: number; porVerificar: number }>> {
-    return this.http.get<ApiResponse<{ pendientes: number; porVerificar: number }>>(`${this.api}/payment-reconciliation/count`);
+  reconciliationCount(): Observable<ApiResponse<{ pendientes: number; porVerificar: number; devoluciones?: number }>> {
+    return this.http.get<ApiResponse<{ pendientes: number; porVerificar: number; devoluciones?: number }>>(`${this.api}/payment-reconciliation/count`);
   }
   reconciliationVerify(source: 'RESERVA' | 'ANTICIPO', id: string): Observable<ApiResponse<{ ok: boolean }>> {
     return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/${source}/${id}/verify`, {});

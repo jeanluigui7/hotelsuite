@@ -202,3 +202,8 @@ table.prep th {
 .line.pv-void > span, .line.pv-void > b { text-decoration: line-through; opacity: 0.6; }
 .pv-void-chip { font-size: 0.65rem; font-weight: 700; padding: 0.05rem 0.35rem; border-radius: 4px; border: 1px solid #ef4444; color: #ef4444; text-decoration: none; display: inline-block; }
 .pend-chip.pv-info { border-color: #38bdf8; color: #38bdf8; }
+
+// R2-A · historial de cancelaciones y devoluciones
+.gs-item { padding: 0.35rem 0; border-bottom: 1px dashed var(--p-content-border-color, #e2e8f0); }
+.gs-item:last-of-type { border-bottom: 0; }
+.gs-item p { margin: 0.15rem 0; }

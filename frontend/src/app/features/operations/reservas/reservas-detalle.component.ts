@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, ViewChild, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -18,6 +18,7 @@ import { OperationsApiService } from '../services/operations-api.service';
 import type { RoomMapItem } from '../services/operations.models';
 import { CheckInDialogComponent } from '../habitaciones/check-in-dialog.component';
 import { ReservasDocumentoComponent } from './reservas-documento.component';
+import { ReservasGestionDialogComponent } from './reservas-gestion-dialog.component';
 import { ReservasStore } from './reservas-store.service';
 import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
 import { PAYMENT_METHOD_OPTIONS, paymentMethodLabel, paymentRequiresReference } from '../../../shared/payment-methods';
@@ -44,7 +45,7 @@ type Tab = 'resumen' | 'habitaciones' | 'pagos' | 'documentos' | 'historial';
 @Component({
   selector: 'app-reservas-detalle',
   standalone: true,
-  imports: [WaButtonComponent, 
+  imports: [WaButtonComponent, ReservasGestionDialogComponent, 
     DatePipe,
     DecimalPipe,
     FormsModule,
@@ -96,6 +97,7 @@ export class ReservasDetalleComponent implements OnInit {
   assignRoomId: string | null = null;
   assignLoading = false;
   cancelDialog = false;
+  @ViewChild(ReservasGestionDialogComponent) gestion?: ReservasGestionDialogComponent;
   cancelMode: 'TOTAL' | 'PARCIAL' = 'TOTAL';
   cancelHabs: string[] = [];
   cancelMotivo = '';
@@ -209,7 +211,12 @@ export class ReservasDetalleComponent implements OnInit {
     if (r.estadoReserva === 'TENTATIVA' && r.origin !== 'DEMO' && this.puedeConfirmar(r)) items.push({ label: 'Confirmar reserva', icon: 'pi pi-check-circle', command: () => this.confirmar() });
     if (r.estadoReserva === 'TENTATIVA' || r.estadoReserva === 'CONFIRMADA') {
       items.push({ label: 'Cancelar reserva', icon: 'pi pi-times-circle', command: () => this.openCancel() });
-      if (r.estadoReserva === 'CONFIRMADA') items.push({ label: 'Registrar no presentación', icon: 'pi pi-user-minus', command: () => this.noShow() });
+      // R2-A · No show: confirmada, o tentativa con abono insuficiente (con dinero recibido).
+      const conDinero = (r.pagado ?? 0) > 0;
+      if (r.estadoReserva === 'CONFIRMADA' || (r.origin !== 'DEMO' && conDinero)) items.push({ label: 'Registrar no presentación', icon: 'pi pi-user-minus', command: () => this.noShow() });
+      if (r.origin !== 'DEMO' && r.estadoReserva === 'TENTATIVA' && !conDinero) {
+        items.push({ label: 'Marcar tentativa vencida', icon: 'pi pi-clock', command: () => this.gestion?.open(r, 'TENTATIVA_VENCIDA') });
+      }
     }
     return items;
   }
@@ -234,20 +241,23 @@ export class ReservasDetalleComponent implements OnInit {
   noShow(): void {
     const r = this.reserva();
     if (!r) return;
-    if (r.origin !== 'DEMO' && this.tienePagos(r)) {
-      this.messages.add({ severity: 'warn', summary: 'Tiene pagos registrados', detail: 'Antes de registrar la no presentación debes gestionar el dinero recibido. Esa gestión aún no está disponible; la reserva se mantiene.', life: 8000 });
+    // R2-A · reservas reales: modal de gestión (penalidad según Políticas, devolución si corresponde).
+    if (r.origin !== 'DEMO') {
+      this.gestion?.open(r, 'NO_SHOW');
       return;
     }
-    if (r.origin === 'DEMO') {
-      this.store.setEstadoDemo(r.id, 'NO_SHOW');
-      this.refresh();
-      this.messages.add({ severity: 'info', summary: 'No presentación', detail: 'Registrada (demostración).' });
-      return;
-    }
-    this.ops.reservationStatus(r.id, { estado: 'NO_SHOW' }).subscribe({
-      next: () => { this.messages.add({ severity: 'info', summary: 'No presentación', detail: 'Registrada.' }); this.refresh(); },
-      error: (e: HttpErrorResponse) => this.messages.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo registrar.' }),
-    });
+    this.store.setEstadoDemo(r.id, 'NO_SHOW');
+    this.refresh();
+    this.messages.add({ severity: 'info', summary: 'No presentación', detail: 'Registrada (demostración).' });
+  }
+
+  /** R2-A · tras registrar la gestión: refresca el detalle (estado, montos e historial). */
+  onGestionDone(): void {
+    this.refresh();
+  }
+  /** R2-A · ¿alguna devolución de la reserva sigue pendiente? */
+  hasDevolucionPendiente(r: Reserva): boolean {
+    return (r.gestiones ?? []).some((g) => g.devoluciones.some((d) => d.estado === 'PENDIENTE'));
   }
 
   // ── Pago ──
@@ -383,6 +393,12 @@ export class ReservasDetalleComponent implements OnInit {
 
   // ── Cancelación ──
   openCancel(): void {
+    const r = this.reserva();
+    // R2-A · reservas reales: modal único de gestión del dinero (cancelación total o por habitación).
+    if (r && r.origin !== 'DEMO') {
+      this.gestion?.open(r, 'CANCELACION_CLIENTE');
+      return;
+    }
     this.cancelMode = 'TOTAL';
     this.cancelHabs = [];
     this.cancelMotivo = '';

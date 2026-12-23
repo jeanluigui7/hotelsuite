@@ -90,7 +90,7 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos' | 'conciliacion'
         <button class="rv-tab" [class.active]="vista() === 'lista'" (click)="setVista('lista')"><i class="pi pi-list"></i> Lista</button>
         <button class="rv-tab" [class.active]="vista() === 'proformas'" (click)="setVista('proformas')"><i class="pi pi-file"></i> Proformas</button>
         <button class="rv-tab" [class.active]="vista() === 'anticipos'" (click)="setVista('anticipos')"><i class="pi pi-wallet"></i> Anticipos</button>
-        <button class="rv-tab" [class.active]="vista() === 'conciliacion'" (click)="setVista('conciliacion')"><i class="pi pi-check-square"></i> Por conciliar @if (pendientes() > 0) { <span class="rv-badge" [title]="porVerificar() + ' por verificar'">{{ pendientes() }}</span> }</button>
+        <button class="rv-tab" [class.active]="vista() === 'conciliacion'" (click)="setVista('conciliacion')"><i class="pi pi-check-square"></i> Conciliaciones y devoluciones @if (pendientes() > 0) { <span class="rv-badge" [title]="porVerificar() + ' por verificar · ' + devolucionesPend() + ' devoluciones pendientes'">{{ pendientes() }}</span> }</button>
       </nav>
 
       @switch (vista()) {
@@ -202,11 +202,15 @@ export class ReservasShellComponent implements OnInit {
     this.loadPendientes();
   }
 
-  /** R1-B4 · contador de la bandeja «Por conciliar». */
+  /** R1-B4/R2-A · contador de la bandeja «Conciliaciones y devoluciones». */
   readonly pendientes = signal(0);
   readonly porVerificar = signal(0);
+  readonly devolucionesPend = signal(0);
   loadPendientes(): void {
-    this.ops.reconciliationCount().subscribe({ next: (r) => { this.pendientes.set(r.data?.pendientes ?? 0); this.porVerificar.set(r.data?.porVerificar ?? 0); }, error: () => undefined });
+    this.ops.reconciliationCount().subscribe({
+      next: (r) => { this.pendientes.set(r.data?.pendientes ?? 0); this.porVerificar.set(r.data?.porVerificar ?? 0); this.devolucionesPend.set(r.data?.devoluciones ?? 0); },
+      error: () => undefined,
+    });
   }
   onConciliacionChanged(): void {
     this.loadPendientes();

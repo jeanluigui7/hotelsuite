@@ -18,6 +18,8 @@ import { guestsRepository } from '../guests/guests.repository';
 import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
 import { registrationCashSession, resolvePorVerificar } from './payment-verification';
 import { paymentReconciliationRepository } from './payment-reconciliation.repository';
+import { reservationSettlementRepository } from './reservation-settlement.repository';
+import { reservationSettlementService } from './reservation-settlement.service';
 
 /**
  * Estado de pago de una reserva frente a las Políticas de reservas:
@@ -425,7 +427,7 @@ async function syncGuestPhone(guestId: string | null | undefined, phone: string 
 }
 
 const PENDING_VERIFY_LOCKED = 'Tiene pagos por verificar. Verifícalos o anula el registro en la bandeja «Por conciliar» antes de cancelar la reserva.';
-const MONEY_LOCKED = 'Tiene pagos registrados. Debes gestionar el tratamiento del dinero recibido (devolución, retención o reprogramación) antes de cancelarla; esa gestión aún no está disponible, por lo que la reserva se mantiene.';
+const MONEY_LOCKED = 'Tiene dinero recibido. Usa «Cancelar reserva» / «Registrar No show» del detalle para gestionar la retención y la devolución.';
 
 export const reservationsService = {
   async list(scope: RequestScope, params: PaginationParams, status?: string) {
@@ -458,8 +460,15 @@ export const reservationsService = {
 
   async getById(scope: RequestScope, id: string) {
     const r = await this.getEntity(scope, id);
-    const [cfg, applied] = await Promise.all([reservationsConfigService.getForBranch(r.branchId), reservationsRepository.appliedPrepaid(id)]);
-    return serialize(r, { cfg, prepagoAplicado: applied });
+    const [cfg, applied, gestiones] = await Promise.all([
+      reservationsConfigService.getForBranch(r.branchId),
+      reservationsRepository.appliedPrepaid(id),
+      reservationSettlementService.history(r.branchId, id),
+    ]);
+    // R2-A · recibido (verificado) y gestionado (retenido + devuelto) para no confundir con «pagado».
+    const recibido = r2(r.payments.filter((p) => p.verification === 'VERIFICADO').reduce((a, p) => a + Number(p.amount), 0));
+    const gestionado = r2(gestiones.reduce((a, g) => a + g.gestionado, 0));
+    return { ...serialize(r, { cfg, prepagoAplicado: applied }), recibido, gestionado, gestiones };
   },
 
   /** ETAPA 4C · snapshot congelado de un documento emitido (para imprimir/descargar el definitivo). */
@@ -550,6 +559,9 @@ export const reservationsService = {
     const existing = await this.getEntity(scope, id);
     if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('Solo se pueden modificar reservas pendientes o confirmadas.');
     if (existing.rooms.some((u) => u.unitStatus === 'EN_ESTADIA')) throw new ConflictError('La reserva ya tiene habitaciones ingresadas; no se puede modificar desde aquí.');
+    // R2-A · el asistente reescribe todas las habitaciones: reactivaría las ya canceladas (y su dinero
+    // ya gestionado). Hasta la reprogramación (R2-B) una reserva con cancelación parcial no se edita.
+    if (existing.rooms.some((u) => u.unitStatus === 'CANCELADA')) throw new ConflictError('La reserva tiene habitaciones canceladas: no se puede modificar desde el asistente (reactivaría habitaciones ya canceladas y su dinero gestionado).');
     await assertRefs(branchId, dto);
     const cfg = await reservationsConfigService.getForBranch(branchId);
     const priced = await priceUnits(branchId, dto, cfg.horarios.checkoutHora);
@@ -580,28 +592,23 @@ export const reservationsService = {
     return this.getById(scope, id);
   },
 
+  /**
+   * Cancelación sin dinero (ruta heredada, usada por el conflicto de alquiler de R1-B3). R2-A: pasa por
+   * la gestión unificada como «cancelación del hospedaje» para registrar el tipo y recalcular el total.
+   * Con dinero recibido se exige el modal de gestión (retención / devolución).
+   */
   async cancel(scope: RequestScope, id: string, dto: { rooms?: string[]; motivo?: string | null }) {
     const existing = await this.getEntity(scope, id);
     if (existing.status !== 'PENDING' && existing.status !== 'CONFIRMED') throw new ConflictError('La reserva ya no está activa.');
-    // Con pagos registrados no se cancela sin gestionar el dinero (Políticas › Cancelaciones).
     if (Number(existing.paid ?? 0) > EPS) throw new ConflictError(MONEY_LOCKED);
     if ((await paymentReconciliationRepository.countPorVerificar(id)) > 0) throw new ConflictError(PENDING_VERIFY_LOCKED);
     const cfg = await reservationsConfigService.getForBranch(existing.branchId);
-    if ((cfg.cancelacion.requiereMotivo || cfg.tentativas.requiereMotivoAlQuitar) && !(dto.motivo ?? '').trim()) throw new ValidationError('Indica el motivo de la cancelación.');
-    const allRoomIds = existing.rooms.map((r) => r.id);
-    const target = dto.rooms && dto.rooms.length ? dto.rooms.filter((x) => allRoomIds.includes(x)) : allRoomIds;
-    const remaining = await reservationsRepository.cancelUnits(id, target);
-    const data: Prisma.ReservationUncheckedUpdateInput = {};
-    if (remaining === 0) data.status = 'CANCELLED';
-    if (dto.motivo) data.notes = dto.motivo;
-    const r = await reservationsRepository.patchHeader(id, data);
-    const parcial = remaining > 0;
-    void recordActivity(scope, {
-      activity: 'RESERVATION_CANCEL', area: 'RESERVAS', entityId: id, reference: `Reserva ${r.code ?? id.slice(0, 6)}`,
-      detail: parcial ? `Cancelación parcial (${target.length} hab)${dto.motivo ? ` · ${dto.motivo}` : ''}` : `Reserva cancelada${dto.motivo ? ` · ${dto.motivo}` : ''}`,
-      meta: { reservationId: id, rooms: target.length, parcial },
+    const motivo = (dto.motivo ?? '').trim();
+    if ((cfg.cancelacion.requiereMotivo || cfg.tentativas.requiereMotivoAlQuitar) && !motivo) throw new ValidationError('Indica el motivo de la cancelación.');
+    await reservationSettlementService.settle(scope, id, {
+      tipo: 'CANCELACION_HOSPEDAJE', rooms: dto.rooms, motivo: motivo.length >= 3 ? motivo : 'Sin motivo indicado', retener: 0, devolver: 0,
     });
-    return serialize(r);
+    return this.getById(scope, id);
   },
 
   /**
@@ -673,6 +680,13 @@ export const reservationsService = {
     } else if ((cfg.cancelacion.requiereMotivo || cfg.tentativas.requiereMotivoAlQuitar) && !(dto.motivo ?? '').trim()) {
       throw new ValidationError('Indica el motivo.');
     }
+    if (dto.estado !== 'CONFIRMADA') {
+      // R2-A · sin dinero: misma gestión unificada (registra el tipo, libera y recalcula).
+      const tipo = dto.estado === 'NO_SHOW' ? 'NO_SHOW' : dto.estado === 'VENCIDA' ? 'TENTATIVA_VENCIDA' : 'CANCELACION_CLIENTE';
+      const motivo = (dto.motivo ?? '').trim();
+      await reservationSettlementService.settle(scope, id, { tipo, motivo: motivo.length >= 3 ? motivo : 'Sin motivo indicado', retener: 0, devolver: 0 });
+      return this.getById(scope, id);
+    }
     const status = STATUS_FROM_ESTADO[dto.estado];
     const data: Prisma.ReservationUncheckedUpdateInput = { status };
     if (dto.estado !== 'CONFIRMADA' && dto.motivo) data.notes = dto.motivo;
@@ -712,6 +726,7 @@ export const reservationsService = {
     const r = await this.getEntity(scope, id);
     // Borrar una reserva con pagos eliminaría el rastro del dinero recibido: no se permite.
     if ((await reservationsRepository.countPayments(id)) > 0) throw new ConflictError('La reserva tiene pagos registrados y no se puede eliminar. Gestiona el dinero recibido.');
+    if ((await reservationSettlementRepository.countSettlements(id)) > 0) throw new ConflictError('La reserva tiene una cancelación o No show registrado y no se puede eliminar: se conserva su historial.');
     const out = await reservationsRepository.delete(id);
     void recordActivity(scope, {
       activity: 'RESERVATION_CANCEL', area: 'RESERVAS', entityId: id, reference: `Reserva ${r.code ?? id.slice(0, 6)}`,

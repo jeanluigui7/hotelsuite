@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
+import { recalcReservationMoney } from './reservation-money';
 
 /**
  * R1-B4 · Acceso a datos de la bandeja «Por conciliar» (pagos de reserva y anticipos).
@@ -27,13 +28,9 @@ export type ConciliateMovement = {
   verifiedAt: Date | null;
 };
 
-/** Pagado (solo VERIFICADO) y saldo de la reserva, recalculados dentro de la transacción. */
+/** Pagado (VERIFICADO − ya gestionado) y saldo de la reserva, recalculados dentro de la transacción. */
 async function recalcPaid(tx: Prisma.TransactionClient, reservationId: string): Promise<{ total: number; paid: number }> {
-  const agg = await tx.reservationPayment.aggregate({ where: { reservationId, verification: 'VERIFICADO' }, _sum: { amount: true } });
-  const paid = Number(agg._sum.amount ?? 0);
-  const r = await tx.reservation.findUnique({ where: { id: reservationId }, select: { total: true } });
-  const total = Number(r?.total ?? 0);
-  await tx.reservation.update({ where: { id: reservationId }, data: { paid, balance: total - paid } });
+  const { total, paid } = await recalcReservationMoney(tx, reservationId);
   return { total, paid };
 }
 

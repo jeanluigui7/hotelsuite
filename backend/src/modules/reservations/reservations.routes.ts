@@ -16,6 +16,10 @@ reservationsRouter.post('/payment-reconciliation/:source/:id/verify', requirePer
 reservationsRouter.post('/payment-reconciliation/:source/:id/conciliate', requirePermission('operations', 'edit'), asyncHandler(reservationsController.reconciliationConciliate));
 reservationsRouter.post('/payment-reconciliation/:source/:id/void', requirePermission('operations', 'approve'), asyncHandler(reservationsController.reconciliationVoid));
 
+// R2-A · devoluciones pendientes (misma bandeja) y resumen financiero de reservas.
+reservationsRouter.post('/payment-reconciliation/refunds/:id/execute', requirePermission('operations', 'edit'), asyncHandler(reservationsController.executeRefund));
+reservationsRouter.get('/reservations/money-summary', requirePermission('operations', 'view'), asyncHandler(reservationsController.moneySummary));
+
 reservationsRouter.get('/reservations', requirePermission('operations', 'view'), asyncHandler(reservationsController.list));
 reservationsRouter.get('/reservations/availability', requirePermission('operations', 'view'), asyncHandler(reservationsController.availability));
 reservationsRouter.get('/reservations/:id', requirePermission('operations', 'view'), asyncHandler(reservationsController.getById));
@@ -25,6 +29,8 @@ reservationsRouter.put('/reservations/:id', requirePermission('operations', 'edi
 reservationsRouter.post('/reservations/:id/status', requirePermission('operations', 'edit'), asyncHandler(reservationsController.changeStatus));
 reservationsRouter.post('/reservations/:id/payments', requirePermission('operations', 'edit'), asyncHandler(reservationsController.addPayment));
 reservationsRouter.post('/reservations/:id/rooms/:unitId/assign', requirePermission('operations', 'edit'), asyncHandler(reservationsController.assignRoom));
+reservationsRouter.get('/reservations/:id/settlement-preview', requirePermission('operations', 'edit'), asyncHandler(reservationsController.settlementPreview));
+reservationsRouter.post('/reservations/:id/settle', requirePermission('operations', 'edit'), asyncHandler(reservationsController.settle));
 reservationsRouter.post('/reservations/:id/cancel', requirePermission('operations', 'edit'), asyncHandler(reservationsController.cancel));
 reservationsRouter.post('/reservations/:id/notify', requirePermission('operations', 'edit'), asyncHandler(reservationsController.notify));
 reservationsRouter.post('/reservations/:id/share', requirePermission('operations', 'view'), asyncHandler(reservationsController.share));

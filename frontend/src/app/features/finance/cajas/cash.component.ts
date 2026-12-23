@@ -63,8 +63,8 @@ const TYPE_COLOR: Record<string, [string, string]> = {
         <h1>Cajas</h1>
         <div class="actions">
           @if (canSeeRecon) {
-            <!-- R1-B4 · acceso a la bandeja única de Reservas › Por conciliar (no se duplica aquí). -->
-            <a class="btn rec" [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }" title="Pagos de reservas y anticipos por verificar o sin caja"><i class="pi pi-check-square"></i> POR CONCILIAR @if (reconPending() > 0) { <span class="rec-n">{{ reconPending() }}</span> }</a>
+            <!-- R1-B4/R2-A · acceso a la bandeja única de Reservas › Conciliaciones y devoluciones (no se duplica aquí). -->
+            <a class="btn rec" [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }" title="Pagos de reservas y anticipos por verificar o sin caja, y devoluciones pendientes"><i class="pi pi-check-square"></i> CONCILIACIONES @if (reconPending() > 0) { <span class="rec-n">{{ reconPending() }}</span> }</a>
           }
           @if (openSession()) {
             <button class="btn in" (click)="openMovement('IN')"><i class="pi pi-plus-circle"></i> INGRESOS</button>

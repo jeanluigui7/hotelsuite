@@ -6,6 +6,7 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { normalizePhone } from '../whatsapp/wa-phone';
 import { waMessagingService } from '../whatsapp/wa-messaging.service';
 import type { NotifyReservationDto } from './reservations.schema';
+import { reservationSettlementRepository } from './reservation-settlement.repository';
 
 /**
  * R1-B3 · Aviso al cliente después de resolver un conflicto de alquiler con su reserva
@@ -26,10 +27,13 @@ export type NotifyResult =
 const fmt = (d: Date): string =>
   d.toLocaleString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 
+type SettlementInfo = { scope: string; units: string | null; refund: number; refundDone: boolean } | null;
+
 function buildText(
   evento: NotifyReservationDto['evento'],
   r: { code: string | null; who: string | null; from: Date; hotel: string },
   unit: { roomNumber: string | null; roomTypeName: string | null } | null,
+  s: SettlementInfo = null,
 ): string {
   const saludo = r.who ? `Hola ${r.who.split(' ')[0]}` : 'Hola';
   const ref = `su reserva ${r.code ?? ''} del ${fmt(r.from)}`.replace('  ', ' ');
@@ -40,10 +44,34 @@ function buildText(
   if (evento === 'SIN_NUMERO') {
     return `${saludo}, le escribimos de ${r.hotel}. ${ref.charAt(0).toUpperCase() + ref.slice(1)} sigue vigente${tipo}; el número de habitación se le asignará a su llegada. Cualquier consulta, estamos atentos.`;
   }
-  return `${saludo}, le escribimos de ${r.hotel}. Le informamos que ${ref} fue cancelada al no contar con confirmación. Si aún desea hospedarse con nosotros, con gusto le ayudamos a registrar una nueva reserva.`;
+  if (evento === 'CANCELADA') {
+    return `${saludo}, le escribimos de ${r.hotel}. Le informamos que ${ref} fue cancelada al no contar con confirmación. Si aún desea hospedarse con nosotros, con gusto le ayudamos a registrar una nueva reserva.`;
+  }
+  // R2-A · avisos posteriores a la gestión del dinero (nunca promete lo que no se registró).
+  const parcial = s?.scope === 'PARCIAL';
+  let habs = '';
+  if (parcial && s?.units) {
+    try { habs = (JSON.parse(s.units) as { label: string }[]).map((u) => u.label).join(', '); } catch { habs = ''; }
+  }
+  const dinero = s && s.refund > 0.009
+    ? (s.refundDone ? ` Le hemos devuelto S/ ${s.refund.toFixed(2)}.` : ` La devolución de S/ ${s.refund.toFixed(2)} queda registrada; le avisaremos cuando se realice.`)
+    : '';
+  const cierre = ' Cualquier consulta, estamos atentos.';
+  if (evento === 'NO_SHOW') {
+    return `${saludo}, le escribimos de ${r.hotel}. Registramos que no se presentó a ${ref}, por lo que la reserva quedó cerrada según nuestras condiciones de no presentación.${dinero}${cierre}`;
+  }
+  if (evento === 'TENTATIVA_VENCIDA') {
+    return `${saludo}, le escribimos de ${r.hotel}. ${ref.charAt(0).toUpperCase() + ref.slice(1)} quedó sin efecto al no registrarse el adelanto. Si aún desea hospedarse con nosotros, con gusto le ayudamos a registrar una nueva reserva.`;
+  }
+  const quien = evento === 'CANCELACION_HOSPEDAJE' ? 'Lamentamos informarle que, por motivos del hospedaje, ' : 'Confirmamos que, según su solicitud, ';
+  const que = parcial ? `se cancelaron las siguientes habitaciones de ${ref}: ${habs || 'las indicadas'}. Las demás se mantienen.` : `${ref} quedó cancelada.`;
+  return `${saludo}, le escribimos de ${r.hotel}. ${quien}${que}${dinero}${cierre}`;
 }
 
-const EVENT_LABEL: Record<NotifyReservationDto['evento'], string> = { REASIGNADA: 'reasignación', SIN_NUMERO: 'reserva sin número', CANCELADA: 'cancelación' };
+const EVENT_LABEL: Record<NotifyReservationDto['evento'], string> = {
+  REASIGNADA: 'reasignación', SIN_NUMERO: 'reserva sin número', CANCELADA: 'cancelación',
+  CANCELACION_CLIENTE: 'cancelación', CANCELACION_HOSPEDAJE: 'cancelación del hospedaje', NO_SHOW: 'No show', TENTATIVA_VENCIDA: 'tentativa vencida',
+};
 
 export const reservationNotifyService = {
   async notify(scope: RequestScope, id: string, dto: NotifyReservationDto): Promise<NotifyResult> {
@@ -56,7 +84,16 @@ export const reservationNotifyService = {
     const branch = await prisma.branch.findUnique({ where: { id: branchId }, select: { name: true } });
     const unit = dto.unitId ? r.rooms.find((u) => u.id === dto.unitId) ?? null : null;
     const who = r.contactName || r.guestName;
-    const texto = buildText(dto.evento, { code: r.code, who, from: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel' }, unit);
+    let sInfo: SettlementInfo = null;
+    if (dto.settlementId) {
+      const [sets, refunds] = await reservationSettlementRepository.listByReservation(id);
+      const s = sets.find((x) => x.id === dto.settlementId);
+      if (s) {
+        const rf = refunds.filter((x) => x.settlementId === s.id);
+        sInfo = { scope: s.scope, units: s.units, refund: Number(s.refund), refundDone: rf.length > 0 && rf.every((x) => x.status === 'REALIZADA') };
+      }
+    }
+    const texto = buildText(dto.evento, { code: r.code, who, from: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel' }, unit, sInfo);
     const ref = `Reserva ${r.code ?? id.slice(0, 6)}`;
     const to = normalizePhone(r.contactPhone || r.phone || '');
     const log = (detail: string, meta: Record<string, unknown>): void => {

@@ -31,6 +31,16 @@ async function recepcionWindow(branchId: string, at: Date): Promise<{ shift: str
   return { shift, start: s, end, label: `${pad2(sh)}:${pad2(sm)} - ${pad2(eh)}:${pad2(em)}` };
 }
 
+type MovGroup = { type: string; method: string | null; _sum: { amount: unknown } };
+/** Suma de movimientos de caja de un tipo (todos los medios). */
+function sumType(rows: MovGroup[], type: string): number {
+  return rows.filter((m) => m.type === type).reduce((a, m) => a + toNum(m._sum.amount), 0);
+}
+/** R2-A · egresos que salen del cajón: solo efectivo (null = efectivo legado). */
+function cashOut(rows: MovGroup[]): number {
+  return rows.filter((m) => m.type === 'OUT' && (m.method === 'CASH' || m.method == null)).reduce((a, m) => a + toNum(m._sum.amount), 0);
+}
+
 function toNum(n: unknown): number {
   return n == null ? 0 : Number(n);
 }
@@ -137,7 +147,7 @@ export const dashboardService = {
       }),
       prisma.sale.count({ where: { cashSessionId: session.id, status: { not: 'CANCELLED' } } }),
       prisma.cashMovement.groupBy({
-        by: ['type'],
+        by: ['type', 'method'],
         where: { cashSessionId: session.id },
         _sum: { amount: true },
       }),
@@ -146,8 +156,9 @@ export const dashboardService = {
     const paymentsByMethod: Record<string, number> = { CASH: 0, CARD: 0, TRANSFER: 0, YAPE: 0, PLIN: 0, OTHER: 0, WALLET: 0 };
     for (const p of payments) paymentsByMethod[p.method] = toNum(p._sum.amount);
     const totalIncome = Object.values(paymentsByMethod).reduce((a, b) => a + b, 0);
-    const movIn = toNum(movements.find((m) => m.type === 'IN')?._sum.amount);
-    const movOut = toNum(movements.find((m) => m.type === 'OUT')?._sum.amount);
+    const movIn = sumType(movements, 'IN');
+    // R2-A · solo los egresos en efectivo salen del cajón (un egreso virtual no resta del efectivo).
+    const movOut = cashOut(movements);
     const expectedCash = round(toNum(session.openingAmount) + paymentsByMethod.CASH + movIn - movOut);
 
     return {
@@ -252,12 +263,13 @@ export const dashboardService = {
         where: { cashSessionId: session.id, method: 'CASH' },
         _sum: { amount: true },
       }),
-      prisma.cashMovement.groupBy({ by: ['type'], where: { cashSessionId: session.id }, _sum: { amount: true } }),
+      prisma.cashMovement.groupBy({ by: ['type', 'method'], where: { cashSessionId: session.id }, _sum: { amount: true } }),
     ]);
 
     const cashIn = toNum(cashPayments._sum.amount);
-    const movIn = toNum(movements.find((m) => m.type === 'IN')?._sum.amount);
-    const movOut = toNum(movements.find((m) => m.type === 'OUT')?._sum.amount);
+    const movIn = sumType(movements, 'IN');
+    // R2-A · solo los egresos en efectivo salen del cajón (un egreso virtual no resta del efectivo).
+    const movOut = cashOut(movements);
     const openedBy = await prisma.user.findUnique({
       where: { id: session.openedByUserId },
       select: { name: true, email: true },

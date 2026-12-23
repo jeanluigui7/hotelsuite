@@ -7,6 +7,7 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { cashRepository } from '../cash/cash.repository';
 import { paymentReconciliationRepository as repo, type ConciliateMovement, type PaymentSource } from './payment-reconciliation.repository';
 import { reservationsService } from './reservations.service';
+import { reservationSettlementRepository } from './reservation-settlement.repository';
 import type { ConciliatePaymentDto, VoidPaymentDto } from './reservations.schema';
 
 /**
@@ -73,8 +74,9 @@ async function loadPayment(branchId: string, source: PaymentSource, id: string) 
 export const paymentReconciliationService = {
   async list(scope: RequestScope) {
     const branchId = requireActiveBranch(scope);
-    const [rps, ads, open] = await Promise.all([repo.listReservationPending(branchId), repo.listAdvancePending(branchId), cashRepository.findOpen(branchId)]);
+    const [rps, ads, open, refunds] = await Promise.all([repo.listReservationPending(branchId), repo.listAdvancePending(branchId), cashRepository.findOpen(branchId), reservationSettlementRepository.listPendingRefunds(branchId)]);
     const userIds = new Set<string>();
+    for (const f of refunds) if (f.createdByUserId) userIds.add(f.createdByUserId);
     for (const x of [...rps, ...ads]) {
       if (x.verifiedByUserId) userIds.add(x.verifiedByUserId);
       if (x.createdByUserId) userIds.add(x.createdByUserId);
@@ -108,6 +110,24 @@ export const paymentReconciliationService = {
       })),
     ].sort((a, b) => a.fecha.localeCompare(b.fecha));
     const sum = (xs: TrayItem[]): number => r2(xs.reduce((s, x) => s + x.importe, 0));
+    // R2-A · devoluciones pendientes (aún sin egreso de caja).
+    const resvIds = [...new Set(refunds.map((f) => f.reservationId))];
+    const setIds = [...new Set(refunds.map((f) => f.settlementId))];
+    const { resvs, sets } = await reservationSettlementRepository.refundContext(resvIds, setIds);
+    const resvMap = new Map(resvs.map((x) => [x.id, x]));
+    const setMap = new Map(sets.map((x) => [x.id, x]));
+    const devoluciones = refunds.map((f) => {
+      const rv = resvMap.get(f.reservationId);
+      const st = setMap.get(f.settlementId);
+      const medio = f.method ?? 'CASH';
+      return {
+        id: f.id, reservationId: f.reservationId, codigo: rv?.code ?? `R-${f.reservationId.slice(0, 6)}`, cliente: rv?.contactName ?? rv?.guestName ?? 'Cliente',
+        importe: Number(f.amount), medio, medioLabel: PAYMENT_METHOD_LABELS[medio] ?? medio, efectivo: medio === 'CASH',
+        motivo: st?.reason ?? null, tipo: st?.kind ?? null, nota: f.note, fecha: f.createdAt.toISOString(),
+        registradoPor: f.createdByUserId ? names.get(f.createdByUserId) ?? null : null,
+        antiguedadHoras: Math.max(0, Math.floor((now - f.createdAt.getTime()) / 3_600_000)),
+      };
+    });
     const porVerificar = items.filter((x) => x.estado === 'POR_VERIFICAR');
     const sinCaja = items.filter((x) => x.estado === 'VERIFICADO');
     return {
@@ -115,8 +135,10 @@ export const paymentReconciliationService = {
       resumen: {
         porVerificar: { n: porVerificar.length, total: sum(porVerificar) },
         sinCaja: { n: sinCaja.length, total: sum(sinCaja), efectivo: sum(sinCaja.filter((x) => x.efectivo)), virtual: sum(sinCaja.filter((x) => !x.efectivo)) },
-        pendientes: items.length,
+        pendientes: items.length + devoluciones.length,
+        devolucionesPendientes: { n: devoluciones.length, total: r2(devoluciones.reduce((s, x) => s + x.importe, 0)) },
       },
+      devoluciones,
       caja: open
         ? { abierta: true, numero: open.number ?? null, propia: open.openedByUserId === scope.userId, responsable: names.get(open.openedByUserId) ?? null }
         : { abierta: false, numero: null, propia: false, responsable: null },
@@ -126,8 +148,8 @@ export const paymentReconciliationService = {
   /** Cantidad de pendientes (para los contadores de Reservas y Caja). */
   async count(scope: RequestScope) {
     const branchId = requireActiveBranch(scope);
-    const [rps, ads] = await Promise.all([repo.listReservationPending(branchId), repo.listAdvancePending(branchId)]);
-    return { pendientes: rps.length + ads.length, porVerificar: [...rps, ...ads].filter((x) => x.verification === 'POR_VERIFICAR').length };
+    const [rps, ads, dev] = await Promise.all([repo.listReservationPending(branchId), repo.listAdvancePending(branchId), reservationSettlementRepository.pendingRefundsSummary(branchId)]);
+    return { pendientes: rps.length + ads.length + dev.n, porVerificar: [...rps, ...ads].filter((x) => x.verification === 'POR_VERIFICAR').length, devoluciones: dev.n };
   },
 
   /** POR_VERIFICAR → VERIFICADO (el dinero llegó). Recalcula el estado de la reserva (puede confirmarla). */

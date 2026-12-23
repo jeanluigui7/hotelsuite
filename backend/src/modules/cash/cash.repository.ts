@@ -165,6 +165,18 @@ export const cashRepository = {
     return Number(result._sum.amount ?? 0);
   },
 
+  /**
+   * R2-A · Egresos que salen físicamente del cajón (efectivo; null = efectivo legado). Un egreso
+   * virtual (p. ej. devolución de reserva por Yape) no resta del efectivo esperado.
+   */
+  async movementsCashOutTotal(cashSessionId: string) {
+    const result = await prisma.cashMovement.aggregate({
+      where: { cashSessionId, type: 'OUT', voided: false, OR: [{ method: 'CASH' }, { method: null }] },
+      _sum: { amount: true },
+    });
+    return Number(result._sum.amount ?? 0);
+  },
+
   /** Soft-anular un movimiento: se conserva el registro pero queda fuera de todos los totales. */
   voidMovement(id: string, voidedByUserId: string | null, voidReason: string | null) {
     return prisma.cashMovement.update({

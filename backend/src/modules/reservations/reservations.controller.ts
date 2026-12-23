@@ -6,6 +6,8 @@ import { reservationsService } from './reservations.service';
 import { availabilityService } from './availability.service';
 import { reservationNotifyService } from './reservation-notify.service';
 import { paymentReconciliationService } from './payment-reconciliation.service';
+import { reservationSettlementService } from './reservation-settlement.service';
+import { executeRefundSchema, moneySummaryQuerySchema, settleReservationSchema, settlementPreviewSchema } from './reservations.schema';
 import { addPaymentSchema, assignRoomSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, conciliatePaymentSchema, voidPaymentSchema, createReservationSchema, notifyReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
 
 export const reservationsController = {
@@ -81,6 +83,28 @@ export const reservationsController = {
     if (!req.scope) throw new UnauthorizedError();
     const dto = voidPaymentSchema.parse(req.body ?? {});
     res.status(200).json(ok(await paymentReconciliationService.voidPayment(req.scope, req.params.source, req.params.id, dto)));
+  },
+
+  // ── R2-A · gestión del dinero (cancelación / No show / tentativa vencida) y devoluciones ──
+  async settlementPreview(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const q = settlementPreviewSchema.parse(req.query);
+    res.status(200).json(ok(await reservationSettlementService.preview(req.scope, req.params.id, q)));
+  },
+  async settle(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = settleReservationSchema.parse(req.body);
+    res.status(200).json(ok(await reservationSettlementService.settle(req.scope, req.params.id, dto)));
+  },
+  async executeRefund(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = executeRefundSchema.parse(req.body ?? {});
+    res.status(200).json(ok(await reservationSettlementService.executeRefund(req.scope, req.params.id, dto)));
+  },
+  async moneySummary(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const q = moneySummaryQuerySchema.parse(req.query);
+    res.status(200).json(ok(await reservationSettlementService.moneySummary(req.scope, q)));
   },
 
   async notify(req: Request, res: Response): Promise<void> {

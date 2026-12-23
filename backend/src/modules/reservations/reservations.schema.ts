@@ -152,8 +152,10 @@ export type ShareReservationDto = z.infer<typeof shareReservationSchema>;
 
 /** R1-B3 · Aviso al cliente tras resolver un conflicto de alquiler con su reserva. */
 export const notifyReservationSchema = z.object({
-  evento: z.enum(['REASIGNADA', 'SIN_NUMERO', 'CANCELADA']),
+  // R2-A · CANCELACION_CLIENTE / CANCELACION_HOSPEDAJE / NO_SHOW / TENTATIVA_VENCIDA tras la gestión.
+  evento: z.enum(['REASIGNADA', 'SIN_NUMERO', 'CANCELADA', 'CANCELACION_CLIENTE', 'CANCELACION_HOSPEDAJE', 'NO_SHOW', 'TENTATIVA_VENCIDA']),
   unitId: z.string().min(1).optional(),
+  settlementId: z.string().min(1).optional(),
   // AUTO: Evolution si está conectado (si no, devuelve el enlace wa.me). ENLACE_ABIERTO: el navegador abrió wa.me.
   modo: z.enum(['AUTO', 'ENLACE_ABIERTO']).default('AUTO'),
 });
@@ -165,3 +167,50 @@ export type ConciliatePaymentDto = z.infer<typeof conciliatePaymentSchema>;
 /** R1-B4 · Anular un registro de pago por verificar (motivo obligatorio). */
 export const voidPaymentSchema = z.object({ motivo: z.string().trim().min(5, 'Indica el motivo de la anulación (mínimo 5 caracteres).').max(300) });
 export type VoidPaymentDto = z.infer<typeof voidPaymentSchema>;
+
+/** R2-A · Gestión del dinero al cancelar / No show / tentativa vencida. */
+export const settlementKindSchema = z.enum(['CANCELACION_CLIENTE', 'CANCELACION_HOSPEDAJE', 'NO_SHOW', 'TENTATIVA_VENCIDA']);
+export type SettlementKind = z.infer<typeof settlementKindSchema>;
+const refundMethod = z.enum(['CASH', 'YAPE', 'CARD', 'TRANSFER', 'PLIN', 'OTHER']);
+const money = z.coerce.number().min(0).max(1_000_000);
+
+export const settlementPreviewSchema = z.object({
+  tipo: settlementKindSchema,
+  rooms: z.preprocess((v) => (typeof v === 'string' ? v.split(',').filter(Boolean) : v), z.array(z.string().min(1)).max(50).optional()),
+});
+
+export const settleReservationSchema = z.object({
+  tipo: settlementKindSchema,
+  rooms: z.array(z.string().min(1)).max(50).optional(),
+  motivo: z.string().trim().min(3, 'Indica el motivo.').max(500),
+  observaciones: z.string().trim().max(1000).optional().nullable(),
+  /** Solo cancelación parcial: abono asignado a las habitaciones canceladas (por defecto, proporcional). */
+  importeGestionado: money.optional().nullable(),
+  retener: money,
+  devolver: money,
+  notaExcepcion: z.string().trim().max(500).optional().nullable(),
+  devolucion: z
+    .object({
+      modo: z.enum(['AHORA', 'PENDIENTE']),
+      medio: refundMethod,
+      operacion: z.string().trim().max(100).optional().nullable(),
+      nota: z.string().trim().max(500).optional().nullable(),
+      confirmoEfectivo: z.boolean().optional().nullable(),
+    })
+    .optional()
+    .nullable(),
+});
+export type SettleReservationDto = z.infer<typeof settleReservationSchema>;
+
+export const executeRefundSchema = z.object({
+  medio: refundMethod,
+  operacion: z.string().trim().max(100).optional().nullable(),
+  nota: z.string().trim().max(500).optional().nullable(),
+  confirmoEfectivo: z.boolean().optional().nullable(),
+});
+export type ExecuteRefundDto = z.infer<typeof executeRefundSchema>;
+
+export const moneySummaryQuerySchema = z.object({
+  desde: z.string().optional(),
+  hasta: z.string().optional(),
+});

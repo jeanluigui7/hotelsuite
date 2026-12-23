@@ -67,14 +67,18 @@ async function sessionSummary(id: string, opening: number) {
   const totalCollected = Object.values(byMethod).reduce((a, b) => a + b, 0);
   const cash = byMethod['CASH'] ?? 0;
   const movementsIn = await cashRepository.movementsTotal(id, 'IN');
-  const movementsOut = await cashRepository.movementsTotal(id, 'OUT');
-  // Solo el efectivo (ingresos CASH y todos los egresos) afecta el conteo físico del cajón.
+  // Solo el efectivo afecta el conteo físico del cajón: ingresos CASH y egresos CASH. R2-A: los
+  // egresos virtuales (devolución por Yape/transferencia) quedan aparte en movementsVirtualOut.
+  // Hasta R2-A todo egreso se forzaba a CASH, así que el resultado histórico no cambia.
+  const movementsOutAll = await cashRepository.movementsTotal(id, 'OUT');
+  const movementsOut = await cashRepository.movementsCashOutTotal(id);
+  const movementsVirtualOut = Math.round((movementsOutAll - movementsOut) * 100) / 100;
   const movementsCashIn = await cashRepository.movementsCashInTotal(id);
   const expectedCash = Math.round((opening + cash + movementsCashIn - movementsOut) * 100) / 100;
   const salesCount = await cashRepository.salesCount(id);
   // movementsCashIn = SOLO ingresos en efectivo (los virtuales tipo Yape no tocan el cajón). El ticket
   // de cierre usa este (no movementsIn) para "Ingresos en efectivo".
-  return { byMethod, totalCollected, movementsIn, movementsCashIn, movementsOut, expectedCash, salesCount };
+  return { byMethod, totalCollected, movementsIn, movementsCashIn, movementsOut, movementsVirtualOut, expectedCash, salesCount };
 }
 
 export const cashService = {
@@ -829,6 +833,7 @@ export const cashService = {
 
     let movInCash = 0; // ingresos que entran al CAJÓN (efectivo) → afectan el cuadre
     let movOut = 0;
+    let movOutVirtual = 0; // R2-A · egresos virtuales (devoluciones): no salen del cajón
     const virtualMovs: { method: string; amount: number }[] = []; // ingresos virtuales (Yape/etc.)
     for (const m of movements) {
       const amount = Number(m.amount);
@@ -837,7 +842,8 @@ export const cashService = {
         if (mMethod === 'CASH') movInCash = round(movInCash + amount);
         else virtualMovs.push({ method: mMethod, amount }); // no es efectivo del cajón
       } else {
-        movOut = round(movOut + amount); // egresos siempre en efectivo (restan del cajón)
+        if (mMethod === 'CASH') movOut = round(movOut + amount); // egresos en efectivo: restan del cajón
+        else movOutVirtual = round(movOutVirtual + amount);
       }
       const concept = m.concept || '';
       const roomM = concept.match(/hab\.?\s*([^\s,;–-]+)/i);
@@ -1011,7 +1017,7 @@ export const cashService = {
         auditObservation: session.auditObservation,
       },
       cards,
-      methodBar: { byMethod, ingresos: movInCash, egresos: movOut, anulaciones, total },
+      methodBar: { byMethod, ingresos: movInCash, egresos: movOut, egresosVirtuales: movOutVirtual, anulaciones, total },
       movements: feed,
       virtualPayments,
       interventions,
