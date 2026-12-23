@@ -153,7 +153,8 @@ export type ShareReservationDto = z.infer<typeof shareReservationSchema>;
 /** R1-B3 · Aviso al cliente tras resolver un conflicto de alquiler con su reserva. */
 export const notifyReservationSchema = z.object({
   // R2-A · CANCELACION_CLIENTE / CANCELACION_HOSPEDAJE / NO_SHOW / TENTATIVA_VENCIDA tras la gestión.
-  evento: z.enum(['REASIGNADA', 'SIN_NUMERO', 'CANCELADA', 'CANCELACION_CLIENTE', 'CANCELACION_HOSPEDAJE', 'NO_SHOW', 'TENTATIVA_VENCIDA']),
+  evento: z.enum(['REASIGNADA', 'SIN_NUMERO', 'CANCELADA', 'CANCELACION_CLIENTE', 'CANCELACION_HOSPEDAJE', 'NO_SHOW', 'TENTATIVA_VENCIDA', 'REPROGRAMADA', 'REPROGRAMADA_SIN_FECHA']),
+  rescheduleId: z.string().min(1).optional(),
   unitId: z.string().min(1).optional(),
   settlementId: z.string().min(1).optional(),
   // AUTO: Evolution si está conectado (si no, devuelve el enlace wa.me). ENLACE_ABIERTO: el navegador abrió wa.me.
@@ -214,3 +215,26 @@ export const moneySummaryQuerySchema = z.object({
   desde: z.string().optional(),
   hasta: z.string().optional(),
 });
+
+/** R2-B · Reprogramación con nueva fecha (misma reserva, pagos conservados). */
+export const reschedulePreviewSchema = z.object({
+  entradaAt: z.coerce.date(),
+  salidaAt: z.coerce.date(),
+  liberarNumeros: z.preprocess((v) => v === true || v === 'true' || v === '1', z.boolean()).optional(),
+});
+export type ReschedulePreviewQuery = z.infer<typeof reschedulePreviewSchema>;
+export const rescheduleDatedSchema = z.object({
+  entradaAt: z.coerce.date(),
+  salidaAt: z.coerce.date(),
+  liberarNumeros: z.boolean().optional(),
+  motivo: z.string().trim().min(3, 'Indica el motivo.').max(500),
+  aceptacionCliente: z.boolean().optional().nullable(),
+  excedenteAAnticipo: z.boolean().optional().nullable(),
+});
+export type RescheduleDatedDto = z.infer<typeof rescheduleDatedSchema>;
+/** R2-B · Reprogramación sin fecha: el abono pasa a saldo a favor (anticipo). */
+export const rescheduleOpenSchema = z.object({
+  motivo: z.string().trim().min(3, 'Indica el motivo.').max(500),
+  aceptacionCliente: z.boolean().optional().nullable(),
+});
+export type RescheduleOpenDto = z.infer<typeof rescheduleOpenSchema>;

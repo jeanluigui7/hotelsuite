@@ -7,6 +7,7 @@ import { normalizePhone } from '../whatsapp/wa-phone';
 import { waMessagingService } from '../whatsapp/wa-messaging.service';
 import type { NotifyReservationDto } from './reservations.schema';
 import { reservationSettlementRepository } from './reservation-settlement.repository';
+import { reservationRescheduleRepository } from './reservation-reschedule.repository';
 
 /**
  * R1-B3 · Aviso al cliente después de resolver un conflicto de alquiler con su reserva
@@ -28,12 +29,15 @@ const fmt = (d: Date): string =>
   d.toLocaleString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 
 type SettlementInfo = { scope: string; units: string | null; refund: number; refundDone: boolean } | null;
+/** R2-B · datos de la reprogramación para el aviso. */
+type RescheduleInfo = { fromIn: Date; toIn: Date | null; paid: number; toAdvance: number; advanceCode: string | null } | null;
 
 function buildText(
   evento: NotifyReservationDto['evento'],
   r: { code: string | null; who: string | null; from: Date; hotel: string },
   unit: { roomNumber: string | null; roomTypeName: string | null } | null,
   s: SettlementInfo = null,
+  rs: RescheduleInfo = null,
 ): string {
   const saludo = r.who ? `Hola ${r.who.split(' ')[0]}` : 'Hola';
   const ref = `su reserva ${r.code ?? ''} del ${fmt(r.from)}`.replace('  ', ' ');
@@ -46,6 +50,18 @@ function buildText(
   }
   if (evento === 'CANCELADA') {
     return `${saludo}, le escribimos de ${r.hotel}. Le informamos que ${ref} fue cancelada al no contar con confirmación. Si aún desea hospedarse con nosotros, con gusto le ayudamos a registrar una nueva reserva.`;
+  }
+  // R2-B · reprogramación (con fecha: la reserva ya tiene la nueva entrada; sin fecha: saldo a favor).
+  if (evento === 'REPROGRAMADA') {
+    const antes = rs ? ` del ${fmt(rs.fromIn)}` : '';
+    const nueva = rs?.toIn ?? r.from;
+    const abono = rs && rs.paid > 0.009 ? ` Su abono de S/ ${rs.paid.toFixed(2)} se mantiene.` : '';
+    const favor = rs && rs.toAdvance > 0.009 ? ` Además, S/ ${rs.toAdvance.toFixed(2)} quedan como saldo a favor${rs.advanceCode ? ` (${rs.advanceCode})` : ''} para una próxima reserva.` : '';
+    return `${saludo}, le escribimos de ${r.hotel}. Confirmamos que su reserva ${r.code ?? ''}${antes} fue reprogramada para el ${fmt(nueva)}.${abono}${favor} Cualquier consulta, estamos atentos.`.replace('  ', ' ');
+  }
+  if (evento === 'REPROGRAMADA_SIN_FECHA') {
+    const favor = rs && rs.toAdvance > 0.009 ? ` Su abono de S/ ${rs.toAdvance.toFixed(2)} queda como saldo a favor${rs.advanceCode ? ` (${rs.advanceCode})` : ''} y lo aplicaremos cuando elija la nueva fecha.` : '';
+    return `${saludo}, le escribimos de ${r.hotel}. Según lo conversado, ${ref} quedó pendiente de una nueva fecha.${favor} Cuando lo desee, con gusto registramos su nueva reserva.`;
   }
   // R2-A · avisos posteriores a la gestión del dinero (nunca promete lo que no se registró).
   const parcial = s?.scope === 'PARCIAL';
@@ -71,6 +87,7 @@ function buildText(
 const EVENT_LABEL: Record<NotifyReservationDto['evento'], string> = {
   REASIGNADA: 'reasignación', SIN_NUMERO: 'reserva sin número', CANCELADA: 'cancelación',
   CANCELACION_CLIENTE: 'cancelación', CANCELACION_HOSPEDAJE: 'cancelación del hospedaje', NO_SHOW: 'No show', TENTATIVA_VENCIDA: 'tentativa vencida',
+  REPROGRAMADA: 'reprogramación', REPROGRAMADA_SIN_FECHA: 'reprogramación sin fecha',
 };
 
 export const reservationNotifyService = {
@@ -93,7 +110,16 @@ export const reservationNotifyService = {
         sInfo = { scope: s.scope, units: s.units, refund: Number(s.refund), refundDone: rf.length > 0 && rf.every((x) => x.status === 'REALIZADA') };
       }
     }
-    const texto = buildText(dto.evento, { code: r.code, who, from: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel' }, unit, sInfo);
+    let rInfo: RescheduleInfo = null;
+    if (dto.rescheduleId) {
+      const x = await reservationRescheduleRepository.findReschedule(dto.rescheduleId);
+      if (x && x.reservationId === id) {
+        const code = x.advanceId ? (await reservationRescheduleRepository.findAdvanceCodes([x.advanceId]))[0]?.code ?? null : null;
+        rInfo = { fromIn: x.fromCheckIn, toIn: x.toCheckIn, paid: Number(x.paid), toAdvance: Number(x.toAdvance), advanceCode: code };
+      }
+    }
+    // Sin fecha: la referencia es la fecha original (la reserva ya quedó cerrada con esa fecha).
+    const texto = buildText(dto.evento, { code: r.code, who, from: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel' }, unit, sInfo, rInfo);
     const ref = `Reserva ${r.code ?? id.slice(0, 6)}`;
     const to = normalizePhone(r.contactPhone || r.phone || '');
     const log = (detail: string, meta: Record<string, unknown>): void => {

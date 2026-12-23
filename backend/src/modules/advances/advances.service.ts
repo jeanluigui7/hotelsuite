@@ -33,6 +33,9 @@ function serialize(a: Advance) {
     conciliado: a.conciliated,
     pendienteConciliar: a.verification === 'VERIFICADO' && !a.conciliated,
     motivoAnulacion: a.voidReason ?? null,
+    // R2-B · saldo a favor de una reserva reprogramada (no es un ingreso nuevo de caja).
+    origenReservaId: a.sourceReservationId ?? null,
+    nota: a.note ?? null,
     origin: 'REAL' as const,
   };
 }

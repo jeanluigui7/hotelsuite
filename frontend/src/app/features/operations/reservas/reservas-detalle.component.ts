@@ -19,6 +19,7 @@ import type { RoomMapItem } from '../services/operations.models';
 import { CheckInDialogComponent } from '../habitaciones/check-in-dialog.component';
 import { ReservasDocumentoComponent } from './reservas-documento.component';
 import { ReservasGestionDialogComponent } from './reservas-gestion-dialog.component';
+import { ReservasReprogramarDialogComponent } from './reservas-reprogramar-dialog.component';
 import { ReservasStore } from './reservas-store.service';
 import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
 import { PAYMENT_METHOD_OPTIONS, paymentMethodLabel, paymentRequiresReference } from '../../../shared/payment-methods';
@@ -45,7 +46,7 @@ type Tab = 'resumen' | 'habitaciones' | 'pagos' | 'documentos' | 'historial';
 @Component({
   selector: 'app-reservas-detalle',
   standalone: true,
-  imports: [WaButtonComponent, ReservasGestionDialogComponent, 
+  imports: [WaButtonComponent, ReservasGestionDialogComponent, ReservasReprogramarDialogComponent, 
     DatePipe,
     DecimalPipe,
     FormsModule,
@@ -98,6 +99,7 @@ export class ReservasDetalleComponent implements OnInit {
   assignLoading = false;
   cancelDialog = false;
   @ViewChild(ReservasGestionDialogComponent) gestion?: ReservasGestionDialogComponent;
+  @ViewChild(ReservasReprogramarDialogComponent) reprogramar?: ReservasReprogramarDialogComponent;
   cancelMode: 'TOTAL' | 'PARCIAL' = 'TOTAL';
   cancelHabs: string[] = [];
   cancelMotivo = '';
@@ -210,6 +212,8 @@ export class ReservasDetalleComponent implements OnInit {
     if (r.estadoReserva === 'TENTATIVA' && r.origin === 'DEMO') items.push({ label: 'Confirmar tentativa', icon: 'pi pi-check-circle', command: () => this.confirmar() });
     if (r.estadoReserva === 'TENTATIVA' && r.origin !== 'DEMO' && this.puedeConfirmar(r)) items.push({ label: 'Confirmar reserva', icon: 'pi pi-check-circle', command: () => this.confirmar() });
     if (r.estadoReserva === 'TENTATIVA' || r.estadoReserva === 'CONFIRMADA') {
+      // R2-B · reprogramar (nueva fecha o saldo a favor); no aplica si alguna habitación ya ingresó.
+      if (r.origin !== 'DEMO' && !r.habitaciones.some((h) => h.estadoUnidad === 'EN_ESTADIA')) items.push({ label: 'Reprogramar', icon: 'pi pi-calendar', command: () => this.reprogramar?.open(r) });
       items.push({ label: 'Cancelar reserva', icon: 'pi pi-times-circle', command: () => this.openCancel() });
       // R2-A · No show: confirmada, o tentativa con abono insuficiente (con dinero recibido).
       const conDinero = (r.pagado ?? 0) > 0;

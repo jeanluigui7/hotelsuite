@@ -173,7 +173,8 @@ export const reservationSettlementRepository = {
   async moneySummary(branchId: string, from: Date, to: Date) {
     const [adel, antic, refDone, refPend, ret] = await Promise.all([
       prisma.reservationPayment.aggregate({ where: { reservation: { branchId }, kind: 'RECIBIDO', verification: 'VERIFICADO', paidAt: { gte: from, lt: to } }, _sum: { amount: true }, _count: true }),
-      prisma.advance.aggregate({ where: { branchId, verification: 'VERIFICADO', createdAt: { gte: from, lt: to } }, _sum: { amount: true }, _count: true }),
+      // R2-B · los saldos a favor (sourceReservationId) no son ingreso nuevo: ya entraron como adelanto.
+      prisma.advance.aggregate({ where: { branchId, verification: 'VERIFICADO', sourceReservationId: null, createdAt: { gte: from, lt: to } }, _sum: { amount: true }, _count: true }),
       prisma.reservationRefund.aggregate({ where: { branchId, status: 'REALIZADA', executedAt: { gte: from, lt: to } }, _sum: { amount: true }, _count: true }),
       prisma.reservationRefund.aggregate({ where: { branchId, status: 'PENDIENTE' }, _sum: { amount: true }, _count: true }),
       prisma.reservationSettlement.aggregate({ where: { branchId, retained: { gt: 0 }, createdAt: { gte: from, lt: to } }, _sum: { retained: true }, _count: true }),

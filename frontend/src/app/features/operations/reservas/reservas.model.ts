@@ -240,6 +240,64 @@ export interface GestionResultado {
   notificar: boolean;
 }
 
+// ── R2-B · reprogramación ──
+export interface ReprogramacionPropuesta {
+  entradaAntes: string;
+  salidaAntes: string;
+  entradaNueva: string;
+  salidaNueva: string;
+  nochesNuevas: number | null;
+  unidades: { id: string; label: string; precioAntes: number; precioNuevo: number; precioNoche: number | null; nochesAntes: number | null; nochesNuevas: number | null; seLiberaNumero: boolean }[];
+  totalAntes: number;
+  totalNuevo: number;
+  pagado: number;
+  porVerificar: number;
+  excedente: number;
+  saldoNuevo: number;
+  estadoPagoNuevo: string;
+  faltaMinimo: number;
+  minimoPct: number;
+  conflicto: string | null;
+  requiereAceptacion: boolean;
+  permitido: boolean;
+  puedeAprobar: boolean;
+}
+export interface ReprogramacionSinFechaPropuesta {
+  totalAntes: number;
+  recibido: number;
+  yaGestionado: number;
+  acreditado: number;
+  disponible: number;
+  porVerificar: number;
+  requiereAceptacion: boolean;
+  permitido: boolean;
+  puedeAprobar: boolean;
+}
+export interface ReprogramacionResultado {
+  rescheduleId: string;
+  settlementId?: string;
+  anticipo: { codigo: string | null; importe: number } | null;
+  notificar: boolean;
+}
+export interface ReprogramacionRegistrada {
+  id: string;
+  modo: 'CON_FECHA' | 'SIN_FECHA';
+  entradaAntes: string;
+  salidaAntes: string | null;
+  entradaNueva: string | null;
+  salidaNueva: string | null;
+  totalAntes: number;
+  totalNuevo: number;
+  pagado: number;
+  aSaldoAFavor: number;
+  anticipo: string | null;
+  numerosLiberados: boolean;
+  motivo: string;
+  aceptadaPorCliente: boolean;
+  excepcion: boolean;
+  fecha: string;
+}
+
 export interface GestionRegistrada {
   id: string;
   tipo: GestionTipo;
@@ -364,6 +422,8 @@ export interface Reserva {
   recibido?: number;
   gestionado?: number;
   gestiones?: GestionRegistrada[];
+  /** R2-B · historial de reprogramaciones. */
+  reprogramaciones?: ReprogramacionRegistrada[];
   notaInterna?: string | null;
   observacionCliente?: string | null;
   createdAt: string;
@@ -403,6 +463,9 @@ export interface Anticipo {
   medio?: string;
   medioLabel?: string;
   motivoAnulacion?: string | null;
+  /** R2-B · saldo a favor generado por una reserva reprogramada (sin ingreso en caja). */
+  origenReservaId?: string | null;
+  nota?: string | null;
   origin: DataOrigin;
 }
 

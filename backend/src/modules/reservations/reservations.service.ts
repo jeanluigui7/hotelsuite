@@ -20,6 +20,7 @@ import { registrationCashSession, resolvePorVerificar } from './payment-verifica
 import { paymentReconciliationRepository } from './payment-reconciliation.repository';
 import { reservationSettlementRepository } from './reservation-settlement.repository';
 import { reservationSettlementService } from './reservation-settlement.service';
+import { reservationRescheduleRepository } from './reservation-reschedule.repository';
 
 /**
  * Estado de pago de una reserva frente a las Políticas de reservas:
@@ -460,15 +461,32 @@ export const reservationsService = {
 
   async getById(scope: RequestScope, id: string) {
     const r = await this.getEntity(scope, id);
-    const [cfg, applied, gestiones] = await Promise.all([
+    const [cfg, applied, gestiones, reprogramaciones] = await Promise.all([
       reservationsConfigService.getForBranch(r.branchId),
       reservationsRepository.appliedPrepaid(id),
       reservationSettlementService.history(r.branchId, id),
+      reservationRescheduleRepository.history(id),
     ]);
     // R2-A · recibido (verificado) y gestionado (retenido + devuelto) para no confundir con «pagado».
     const recibido = r2(r.payments.filter((p) => p.verification === 'VERIFICADO').reduce((a, p) => a + Number(p.amount), 0));
     const gestionado = r2(gestiones.reduce((a, g) => a + g.gestionado, 0));
-    return { ...serialize(r, { cfg, prepagoAplicado: applied }), recibido, gestionado, gestiones };
+    return { ...serialize(r, { cfg, prepagoAplicado: applied }), recibido, gestionado, gestiones, reprogramaciones };
+  },
+
+  /**
+   * R2-B · tras reprogramar con nueva fecha: recalcula el estado de pago con el nuevo total (puede
+   * pasar a abono insuficiente o a confirmada) y emite UNA nueva versión del documento (los anteriores
+   * se conservan como versiones sustituidas).
+   */
+  async afterReschedule(scope: RequestScope, id: string): Promise<void> {
+    const branchId = requireActiveBranch(scope);
+    const r = await this.getEntity(scope, id);
+    const cfg = await reservationsConfigService.getForBranch(branchId);
+    const st = paymentStateOf(Number(r.total ?? 0), Number(r.paid ?? 0), cfg.adelantos.minimoPct);
+    await reservationsRepository.patchHeader(id, { paymentStatus: st, status: statusForState(st) });
+    const full = (await reservationsRepository.findById(id))!;
+    const confirmed = full.status === 'CONFIRMED';
+    await reservationsRepository.addDocument(id, confirmed ? 'CONFIRMACION' : 'TENTATIVA', { final: confirmed, snapshot: await buildDocSnapshot(branchId, full) });
   },
 
   /** ETAPA 4C · snapshot congelado de un documento emitido (para imprimir/descargar el definitivo). */

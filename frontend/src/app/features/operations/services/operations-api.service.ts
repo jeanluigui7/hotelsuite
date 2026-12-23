@@ -26,7 +26,7 @@ import type {
   RoomStatus,
   Stay,
 } from './operations.models';
-import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData, ReservationNotifyResult, ConciliacionBandeja, GestionInput, GestionPropuesta, GestionResultado, GestionTipo, MedioDevolucion, ResumenDineroReservas } from '../reservas/reservas.model';
+import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData, ReservationNotifyResult, ConciliacionBandeja, GestionInput, GestionPropuesta, GestionResultado, GestionTipo, MedioDevolucion, ResumenDineroReservas, ReprogramacionPropuesta, ReprogramacionResultado, ReprogramacionSinFechaPropuesta } from '../reservas/reservas.model';
 
 @Injectable({ providedIn: 'root' })
 export class OperationsApiService {
@@ -78,7 +78,7 @@ export class OperationsApiService {
     return this.http.post<ApiResponse<ReservaLike>>(`${this.api}/reservations/${id}/rooms/${unitId}/assign`, { roomId });
   }
   /** R1-B3 · aviso al cliente tras resolver un conflicto (Evolution si está conectado; si no, enlace wa.me). */
-  reservationNotify(id: string, body: { evento: 'REASIGNADA' | 'SIN_NUMERO' | 'CANCELADA' | GestionTipo; unitId?: string; settlementId?: string; modo?: 'AUTO' | 'ENLACE_ABIERTO' }): Observable<ApiResponse<ReservationNotifyResult>> {
+  reservationNotify(id: string, body: { evento: 'REASIGNADA' | 'SIN_NUMERO' | 'CANCELADA' | 'REPROGRAMADA' | 'REPROGRAMADA_SIN_FECHA' | GestionTipo; unitId?: string; settlementId?: string; rescheduleId?: string; modo?: 'AUTO' | 'ENLACE_ABIERTO' }): Observable<ApiResponse<ReservationNotifyResult>> {
     return this.http.post<ApiResponse<ReservationNotifyResult>>(`${this.api}/reservations/${id}/notify`, body);
   }
   reservationsConfig(): Observable<ApiResponse<ReservasConfigData>> {
@@ -100,6 +100,20 @@ export class OperationsApiService {
   }
   settle(id: string, body: GestionInput): Observable<ApiResponse<GestionResultado>> {
     return this.http.post<ApiResponse<GestionResultado>>(`${this.api}/reservations/${id}/settle`, body);
+  }
+  /** R2-B · reprogramación con nueva fecha (propuesta sin guardar) y registro. */
+  reschedulePreview(id: string, q: { entradaAt: string; salidaAt: string; liberarNumeros?: boolean }): Observable<ApiResponse<ReprogramacionPropuesta>> {
+    return this.http.get<ApiResponse<ReprogramacionPropuesta>>(`${this.api}/reservations/${id}/reschedule-preview`, { params: toHttpParams({ ...q, liberarNumeros: q.liberarNumeros ? 'true' : undefined }) });
+  }
+  reschedule(id: string, body: { entradaAt: string; salidaAt: string; liberarNumeros?: boolean; motivo: string; aceptacionCliente?: boolean; excedenteAAnticipo?: boolean }): Observable<ApiResponse<ReprogramacionResultado>> {
+    return this.http.post<ApiResponse<ReprogramacionResultado>>(`${this.api}/reservations/${id}/reschedule`, body);
+  }
+  /** R2-B · reprogramación sin fecha: el abono pasa a saldo a favor (anticipo). */
+  rescheduleOpenPreview(id: string): Observable<ApiResponse<ReprogramacionSinFechaPropuesta>> {
+    return this.http.get<ApiResponse<ReprogramacionSinFechaPropuesta>>(`${this.api}/reservations/${id}/reschedule-open-preview`);
+  }
+  rescheduleOpen(id: string, body: { motivo: string; aceptacionCliente?: boolean }): Observable<ApiResponse<ReprogramacionResultado>> {
+    return this.http.post<ApiResponse<ReprogramacionResultado>>(`${this.api}/reservations/${id}/reschedule-open`, body);
   }
   refundExecute(id: string, body: { medio: MedioDevolucion; operacion?: string | null; nota?: string | null; confirmoEfectivo?: boolean }): Observable<ApiResponse<{ ok: boolean }>> {
     return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/refunds/${id}/execute`, body);

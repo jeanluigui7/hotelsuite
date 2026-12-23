@@ -16,7 +16,7 @@
     </ng-template>
     <ng-template pTemplate="body" let-a>
       <tr>
-        <td><span class="code">{{ a.codigo }}</span> @if (a.origin === 'DEMO') { <span class="demo-chip">DEMO</span> } @if (verifLabel(a); as v) { <span class="pend-chip" [title]="a.motivoAnulacion ?? 'No se puede aplicar hasta verificarlo en Por conciliar'">{{ v }}</span> } @else if (a.pendienteConciliar) { <span class="pend-chip" title="Verificado: falta conciliarlo con Caja (manual, desde Reservas › Por conciliar)">VERIFICADO · SIN CAJA</span> }</td>
+        <td><span class="code">{{ a.codigo }}</span> @if (a.origin === 'DEMO') { <span class="demo-chip">DEMO</span> } @if (a.origenReservaId) { <span class="pend-chip" [title]="a.nota ?? 'Saldo a favor de una reserva reprogramada (sin ingreso en caja)'">SALDO A FAVOR</span> } @if (verifLabel(a); as v) { <span class="pend-chip" [title]="a.motivoAnulacion ?? 'No se puede aplicar hasta verificarlo en Por conciliar'">{{ v }}</span> } @else if (a.pendienteConciliar) { <span class="pend-chip" title="Verificado: falta conciliarlo con Caja (manual, desde Reservas › Por conciliar)">VERIFICADO · SIN CAJA</span> }</td>
         <td>{{ a.cliente }}<div class="muted small">{{ a.telefono }}</div></td>
         <td>{{ a.fecha | date: 'dd/MM/yy' }}</td>
         <td>S/ {{ a.recibido | number: '1.2-2' }}</td>

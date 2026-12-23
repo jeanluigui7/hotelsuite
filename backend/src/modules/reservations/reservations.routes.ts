@@ -31,6 +31,10 @@ reservationsRouter.post('/reservations/:id/payments', requirePermission('operati
 reservationsRouter.post('/reservations/:id/rooms/:unitId/assign', requirePermission('operations', 'edit'), asyncHandler(reservationsController.assignRoom));
 reservationsRouter.get('/reservations/:id/settlement-preview', requirePermission('operations', 'edit'), asyncHandler(reservationsController.settlementPreview));
 reservationsRouter.post('/reservations/:id/settle', requirePermission('operations', 'edit'), asyncHandler(reservationsController.settle));
+reservationsRouter.get('/reservations/:id/reschedule-preview', requirePermission('operations', 'edit'), asyncHandler(reservationsController.reschedulePreview));
+reservationsRouter.post('/reservations/:id/reschedule', requirePermission('operations', 'edit'), asyncHandler(reservationsController.reschedule));
+reservationsRouter.get('/reservations/:id/reschedule-open-preview', requirePermission('operations', 'edit'), asyncHandler(reservationsController.rescheduleOpenPreview));
+reservationsRouter.post('/reservations/:id/reschedule-open', requirePermission('operations', 'edit'), asyncHandler(reservationsController.rescheduleOpen));
 reservationsRouter.post('/reservations/:id/cancel', requirePermission('operations', 'edit'), asyncHandler(reservationsController.cancel));
 reservationsRouter.post('/reservations/:id/notify', requirePermission('operations', 'edit'), asyncHandler(reservationsController.notify));
 reservationsRouter.post('/reservations/:id/share', requirePermission('operations', 'view'), asyncHandler(reservationsController.share));

@@ -7,6 +7,8 @@ import { availabilityService } from './availability.service';
 import { reservationNotifyService } from './reservation-notify.service';
 import { paymentReconciliationService } from './payment-reconciliation.service';
 import { reservationSettlementService } from './reservation-settlement.service';
+import { reservationRescheduleService } from './reservation-reschedule.service';
+import { rescheduleDatedSchema, rescheduleOpenSchema, reschedulePreviewSchema } from './reservations.schema';
 import { executeRefundSchema, moneySummaryQuerySchema, settleReservationSchema, settlementPreviewSchema } from './reservations.schema';
 import { addPaymentSchema, assignRoomSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, conciliatePaymentSchema, voidPaymentSchema, createReservationSchema, notifyReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
 
@@ -105,6 +107,27 @@ export const reservationsController = {
     if (!req.scope) throw new UnauthorizedError();
     const q = moneySummaryQuerySchema.parse(req.query);
     res.status(200).json(ok(await reservationSettlementService.moneySummary(req.scope, q)));
+  },
+
+  // ── R2-B · reprogramación ──
+  async reschedulePreview(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const q = reschedulePreviewSchema.parse(req.query);
+    res.status(200).json(ok(await reservationRescheduleService.previewDated(req.scope, req.params.id, q)));
+  },
+  async reschedule(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = rescheduleDatedSchema.parse(req.body);
+    res.status(200).json(ok(await reservationRescheduleService.rescheduleDated(req.scope, req.params.id, dto)));
+  },
+  async rescheduleOpenPreview(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await reservationRescheduleService.previewOpen(req.scope, req.params.id)));
+  },
+  async rescheduleOpen(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = rescheduleOpenSchema.parse(req.body);
+    res.status(200).json(ok(await reservationRescheduleService.rescheduleOpen(req.scope, req.params.id, dto)));
   },
 
   async notify(req: Request, res: Response): Promise<void> {

@@ -34,7 +34,17 @@ export const KIND_LABEL: Record<SettlementKind, string> = {
   NO_SHOW: 'No show',
   TENTATIVA_VENCIDA: 'Tentativa vencida',
 };
+/** Etiquetas de todos los tipos de gestión (incluye las generadas por la reprogramación, R2-B). */
+const ANY_KIND_LABEL: Record<string, string> = {
+  CANCELACION_CLIENTE: 'Cancelación del cliente',
+  CANCELACION_HOSPEDAJE: 'Cancelación del hospedaje',
+  NO_SHOW: 'No show',
+  TENTATIVA_VENCIDA: 'Tentativa vencida',
+  REPROGRAMACION: 'Reprogramación (excedente a saldo a favor)',
+  REPROGRAMACION_SIN_FECHA: 'Reprogramación sin fecha',
+};
 const TREATMENT_LABEL: Record<string, string> = {
+  SALDO_A_FAVOR: 'Saldo a favor (anticipo)',
   DEVOLUCION_TOTAL: 'Devolución total',
   DEVOLUCION_PARCIAL: 'Devolución parcial',
   SIN_DEVOLUCION: 'Sin devolución',
@@ -323,7 +333,8 @@ export const reservationSettlementService = {
     const names = userIds.size ? await cashRepository.userNames([...userIds]) : new Map<string, string>();
     void branchId;
     return sets.map((s) => ({
-      id: s.id, tipo: s.kind, tipoLabel: KIND_LABEL[s.kind as SettlementKind] ?? s.kind, alcance: s.scope,
+      id: s.id, tipo: s.kind, tipoLabel: ANY_KIND_LABEL[s.kind] ?? s.kind, alcance: s.scope,
+      transferido: Number(s.transferred), anticipoId: s.advanceId,
       unidades: s.units ? (JSON.parse(s.units) as { id: string; label: string; price: number; abono: number }[]) : [],
       motivo: s.reason, observaciones: s.observations, totalAntes: Number(s.totalBefore), totalDespues: Number(s.totalAfter),
       recibido: Number(s.received), gestionado: Number(s.affected), retenido: Number(s.retained), devolucion: Number(s.refund),

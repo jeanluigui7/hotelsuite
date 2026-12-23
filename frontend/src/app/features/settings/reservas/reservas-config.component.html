@@ -153,7 +153,7 @@
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.devoluciones.reprogramacionRequiereAceptacion" /> La reprogramación requiere la aceptación del cliente</label>
           <p class="fixed-rule"><i class="pi pi-lock"></i> Los pagos originales nunca se eliminan y no se registran devoluciones que aún no se hicieron.</p>
           <p class="muted small">La devolución puede hacerse en el momento (egreso de la caja abierta; el efectivo solo desde la caja de quien la abrió) o quedar pendiente en «Conciliaciones y devoluciones» hasta realizarla. Elegir un tratamiento deshabilitado exige permiso de aprobación.</p>
-          <p class="pend-note"><i class="pi pi-hourglass"></i> La reprogramación (cambiar fechas conservando el adelanto o convertirlo en anticipo) se habilita en la siguiente etapa.</p>
+          <p class="muted small"><i class="pi pi-info-circle"></i> Reprogramar (detalle de la reserva › Más): con nueva fecha se conservan los pagos y se recalculan tarifa y disponibilidad; sin fecha, el abono pasa a saldo a favor (anticipo) sin nuevo ingreso en caja. Si está deshabilitada, solo un perfil con permiso de aprobación puede hacerlo como excepción.</p>
         }
 
         @case ('contacto') {

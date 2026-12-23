@@ -129,6 +129,23 @@
             <p class="muted small"><i class="pi pi-info-circle"></i> @if ((r.porVerificar ?? 0) > 0) { S/ {{ r.porVerificar | number: '1.2-2' }} por verificar no cuentan para el adelanto. } Gestiónalos en <a [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }">Reservas › Conciliaciones y devoluciones</a>.</p>
           }
         </div>
+        @if (r.reprogramaciones?.length) {
+          <div class="box">
+            <h4>Reprogramaciones</h4>
+            @for (x of r.reprogramaciones; track x.id) {
+              <div class="gs-item">
+                <div class="line"><span><b>{{ x.modo === 'CON_FECHA' ? 'Nueva fecha' : 'Sin fecha · saldo a favor' }}</b> · {{ x.fecha | date: 'dd/MM/yy HH:mm' }}
+                  @if (x.excepcion) { <span class="pend-chip">EXCEPCIÓN APROBADA</span> }</span>
+                  @if (x.aceptadaPorCliente) { <span class="muted small">aceptada por el cliente</span> }</div>
+                @if (x.modo === 'CON_FECHA') {
+                  <p class="muted small">{{ x.entradaAntes | date: 'dd/MM/yy HH:mm' }} → {{ x.entradaNueva | date: 'dd/MM/yy HH:mm' }} · total S/ {{ x.totalAntes | number: '1.2-2' }} → S/ {{ x.totalNuevo | number: '1.2-2' }}@if (x.numerosLiberados) { · números liberados }</p>
+                }
+                @if (x.aSaldoAFavor > 0) { <div class="line"><span>A saldo a favor{{ x.anticipo ? ' · ' + x.anticipo : '' }}</span><b>S/ {{ x.aSaldoAFavor | number: '1.2-2' }}</b></div> }
+                <p class="muted small">Motivo: {{ x.motivo }}</p>
+              </div>
+            }
+          </div>
+        }
         @if (r.gestiones?.length) {
           <div class="box">
             <h4>Cancelaciones y devoluciones</h4>
@@ -339,3 +356,4 @@
 }
 
 <app-reservas-gestion-dialog (done)="onGestionDone()" />
+<app-reservas-reprogramar-dialog (done)="onGestionDone()" />
