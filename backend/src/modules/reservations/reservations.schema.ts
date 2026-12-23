@@ -97,6 +97,8 @@ export const createReservationSchema = z.object({
   condiciones: condicionesSchema.optional(),
   notaInterna: z.string().max(500).optional().nullable(),
   observacionCliente: z.string().max(500).optional().nullable(),
+  /** R3 · tolerancia de llegada acordada (minutos); null = la de Políticas. */
+  toleranciaMin: z.coerce.number().int().min(0).max(720).optional().nullable(),
 });
 
 export const updateReservationSchema = createReservationSchema;
@@ -153,7 +155,7 @@ export type ShareReservationDto = z.infer<typeof shareReservationSchema>;
 /** R1-B3 · Aviso al cliente tras resolver un conflicto de alquiler con su reserva. */
 export const notifyReservationSchema = z.object({
   // R2-A · CANCELACION_CLIENTE / CANCELACION_HOSPEDAJE / NO_SHOW / TENTATIVA_VENCIDA tras la gestión.
-  evento: z.enum(['REASIGNADA', 'SIN_NUMERO', 'CANCELADA', 'CANCELACION_CLIENTE', 'CANCELACION_HOSPEDAJE', 'NO_SHOW', 'TENTATIVA_VENCIDA', 'REPROGRAMADA', 'REPROGRAMADA_SIN_FECHA']),
+  evento: z.enum(['REASIGNADA', 'SIN_NUMERO', 'CANCELADA', 'CANCELACION_CLIENTE', 'CANCELACION_HOSPEDAJE', 'NO_SHOW', 'TENTATIVA_VENCIDA', 'REPROGRAMADA', 'REPROGRAMADA_SIN_FECHA', 'RECORDATORIO', 'PAGO_PENDIENTE', 'RETRASO']),
   rescheduleId: z.string().min(1).optional(),
   unitId: z.string().min(1).optional(),
   settlementId: z.string().min(1).optional(),

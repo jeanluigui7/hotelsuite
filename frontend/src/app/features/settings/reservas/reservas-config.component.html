@@ -65,7 +65,7 @@
           <p class="muted small">0 = sin tolerancia sugerida. No hay tiempos obligatorios por modalidad.</p>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.tolerancia.acordarPorReserva" /> Permitir acordar la tolerancia con cada cliente</label>
           <p class="fixed-rule"><i class="pi pi-lock"></i> Agotar la tolerancia nunca libera sola una habitación confirmada.</p>
-          <p class="pend-note"><i class="pi pi-hourglass"></i> La tarjeta de la habitación con retraso, tolerancia y aviso de «tolerancia agotada» se habilita en la siguiente etapa.</p>
+          <p class="muted small"><i class="pi pi-info-circle"></i> En Habitaciones, la tarjeta de la habitación asignada muestra la reserva próxima, el retraso y «Tolerancia agotada». Recepción decide entonces si registra el No show o sigue esperando.</p>
         }
 
         @case ('ingreso') {
@@ -170,12 +170,18 @@
           <h3>Notificaciones por WhatsApp</h3>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.confirmacion" /> Confirmación de la reserva</label>
           <p class="muted small">Usa la plantilla «Reserva confirmada» de WhatsApp › Eventos (debe estar activa allí).</p>
-          <p class="pend-note"><i class="pi pi-hourglass"></i> Pendientes de conexión, se guardan desde ya: recordatorios, retrasos, pagos pendientes y reprogramaciones. El aviso de cancelación / No show ya se envía al registrar la gestión.</p>
+          <p class="muted small"><i class="pi pi-info-circle"></i> Recordatorio, pago pendiente y retraso se envían solos si WhatsApp está conectado (WhatsApp › Instancias). Si no lo está, quedan «por enviar» en el detalle de la reserva para mandarlos con un clic. Cancelación, No show y reprogramación se avisan al registrarlas.</p>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.recordatorio" /> Recordatorio de llegada</label>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.retraso" /> Retraso / tolerancia</label>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.pagoPendiente" /> Pago pendiente o abono insuficiente</label>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.cancelacion" /> Cancelación</label>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.notificaciones.reprogramacion" /> Reprogramación</label>
+          <div class="grid">
+            <div class="fld"><label>Recordatorio: horas antes de la entrada</label><p-inputNumber [(ngModel)]="cfg.notificaciones.recordatorioHorasAntes" [min]="1" [max]="168" styleClass="w-full" /></div>
+            <div class="fld"><label>Pago pendiente: horas antes de la entrada</label><p-inputNumber [(ngModel)]="cfg.notificaciones.pagoPendienteHorasAntes" [min]="1" [max]="336" styleClass="w-full" /></div>
+            <div class="fld"><label>Retraso: minutos después de la entrada</label><p-inputNumber [(ngModel)]="cfg.notificaciones.retrasoAvisoMin" [min]="0" [max]="720" styleClass="w-full" /></div>
+          </div>
+          <p class="muted small">Cada aviso se envía una sola vez por fecha de entrada (si se reprograma, vuelve a aplicar). El recordatorio y el pago pendiente no se envían si la reserva se creó dentro de esa ventana.</p>
         }
 
         @case ('permisos') {

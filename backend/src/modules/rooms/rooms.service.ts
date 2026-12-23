@@ -1,3 +1,4 @@
+import { reservationNoticesService } from '../reservations/reservation-notices.service';
 import { Prisma } from '@prisma/client';
 import type { RequestScope } from '../../shared/context';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors';
@@ -97,6 +98,8 @@ export const roomsService = {
     const frigoPending = await frigobarReviewService.pendingRepositionByRoom(branchId, rooms.map((r) => r.id));
     // Fallas abiertas por habitación (para el banner de la card: cantidad, gravedad top y etiqueta).
     const roomIds = rooms.map((r) => r.id);
+    // R3 · reserva próxima o retrasada asignada a cada habitación (tolerancia de llegada).
+    const arrivals = await reservationNoticesService.arrivalsForRooms(branchId, roomIds);
     const openFaults = roomIds.length
       ? await prisma.maintenance.findMany({
           where: { branchId, roomId: { in: roomIds }, status: { in: ['OPEN', 'IN_PROGRESS'] } },
@@ -146,7 +149,7 @@ export const roomsService = {
       };
     };
     return rooms.map((r) => {
-      const m = serializeMap(r);
+      const m = { ...serializeMap(r), reservaProxima: arrivals.get(r.id) ?? null };
       const fp = frigoPending.get(r.id);
       const frigobarReposition = fp ? { reviewId: fp.reviewId, stayId: fp.stayId, pending: fp.pending, count: fp.pending.reduce((a, l) => a + l.qty, 0) } : null;
       const g = faultsByRoom.get(r.id);

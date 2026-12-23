@@ -146,6 +146,10 @@ export const reservasConfigSchema = z
       retraso: z.boolean(),
       pagoPendiente: z.boolean(),
       reprogramacion: z.boolean(),
+      // R3 · tiempos de los avisos automáticos.
+      recordatorioHorasAntes: z.coerce.number().min(1).max(168),
+      pagoPendienteHorasAntes: z.coerce.number().min(1).max(336),
+      retrasoAvisoMin: z.coerce.number().int().min(0).max(720),
     }),
     documentos: z.object({
       mostrarLogo: z.boolean(),
@@ -183,7 +187,7 @@ export const DEFAULT_RESERVAS_CONFIG: ReservasConfigDto = {
   cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
   devoluciones: { permitirTotal: true, permitirParcial: true, permitirSinDevolucion: true, permitirReprogramacion: true, reprogramacionRequiereAceptacion: true },
   contacto: { whatsappTentativa: true, whatsappAbonoInsuficiente: true, whatsappPagoParcial: true, whatsappPagoTotal: false },
-  notificaciones: { confirmacion: true, cancelacion: true, recordatorio: true, retraso: true, pagoPendiente: true, reprogramacion: true },
+  notificaciones: { confirmacion: true, cancelacion: true, recordatorio: true, retraso: true, pagoPendiente: true, reprogramacion: true, recordatorioHorasAntes: 24, pagoPendienteHorasAntes: 48, retrasoAvisoMin: 30 },
   documentos: { mostrarLogo: true, formatoDefecto: 'A4', textoLegal: '', pie: '' },
   promociones: [],
   politicas: [],

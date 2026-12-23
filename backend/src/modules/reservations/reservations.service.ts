@@ -6,6 +6,7 @@ import { requireActiveBranch } from '../../shared/scope';
 import { prisma } from '../../config/prisma';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { cashRepository } from '../cash/cash.repository';
+import { reservationNoticesService } from './reservation-notices.service';
 import { reservationsRepository, type ReservationFull, type ReservationListRow, type RichReservationInput } from './reservations.repository';
 import { availabilityService } from './availability.service';
 import { holdKindOf } from './reservation-holds';
@@ -163,6 +164,7 @@ function serialize(r: ReservationFull, ctx: SerializeCtx = {}) {
       noShow: r.noShowTerms,
       aceptacion: r.acceptance,
     },
+    toleranciaMin: r.toleranceMin ?? null,
     notaInterna: r.internalNote ?? r.notes,
     observacionCliente: r.clientNote,
     createdAt: r.createdAt.toISOString(),
@@ -326,6 +328,8 @@ async function buildInput(
     parkingPrice: dto.cochera?.precio ?? null,
     parkingPlates: dto.cochera?.placas?.length ? dto.cochera.placas.join(', ') : null,
     internalNote: dto.notaInterna ?? null,
+    // R3 · tolerancia acordada solo si Políticas lo permite; si no, rige la de Políticas.
+    toleranceMin: cfg.tolerancia.acordarPorReserva && dto.toleranciaMin != null ? dto.toleranciaMin : null,
     clientNote: dto.observacionCliente ?? null,
     createdByUserId: scope.userId,
   };
@@ -461,16 +465,17 @@ export const reservationsService = {
 
   async getById(scope: RequestScope, id: string) {
     const r = await this.getEntity(scope, id);
-    const [cfg, applied, gestiones, reprogramaciones] = await Promise.all([
-      reservationsConfigService.getForBranch(r.branchId),
+    const cfg = await reservationsConfigService.getForBranch(r.branchId);
+    const [applied, gestiones, reprogramaciones, avisos] = await Promise.all([
       reservationsRepository.appliedPrepaid(id),
       reservationSettlementService.history(r.branchId, id),
       reservationRescheduleRepository.history(id),
+      reservationNoticesService.forReservation(id, r.branchId, cfg),
     ]);
     // R2-A · recibido (verificado) y gestionado (retenido + devuelto) para no confundir con «pagado».
     const recibido = r2(r.payments.filter((p) => p.verification === 'VERIFICADO').reduce((a, p) => a + Number(p.amount), 0));
     const gestionado = r2(gestiones.reduce((a, g) => a + g.gestionado, 0));
-    return { ...serialize(r, { cfg, prepagoAplicado: applied }), recibido, gestionado, gestiones, reprogramaciones };
+    return { ...serialize(r, { cfg, prepagoAplicado: applied }), recibido, gestionado, gestiones, reprogramaciones, avisos };
   },
 
   /**

@@ -38,6 +38,8 @@ import {
   type ReservaDocumento,
   porVerificarPorDefecto,
   type ReservasConfigData,
+  type AvisoTipo,
+  type ReservationNotifyResult,
 } from './reservas.model';
 import type { DocHotel } from './reservas-documento.component';
 
@@ -262,6 +264,42 @@ export class ReservasDetalleComponent implements OnInit {
   /** R2-A · ¿alguna devolución de la reserva sigue pendiente? */
   hasDevolucionPendiente(r: Reserva): boolean {
     return (r.gestiones ?? []).some((g) => g.devoluciones.some((d) => d.estado === 'PENDIENTE'));
+  }
+
+  // ── R3 · llegada y avisos ──
+  readonly avisoEnviando = signal<AvisoTipo | null>(null);
+  /** Sin WhatsApp conectado: enlace wa.me listo para abrir (lo abre recepción con un clic). */
+  readonly avisoLink = signal<{ tipo: AvisoTipo; link: string } | null>(null);
+  readonly LLEGADA_LABEL: Record<string, string> = { PROXIMA: 'Llegada próxima', EN_TOLERANCIA: 'Retrasada · en tolerancia', TOLERANCIA_AGOTADA: 'Tolerancia agotada' };
+
+  enviarAviso(tipo: AvisoTipo): void {
+    const r = this.reserva();
+    if (!r) return;
+    this.avisoEnviando.set(tipo);
+    this.avisoLink.set(null);
+    this.ops.reservationNotify(r.id, { evento: tipo, modo: 'AUTO' }).subscribe({
+      next: (res) => {
+        this.avisoEnviando.set(null);
+        const n: ReservationNotifyResult | null = res.data ?? null;
+        if (!n) return;
+        if (n.estado === 'ENLACE' && n.waLink) { this.avisoLink.set({ tipo, link: n.waLink }); return; }
+        const sev = n.estado === 'ENVIADO' ? 'success' : n.estado === 'EN_COLA' ? 'info' : 'warn';
+        const txt = n.estado === 'ENVIADO' ? 'Aviso enviado por WhatsApp.' : n.estado === 'EN_COLA' ? 'Aviso en cola de reintento.' : (n.detalle ?? 'No se pudo enviar el aviso.');
+        this.messages.add({ severity: sev, summary: 'Aviso al cliente', detail: txt });
+        if (n.estado === 'FALLIDO' && n.waLink) this.avisoLink.set({ tipo, link: n.waLink });
+        this.refresh();
+      },
+      error: (e: HttpErrorResponse) => { this.avisoEnviando.set(null); this.messages.add({ severity: 'error', summary: 'Aviso al cliente', detail: e.error?.error?.message ?? 'No se pudo preparar el aviso.' }); },
+    });
+  }
+
+  abrirAvisoLink(): void {
+    const r = this.reserva();
+    const l = this.avisoLink();
+    if (!r || !l) return;
+    window.open(l.link, '_blank', 'noopener');
+    this.avisoLink.set(null);
+    this.ops.reservationNotify(r.id, { evento: l.tipo, modo: 'ENLACE_ABIERTO' }).subscribe({ next: () => this.refresh(), error: () => this.refresh() });
   }
 
   // ── Pago ──

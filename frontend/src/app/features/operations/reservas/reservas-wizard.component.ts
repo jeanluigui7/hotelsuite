@@ -181,6 +181,8 @@ export class ReservasWizardComponent implements OnInit {
     aceptacion: 'PENDIENTE' as 'PENDIENTE' | 'REGISTRADA',
   };
   notaInterna = '';
+  /** R3 · tolerancia de llegada acordada con el cliente (vacío = la de Políticas). */
+  toleranciaMin: number | null = null;
   observacionCliente = '';
 
   // Modales
@@ -902,6 +904,7 @@ export class ReservasWizardComponent implements OnInit {
     };
     this.programados = r.pagosProgramados.map((p) => ({ id: p.id, vence: p.vence ? this.toLocal(new Date(p.vence)) : '', modo: p.modo, valor: p.valor, base: p.base }));
     this.notaInterna = r.notaInterna ?? '';
+    this.toleranciaMin = r.toleranciaMin ?? null;
     this.observacionCliente = r.observacionCliente ?? '';
   }
 
@@ -985,6 +988,7 @@ export class ReservasWizardComponent implements OnInit {
       },
       notaInterna: this.notaInterna || null,
       observacionCliente: this.observacionCliente || null,
+      toleranciaMin: this.toleranciaMin != null && String(this.toleranciaMin) !== '' ? Number(this.toleranciaMin) : null,
     };
   }
 

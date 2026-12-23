@@ -240,6 +240,17 @@ export interface GestionResultado {
   notificar: boolean;
 }
 
+// ── R3 · llegada y avisos al cliente ──
+export type AvisoTipo = 'RECORDATORIO' | 'PAGO_PENDIENTE' | 'RETRASO';
+export type LlegadaEstado = 'PROXIMA' | 'EN_TOLERANCIA' | 'TOLERANCIA_AGOTADA';
+export interface ReservaAvisos {
+  tolerancia: { minutos: number; origen: 'RESERVA' | 'POLITICAS' };
+  llegada: { estado: LlegadaEstado; minutosRetraso: number; limiteAt: string } | null;
+  automatico: boolean;
+  pendientes: { tipo: AvisoTipo; label: string }[];
+  enviados: { id: string; tipo: AvisoTipo; label: string; estado: string; estadoLabel: string; via: string | null; automatico: boolean; detalle: string | null; vigente: boolean; fecha: string }[];
+}
+
 // ── R2-B · reprogramación ──
 export interface ReprogramacionPropuesta {
   entradaAntes: string;
@@ -424,6 +435,9 @@ export interface Reserva {
   gestiones?: GestionRegistrada[];
   /** R2-B · historial de reprogramaciones. */
   reprogramaciones?: ReprogramacionRegistrada[];
+  /** R3 · tolerancia de llegada acordada (null = la de Políticas) y bloque «Llegada y avisos». */
+  toleranciaMin?: number | null;
+  avisos?: ReservaAvisos | null;
   notaInterna?: string | null;
   observacionCliente?: string | null;
   createdAt: string;
@@ -516,6 +530,7 @@ export interface ReservaApiInput {
   };
   notaInterna?: string | null;
   observacionCliente?: string | null;
+  toleranciaMin?: number | null;
 }
 
 // ── Disponibilidad (ETAPA 2 · 2B) ──
@@ -567,7 +582,7 @@ export interface ReservasConfigData {
   verificacion: Record<'CASH' | 'YAPE' | 'CARD' | 'TRANSFER' | 'PLIN' | 'OTHER', boolean>;
   conflictos: { tentativaReasignar: boolean; tentativaSinNumero: boolean; tentativaCancelar: boolean; abonoReasignar: boolean; avisarWhatsapp: boolean };
   contacto: { whatsappTentativa: boolean; whatsappAbonoInsuficiente: boolean; whatsappPagoParcial: boolean; whatsappPagoTotal: boolean };
-  notificaciones: { confirmacion: boolean; cancelacion: boolean; recordatorio: boolean; retraso: boolean; pagoPendiente: boolean; reprogramacion: boolean };
+  notificaciones: { confirmacion: boolean; cancelacion: boolean; recordatorio: boolean; retraso: boolean; pagoPendiente: boolean; reprogramacion: boolean; recordatorioHorasAntes: number; pagoPendienteHorasAntes: number; retrasoAvisoMin: number };
   documentos: { mostrarLogo: boolean; formatoDefecto: 'A4' | 'TICKET'; textoLegal: string; pie: string };
   promociones: { id: string; nombre: string; tipo: 'FIJO' | 'PORCENTAJE' | 'TIEMPO'; valor: number; desde: string; hasta: string; tarifas: string; condicionPago: string; compatible: boolean }[];
   politicas: { id: string; nombre: string; version: string; ambito: 'RESERVA' | 'ESTADIA'; vigenciaDesde: string; vigenciaHasta: string; textoCliente: string; reglas: string }[];

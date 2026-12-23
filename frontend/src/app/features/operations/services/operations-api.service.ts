@@ -78,7 +78,7 @@ export class OperationsApiService {
     return this.http.post<ApiResponse<ReservaLike>>(`${this.api}/reservations/${id}/rooms/${unitId}/assign`, { roomId });
   }
   /** R1-B3 · aviso al cliente tras resolver un conflicto (Evolution si está conectado; si no, enlace wa.me). */
-  reservationNotify(id: string, body: { evento: 'REASIGNADA' | 'SIN_NUMERO' | 'CANCELADA' | 'REPROGRAMADA' | 'REPROGRAMADA_SIN_FECHA' | GestionTipo; unitId?: string; settlementId?: string; rescheduleId?: string; modo?: 'AUTO' | 'ENLACE_ABIERTO' }): Observable<ApiResponse<ReservationNotifyResult>> {
+  reservationNotify(id: string, body: { evento: 'REASIGNADA' | 'SIN_NUMERO' | 'CANCELADA' | 'REPROGRAMADA' | 'REPROGRAMADA_SIN_FECHA' | 'RECORDATORIO' | 'PAGO_PENDIENTE' | 'RETRASO' | GestionTipo; unitId?: string; settlementId?: string; rescheduleId?: string; modo?: 'AUTO' | 'ENLACE_ABIERTO' }): Observable<ApiResponse<ReservationNotifyResult>> {
     return this.http.post<ApiResponse<ReservationNotifyResult>>(`${this.api}/reservations/${id}/notify`, body);
   }
   reservationsConfig(): Observable<ApiResponse<ReservasConfigData>> {

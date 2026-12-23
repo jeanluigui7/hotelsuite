@@ -260,6 +260,9 @@
           <div class="grid">
             <div class="fld"><label>Nota interna (no se muestra al cliente)</label><input pInputText [(ngModel)]="notaInterna" /></div>
             <div class="fld"><label>Observación visible para el cliente</label><input pInputText [(ngModel)]="observacionCliente" /></div>
+            @if (cfg()?.tolerancia?.acordarPorReserva) {
+              <div class="fld"><label>Tolerancia de llegada acordada (min)</label><input pInputText type="number" min="0" max="720" [(ngModel)]="toleranciaMin" [placeholder]="'Políticas: ' + (cfg()?.tolerancia?.porDefectoMin ?? 0) + ' min'" /></div>
+            }
           </div>
         </div>
       }

@@ -8,6 +8,9 @@ import { waMessagingService } from '../whatsapp/wa-messaging.service';
 import type { NotifyReservationDto } from './reservations.schema';
 import { reservationSettlementRepository } from './reservation-settlement.repository';
 import { reservationRescheduleRepository } from './reservation-reschedule.repository';
+import { reservationNoticesRepository } from './reservation-notices.repository';
+import { dueKeyOf, toleranceOf, type NoticeKind } from './reservation-notices';
+import { reservationsConfigService } from '../reservations-config/reservations-config.service';
 
 /**
  * R1-B3 · Aviso al cliente después de resolver un conflicto de alquiler con su reserva
@@ -84,10 +87,34 @@ function buildText(
   return `${saludo}, le escribimos de ${r.hotel}. ${quien}${que}${dinero}${cierre}`;
 }
 
+const hourFmt = (d: Date): string => d.toLocaleString('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** R3 · datos para los avisos de llegada / pago / retraso. */
+export interface NoticeTextData { who: string | null; code: string | null; entrada: Date; hotel: string; saldo: number; faltaMinimo: number; toleranceMin: number }
+
+/** R3 · texto del aviso al cliente (lo usan el envío automático y el manual). */
+export function noticeText(kind: NoticeKind, d: NoticeTextData): string {
+  const saludo = d.who ? `Hola ${d.who.split(' ')[0]}` : 'Hola';
+  const ref = `su reserva ${d.code ?? ''} del ${fmt(d.entrada)}`.replace('  ', ' ');
+  if (kind === 'RECORDATORIO') {
+    const saldo = d.saldo > 0.009 ? ` Tiene un saldo pendiente de S/ ${d.saldo.toFixed(2)}, que puede cancelar a su llegada.` : '';
+    return `${saludo}, le escribimos de ${d.hotel}. Le recordamos ${ref}.${saldo} ¡Lo esperamos! Si necesita cambiar la fecha u hora, avísenos por este medio.`;
+  }
+  if (kind === 'PAGO_PENDIENTE') {
+    const falta = d.faltaMinimo > 0.009 ? ` Para confirmarla falta un adelanto de S/ ${d.faltaMinimo.toFixed(2)}.` : ' Para confirmarla falta registrar el adelanto.';
+    return `${saludo}, le escribimos de ${d.hotel}. ${ref.charAt(0).toUpperCase() + ref.slice(1)} aún no está confirmada.${falta} Si ya realizó el pago, por favor envíenos el comprobante por este medio.`;
+  }
+  const limite = d.toleranceMin > 0 ? ` Mantendremos su reserva hasta las ${hourFmt(new Date(d.entrada.getTime() + d.toleranceMin * 60_000))}.` : '';
+  return `${saludo}, le escribimos de ${d.hotel}. Lo esperábamos a las ${hourFmt(d.entrada)} por ${ref} y aún no registramos su llegada. ¿Sigue en camino?${limite} Por favor confírmenos por este medio.`;
+}
+
+const NOTICE_EVENTS = new Set<string>(['RECORDATORIO', 'PAGO_PENDIENTE', 'RETRASO']);
+
 const EVENT_LABEL: Record<NotifyReservationDto['evento'], string> = {
   REASIGNADA: 'reasignación', SIN_NUMERO: 'reserva sin número', CANCELADA: 'cancelación',
   CANCELACION_CLIENTE: 'cancelación', CANCELACION_HOSPEDAJE: 'cancelación del hospedaje', NO_SHOW: 'No show', TENTATIVA_VENCIDA: 'tentativa vencida',
   REPROGRAMADA: 'reprogramación', REPROGRAMADA_SIN_FECHA: 'reprogramación sin fecha',
+  RECORDATORIO: 'recordatorio de llegada', PAGO_PENDIENTE: 'pago pendiente', RETRASO: 'retraso',
 };
 
 export const reservationNotifyService = {
@@ -119,7 +146,25 @@ export const reservationNotifyService = {
       }
     }
     // Sin fecha: la referencia es la fecha original (la reserva ya quedó cerrada con esa fecha).
-    const texto = buildText(dto.evento, { code: r.code, who, from: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel' }, unit, sInfo, rInfo);
+    const isNotice = NOTICE_EVENTS.has(dto.evento);
+    let texto: string;
+    if (isNotice) {
+      const c = await reservationNoticesRepository.findCandidate(id);
+      const cfg = await reservationsConfigService.getForBranch(branchId);
+      const paid = Number(c?.paid ?? 0);
+      texto = noticeText(dto.evento as NoticeKind, {
+        who, code: r.code, entrada: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel',
+        saldo: Number(c?.balance ?? 0), faltaMinimo: Math.max(0, Number(c?.advanceRequired ?? 0) - paid), toleranceMin: toleranceOf({ toleranceMin: c?.toleranceMin ?? null }, cfg).min,
+      });
+    } else {
+      texto = buildText(dto.evento, { code: r.code, who, from: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel' }, unit, sInfo, rInfo);
+    }
+    // R3 · el aviso queda registrado (evita que el envío automático lo repita).
+    // (Prisma no ejecuta la consulta hasta que se espera: siempre con await.)
+    const recordNotice = async (status: string, via: string, messageId?: string | null, detail?: string | null): Promise<void> => {
+      if (!isNotice) return;
+      await reservationNoticesRepository.upsertManual({ reservationId: id, kind: dto.evento, dueKey: dueKeyOf(r.expectedCheckInAt) }, { branchId, status, via, messageId, detail, userId: scope.userId });
+    };
     const ref = `Reserva ${r.code ?? id.slice(0, 6)}`;
     const to = normalizePhone(r.contactPhone || r.phone || '');
     const log = (detail: string, meta: Record<string, unknown>): void => {
@@ -128,6 +173,7 @@ export const reservationNotifyService = {
 
     if (!to) {
       log(`Aviso de ${EVENT_LABEL[dto.evento]} no enviado: la reserva no tiene WhatsApp válido`, { estado: 'SIN_TELEFONO' });
+      await recordNotice('SIN_TELEFONO', 'WA_ME');
       return { estado: 'SIN_TELEFONO', via: null, detalle: 'La reserva no tiene un número de WhatsApp válido.', texto, waLink: null };
     }
     const waLink = `https://wa.me/${to}?text=${encodeURIComponent(texto)}`;
@@ -136,6 +182,7 @@ export const reservationNotifyService = {
     // El navegador confirma que abrió el enlace wa.me (solo se registra la intención).
     if (dto.modo === 'ENLACE_ABIERTO') {
       log(`Aviso de ${EVENT_LABEL[dto.evento]} por WhatsApp a ${masked} (enlace abierto; entrega no confirmada)`, { via: 'WA_ME', estado: 'ENLACE_ABIERTO' });
+      await recordNotice('ENLACE_ABIERTO', 'WA_ME');
       return { estado: 'REGISTRADO', via: 'WA_ME', detalle: null, texto, waLink: null };
     }
 
@@ -161,6 +208,7 @@ export const reservationNotifyService = {
         : `Aviso de ${EVENT_LABEL[dto.evento]} por WhatsApp a ${masked}: ${estado === 'FALLIDO' ? 'falló' : 'en cola de reintento'}${detalle ? ` · ${detalle}` : ''}`,
       { via: 'EVOLUTION', estado, messageId: msg.id },
     );
+    await recordNotice(estado, 'EVOLUTION', msg.id, detalle);
     return { estado, via: 'EVOLUTION', detalle, texto, waLink: estado === 'ENVIADO' ? null : waLink };
   },
 };

@@ -129,6 +129,30 @@
             <p class="muted small"><i class="pi pi-info-circle"></i> @if ((r.porVerificar ?? 0) > 0) { S/ {{ r.porVerificar | number: '1.2-2' }} por verificar no cuentan para el adelanto. } Gestiónalos en <a [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }">Reservas › Conciliaciones y devoluciones</a>.</p>
           }
         </div>
+        @if (r.avisos; as av) {
+          @if (av.llegada || av.pendientes.length || av.enviados.length) {
+            <div class="box">
+              <h4>Llegada y avisos al cliente</h4>
+              <div class="line"><span>Tolerancia de llegada{{ av.tolerancia.origen === 'RESERVA' ? ' (acordada)' : ' (Políticas)' }}</span><b>{{ av.tolerancia.minutos ? av.tolerancia.minutos + ' min' : 'Sin tolerancia' }}</b></div>
+              @if (av.llegada; as ll) {
+                <div class="line"><span>{{ LLEGADA_LABEL[ll.estado] }}@if (ll.minutosRetraso > 0) { · {{ ll.minutosRetraso }} min de retraso }</span>
+                  @if (ll.estado === 'TOLERANCIA_AGOTADA') { <span class="pend-chip">DECIDIR: NO SHOW O ESPERAR</span> } @else if (av.tolerancia.minutos) { <span class="muted small">hasta {{ ll.limiteAt | date: 'HH:mm' }}</span> }</div>
+              }
+              @for (p of av.pendientes; track p.tipo) {
+                <div class="line"><span><i class="pi pi-bell"></i> {{ p.label }} <span class="pend-chip">POR ENVIAR</span></span>
+                  <p-button [label]="av.automatico ? 'Enviar ahora' : 'Preparar WhatsApp'" icon="pi pi-whatsapp" size="small" [text]="true" [loading]="avisoEnviando() === p.tipo" (onClick)="enviarAviso(p.tipo)" /></div>
+              }
+              @if (avisoLink(); as l) {
+                <p class="muted small"><i class="pi pi-info-circle"></i> WhatsApp no está conectado en el sistema: abre el mensaje armado y envíalo desde tu WhatsApp.</p>
+                <p-button label="Abrir WhatsApp con el mensaje" icon="pi pi-whatsapp" severity="success" [outlined]="true" size="small" (onClick)="abrirAvisoLink()" />
+              }
+              @for (x of av.enviados; track x.id) {
+                <div class="line" [class.muted]="!x.vigente"><span>{{ x.label }} · {{ x.fecha | date: 'dd/MM HH:mm' }}{{ x.automatico ? ' · automático' : '' }}@if (!x.vigente) { · fecha anterior }</span><span class="small">{{ x.estadoLabel }}</span></div>
+              }
+              @if (!av.automatico && av.pendientes.length) { <p class="muted small">Los avisos se envían solos cuando WhatsApp está conectado (WhatsApp › Instancias).</p> }
+            </div>
+          }
+        }
         @if (r.reprogramaciones?.length) {
           <div class="box">
             <h4>Reprogramaciones</h4>

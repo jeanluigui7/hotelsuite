@@ -63,7 +63,7 @@ function defaultConfig(): ReservasConfig {
     cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
     devoluciones: { permitirTotal: true, permitirParcial: true, permitirSinDevolucion: true, permitirReprogramacion: true, reprogramacionRequiereAceptacion: true },
     contacto: { whatsappTentativa: true, whatsappAbonoInsuficiente: true, whatsappPagoParcial: true, whatsappPagoTotal: false },
-    notificaciones: { confirmacion: true, cancelacion: true, recordatorio: true, retraso: true, pagoPendiente: true, reprogramacion: true },
+    notificaciones: { confirmacion: true, cancelacion: true, recordatorio: true, retraso: true, pagoPendiente: true, reprogramacion: true, recordatorioHorasAntes: 24, pagoPendienteHorasAntes: 48, retrasoAvisoMin: 30 },
     documentos: { mostrarLogo: true, formatoDefecto: 'A4', textoLegal: '', pie: '' },
     promociones: [],
     politicas: [],

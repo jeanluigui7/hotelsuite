@@ -196,6 +196,7 @@ interface FaultLineUI {
               } @else if (r.activeStay.renewalCleaningStatus === 'EN_CURSO') {
                 <div class="oc-cleaninfo cur"><i class="pi pi-spin pi-spinner"></i> Limpieza de renovación en curso…</div>
               }
+              @if (r.reservaProxima; as rp) { <ng-container *ngTemplateOutlet="resvChip; context: { rp: rp }"></ng-container> }
               <div class="oc-foot">
                 <button class="cta out" (click)="confirmCheckout(r)"><i class="pi pi-sign-out"></i> Pre Checkout</button>
                 @if (isAdminProfile()) { <button class="cta out ghost2" (click)="openEdit(r)"><i class="pi pi-pencil"></i> Editar</button> }
@@ -216,6 +217,7 @@ interface FaultLineUI {
               </div>
               <div class="rc-line"></div>
               <div class="rc-body"><i [class]="st(r).icon"></i><div class="caption">{{ st(r).caption }}</div></div>
+              @if (r.reservaProxima; as rp) { <ng-container *ngTemplateOutlet="resvChip; context: { rp: rp }"></ng-container> }
               @if (r.frigobarReposition?.pending?.length) {
                 <div class="frc">
                   <div class="frc-h"><i class="pi pi-exclamation-triangle"></i><div><b>REPOSICIÓN PENDIENTE</b><small>FRIGOBAR INCOMPLETO</small></div></div>
@@ -267,6 +269,17 @@ interface FaultLineUI {
       @if (actionsRoomId()) { <div class="cc-backdrop" (click)="actionsRoomId.set(null)"></div> }
       }
     </section>
+
+    <!-- R3 · reserva próxima o retrasada asignada a la habitación (tolerancia de llegada). -->
+    <ng-template #resvChip let-rp="rp">
+      <button type="button" class="rsv" [class.tol]="rp.estado === 'EN_TOLERANCIA'" [class.out]="rp.estado === 'TOLERANCIA_AGOTADA'" (click)="goReserva(rp.reservationId); $event.stopPropagation()" [attr.aria-label]="'Ver reserva ' + rp.codigo">
+        <span class="rsv-h"><i class="pi" [class.pi-calendar]="rp.estado === 'PROXIMA'" [class.pi-clock]="rp.estado === 'EN_TOLERANCIA'" [class.pi-exclamation-triangle]="rp.estado === 'TOLERANCIA_AGOTADA'"></i>
+          <b>{{ rp.estado === 'PROXIMA' ? 'RESERVA ' + (rp.entradaAt | date: 'HH:mm') : rp.estado === 'EN_TOLERANCIA' ? 'RETRASO ' + rp.minutosRetraso + ' MIN' : 'TOLERANCIA AGOTADA' }}</b></span>
+        <small>{{ rp.codigo }} · {{ rp.cliente }}@if (rp.estadoReserva === 'TENTATIVA') { · tentativa }</small>
+        @if (rp.estado === 'EN_TOLERANCIA') { <small>Tolerancia hasta {{ rp.limiteAt | date: 'HH:mm' }}</small> }
+        @if (rp.estado === 'TOLERANCIA_AGOTADA') { <small>{{ rp.minutosRetraso }} min tarde · decide No show o seguir esperando</small> }
+      </button>
+    </ng-template>
 
     <!-- Menú reutilizable "Acciones de habitación": mismo contenido en vista normal, real y compacta. -->
     <ng-template #roomActions let-r="r">
@@ -943,6 +956,12 @@ interface FaultLineUI {
       .frc-msg, .frc-ok { margin-top: 0.4rem; font-size: 0.76rem; display: flex; align-items: center; gap: 0.35rem; } .frc-msg { font-style: italic; color: #fde68a; } .frc-ok { color: #bbf7d0; }
       .frc-btn { margin-top: 0.55rem; width: 100%; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22); color: #fff; border-radius: 9px; padding: 0.55rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; }
       /* Banner de falla en la card */
+      .rsv { display: flex; flex-direction: column; gap: 0.15rem; width: 100%; margin: 0.5rem 0; padding: 0.5rem 0.7rem; border-radius: 10px; border: 1px solid rgba(255,255,255,0.35); background: rgba(14,116,144,0.55); color: #fff; text-align: left; cursor: pointer; font: inherit; }
+      .rsv small { font-size: 0.72rem; opacity: 0.92; }
+      .rsv-h { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; letter-spacing: 0.03em; }
+      .rsv.tol { background: rgba(180,83,9,0.7); }
+      .rsv.out { background: rgba(185,28,28,0.78); }
+      .rsv:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
       .flc { margin: 0.6rem 0; background: rgba(0,0,0,0.28); border: 1px solid rgba(255,255,255,0.18); border-radius: 12px; padding: 0.7rem 0.8rem; color: #fff; text-align: left; }
       .flc.crit { background: rgba(127,15,15,0.55); border-color: rgba(248,113,113,0.7); }
       .flc-h { display: flex; align-items: center; gap: 0.55rem; }
@@ -1225,6 +1244,8 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   readonly waUnread = inject(WaUnreadService);
   private readonly toast = inject(MessageService);
   private readonly router = inject(Router);
+  /** R3 · abre el detalle de la reserva (No show, avisos, check-in). */
+  goReserva(id: string): void { void this.router.navigate(['/operations/reservas', id]); }
   private readonly route = inject(ActivatedRoute);
   private readonly printing = inject(PrintingService);
   private readonly auth = inject(AuthService);

@@ -1081,6 +1081,7 @@ model Reservation {
   parkingStatus      String    @default("SOLICITADA") // SOLICITADA | CONFIRMADA
   parkingPrice       Decimal?  @db.Decimal(10, 2)
   parkingPlates      String? // CSV simple
+  toleranceMin       Int? // R3 · tolerancia de llegada acordada (null = la de Políticas)
   // Notas
   internalNote       String?
   clientNote         String?
@@ -1137,6 +1138,27 @@ model ReservationSettlement {
 
   @@index([reservationId])
   @@index([branchId])
+}
+
+/// R3 · Avisos al cliente sobre su reserva (recordatorio, pago pendiente, retraso). Una fila por
+/// reserva + tipo + fecha de entrada (dueKey): evita duplicados entre el envío automático y el manual.
+model ReservationNotice {
+  id              String   @id @default(uuid())
+  reservationId   String
+  branchId        String
+  kind            String // RECORDATORIO | PAGO_PENDIENTE | RETRASO
+  dueKey          String // ISO de la entrada vigente (reprogramar genera avisos nuevos)
+  status          String // ENVIADO | EN_COLA | FALLIDO | ENLACE_ABIERTO | SIN_TELEFONO
+  via             String? // EVOLUTION | WA_ME
+  auto            Boolean  @default(false)
+  messageId       String?
+  detail          String?  @db.NVarChar(500)
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([reservationId, kind, dueKey])
+  @@index([branchId, createdAt])
 }
 
 /// R2-B · Historial de reprogramaciones de una reserva (con nueva fecha o sin fecha → saldo a favor).

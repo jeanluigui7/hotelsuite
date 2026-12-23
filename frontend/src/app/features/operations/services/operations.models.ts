@@ -102,6 +102,8 @@ export interface RoomMapItem {
   // Resumen de fallas abiertas para el banner de la card.
   faults?: { open: number; critical: number; intermedia: number; leve: number; topSeverity: 'LEVE' | 'INTERMEDIA' | 'CRITICA' | null; label: string | null } | null;
   activeStay: ActiveStay | null;
+  /** R3 · reserva próxima o retrasada asignada a la habitación (tolerancia de llegada). */
+  reservaProxima?: { reservationId: string; codigo: string; cliente: string; entradaAt: string; toleranciaMin: number; estado: 'PROXIMA' | 'EN_TOLERANCIA' | 'TOLERANCIA_AGOTADA'; minutosRetraso: number; limiteAt: string; estadoReserva: string; saldo: number } | null;
 }
 
 export interface Room {
