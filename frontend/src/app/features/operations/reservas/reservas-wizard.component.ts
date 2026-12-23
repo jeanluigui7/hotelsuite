@@ -190,6 +190,9 @@ export class ReservasWizardComponent implements OnInit {
   huespedRoomUid: string | null = null;
   huespedForm: WHuesped = this.emptyHuesped();
   pagoDialog = false;
+  /** Políticas de reservas de la sucursal (adelanto mínimo/óptimo, contacto).
+   *  Debe declararse ANTES de pagoForm: emptyPago() la lee al inicializar los campos. */
+  readonly cfg = signal<ReservasConfigData | null>(null);
   pagoForm: WPago = this.emptyPago();
   progDialog = false;
   progForm: WProg = this.emptyProg();
@@ -200,8 +203,6 @@ export class ReservasWizardComponent implements OnInit {
   readonly payMethods = PAYMENT_METHOD_OPTIONS;
   readonly methodLabel = paymentMethodLabel;
   readonly pagoMeta = PAGO_ESTADO_META;
-  /** Políticas de reservas de la sucursal (adelanto mínimo/óptimo, contacto). */
-  readonly cfg = signal<ReservasConfigData | null>(null);
   /** Pagos ya registrados (modo edición): solo lectura, se gestionan desde el detalle. */
   pagosExistentes: ReservaPago[] = [];
   pagoModo: PagoModo = 'OPTIMO';
