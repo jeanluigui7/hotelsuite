@@ -2849,3 +2849,49 @@ model PrintJob {
   @@index([branchId])
   @@index([status])
 }
+
+/// Impresión centralizada · Puente de impresión (agente local, p. ej. la PC de recepción) que
+/// toma los trabajos de la cola del servidor y los imprime en las impresoras de la red del hotel.
+/// Se autentica con un token propio (solo se guarda su hash).
+model PrintAgent {
+  id             String    @id @default(uuid())
+  branchId       String
+  name           String
+  tokenHash      String    @unique @db.NVarChar(100)
+  active         Boolean   @default(true)
+  defaultPrinter String?
+  printers       String?   @db.NVarChar(Max) // JSON reportado por el agente (nombre, puerto, estado)
+  version        String?
+  hostname       String?
+  lastSeenAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([branchId])
+}
+
+/// Impresión centralizada · Trabajo de impresión en cola. El servidor lo crea (evento o pedido de
+/// cualquier dispositivo); el puente lo reclama, imprime y confirma. idempotencyKey evita duplicados.
+model PrintQueueJob {
+  id              String    @id @default(uuid())
+  branchId        String
+  agentId         String? // destino fijo; null = cualquier puente activo de la sucursal
+  printer         String? // null = impresora predeterminada del puente
+  kind            String // TEST | ... (tipo de documento)
+  title           String?
+  format          String // ESCPOS (bytes crudos en base64)
+  payload         String    @db.NVarChar(Max)
+  status          String // PENDING | SENT | PRINTED | FAILED | CANCELLED
+  attempts        Int       @default(0)
+  idempotencyKey  String    @unique @db.NVarChar(200)
+  error           String?   @db.NVarChar(500)
+  source          String? // módulo que lo originó
+  createdByUserId String?
+  claimedAt       DateTime?
+  printedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([branchId, status, createdAt])
+  @@index([agentId, status])
+}

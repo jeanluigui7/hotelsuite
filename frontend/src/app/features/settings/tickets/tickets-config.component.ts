@@ -14,6 +14,7 @@ import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
 import { AuthService } from '../../../core/auth/auth.service';
 import { PrintingService } from '../../../core/printing/printing.service';
+import { PrintBridgePanelComponent } from './print-bridge-panel.component';
 import { buildComandaTicket, sampleComandaData, SAMPLE_IDENTITY, identityFromBranch, type ComandaKind, type ComandaIdentity } from './comanda-ticket';
 
 type Tab = 'comandas' | 'comprobantes' | 'operaciones' | 'impresion' | 'automatizaciones';
@@ -35,7 +36,7 @@ interface Family { id: Tab; title: string; intro: string; docs: DocDef[]; }
 @Component({
   selector: 'app-tickets-config',
   standalone: true,
-  imports: [FormsModule, RouterLink, ButtonModule, InputTextModule, InputNumberModule, SelectModule, TagModule, DialogModule],
+  imports: [FormsModule, RouterLink, ButtonModule, InputTextModule, InputNumberModule, SelectModule, TagModule, DialogModule, PrintBridgePanelComponent],
   template: `
     <section class="wrap">
       <header class="head">
@@ -89,7 +90,9 @@ interface Family { id: Tab; title: string; intro: string; docs: DocDef[]; }
 
         <!-- IMPRESIÓN -->
         @if (tab() === 'impresion') {
-          <p class="tab-desc">Capa de ejecución: <b>cómo y dónde</b> se imprime, independientemente del documento. Impresión física vía QZ Tray (imprime directo sin el diálogo del navegador). Requiere QZ Tray instalado en la PC de recepción.</p>
+          <p class="tab-desc">Capa de ejecución: <b>cómo y dónde</b> se imprime, independientemente del documento.</p>
+          <app-print-bridge-panel />
+          <p class="tab-desc"><b>Impresión manual desde este equipo (QZ Tray):</b> respaldo mientras el puente se pone en marcha. Requiere QZ Tray instalado en el equipo.</p>
           <div class="panel">
             <div class="qzrow">
               <span>Estado QZ Tray:</span>

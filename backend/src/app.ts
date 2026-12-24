@@ -47,6 +47,7 @@ import { invoicesRouter } from './modules/invoices/invoices.routes';
 import { notesRouter } from './modules/notes/notes.routes';
 import { fiscalRouter } from './modules/fiscal/fiscal.routes';
 import { printingRouter } from './modules/printing/printing.routes';
+import { printAgentRouter, printQueueRouter } from './modules/print-queue/print-queue.routes';
 import { warehousesRouter } from './modules/warehouses/warehouses.routes';
 import { movementsRouter } from './modules/movements/movements.routes';
 import { adjustmentsRouter } from './modules/adjustments/adjustments.routes';
@@ -122,6 +123,8 @@ export function createApp(): Application {
   app.use('/api', biometricsAdmsRouter);
   // Webhook de WhatsApp (Evolution API): firmado por HMAC, sin JWT y fuera del límite global.
   app.use('/api', waWebhookRouter);
+  // Puente de impresión (agente local): token propio, sin JWT; long-poll desde la IP del hotel → sin límite global.
+  app.use('/api', printAgentRouter);
   app.use('/api', globalLimiter);
   app.use('/api/auth/login', authLimiter);
 
@@ -171,6 +174,7 @@ export function createApp(): Application {
   app.use('/api', notesRouter);
   app.use('/api', fiscalRouter);
   app.use('/api', printingRouter);
+  app.use('/api', printQueueRouter);
   app.use('/api', warehousesRouter);
   app.use('/api', inventoryConfigRouter);
   app.use('/api', movementsRouter);

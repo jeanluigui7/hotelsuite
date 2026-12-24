@@ -1,0 +1,4 @@
+# Token del puente y estado local: nunca al repositorio.
+config.json
+data/
+logs/
