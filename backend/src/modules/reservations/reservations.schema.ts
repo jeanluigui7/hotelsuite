@@ -37,6 +37,9 @@ const contactoSchema = z.object({
   documentType: z.string().max(20).optional().nullable(),
   documentNumber: z.string().max(40).optional().nullable(),
   nombre: z.string().max(160).optional().nullable(),
+  // Fase 1 · nombres separados cuando vienen de RENIEC/SUNAT (para registrar al cliente sin duplicar).
+  firstName: z.string().max(160).optional().nullable(),
+  lastName: z.string().max(120).optional().nullable(),
   telefono: z.string().max(30).optional().nullable(),
   telefonoAlt: z.string().max(30).optional().nullable(),
   email: z.string().max(160).optional().nullable(),

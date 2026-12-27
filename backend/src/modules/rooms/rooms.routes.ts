@@ -11,6 +11,7 @@ roomsRouter.use(authenticate(), tenant());
 
 roomsRouter.get('/rooms/map', requirePermission('operations', 'view'), asyncHandler(roomsController.map));
 roomsRouter.get('/rooms', requirePermission('operations', 'view'), asyncHandler(roomsController.list));
+roomsRouter.get('/rooms/:id/attributes', requirePermission('operations', 'view'), asyncHandler(roomsController.attributes));
 roomsRouter.get('/rooms/:id', requirePermission('operations', 'view'), asyncHandler(roomsController.getById));
 // Crear/eliminar habitaciones usa permisos dedicados (el Gerente no los tiene).
 roomsRouter.post('/rooms', requirePermission('rooms', 'create'), asyncHandler(roomsController.create));

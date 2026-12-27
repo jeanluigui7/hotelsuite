@@ -20,6 +20,10 @@ export const roomsController = {
     if (!req.scope) throw new UnauthorizedError();
     res.status(200).json(ok(await roomsService.getEntity(req.scope, req.params.id)));
   },
+  async attributes(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await roomsService.attributes(req.scope, req.params.id)));
+  },
   async create(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
     const dto = createRoomSchema.parse(req.body);

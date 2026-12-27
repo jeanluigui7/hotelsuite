@@ -28,3 +28,9 @@ export type CreateGuestDto = z.infer<typeof createGuestSchema>;
 export type UpdateGuestDto = z.infer<typeof updateGuestSchema>;
 export type BlacklistGuestDto = z.infer<typeof blacklistGuestSchema>;
 export type BlacklistModeDto = z.infer<typeof blacklistModeSchema>;
+
+/** Búsqueda por documento (PMS → RENIEC/SUNAT) para el asistente de reservas. */
+export const documentLookupQuerySchema = z.object({
+  documentType: z.string().trim().min(1).max(20),
+  documentNumber: z.string().trim().min(4).max(40),
+});

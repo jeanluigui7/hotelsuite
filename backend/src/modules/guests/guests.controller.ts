@@ -3,7 +3,7 @@ import { ok } from '../../shared/response';
 import { paginationSchema } from '../../shared/pagination';
 import { UnauthorizedError } from '../../shared/errors';
 import { guestsService } from './guests.service';
-import { createGuestSchema, updateGuestSchema, blacklistGuestSchema, blacklistModeSchema } from './guests.schema';
+import { documentLookupQuerySchema, createGuestSchema, updateGuestSchema, blacklistGuestSchema, blacklistModeSchema } from './guests.schema';
 
 export const guestsController = {
   async list(req: Request, res: Response): Promise<void> {
@@ -46,6 +46,12 @@ export const guestsController = {
     const documentNumber = typeof req.query.documentNumber === 'string' ? req.query.documentNumber.trim() : '';
     if (!documentNumber) { res.status(200).json(ok({ guest: null, debts: { items: [], total: 0 } })); return; }
     res.status(200).json(ok(await guestsService.lookup(req.scope, documentNumber)));
+  },
+
+  async documentLookup(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const q = documentLookupQuerySchema.parse(req.query);
+    res.status(200).json(ok(await guestsService.documentLookup(q.documentType, q.documentNumber)));
   },
 
   async getById(req: Request, res: Response): Promise<void> {

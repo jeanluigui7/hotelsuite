@@ -58,7 +58,27 @@ export const roomsRepository = {
   countStays(roomId: string) {
     return prisma.stay.count({ where: { roomId } });
   },
-  delete(id: string) {
+  async delete(id: string) {
+    // Los ajustes de atributos son NoAction: se limpian antes de borrar la habitación.
+    await prisma.roomAttributeOverride.deleteMany({ where: { roomId: id } });
     return prisma.room.delete({ where: { id } });
+  },
+  /** Atributos del catálogo de la sucursal con esos ids (para validar el guardado). */
+  attributesInBranch(branchId: string, ids: string[]) {
+    if (!ids.length) return Promise.resolve([]);
+    return prisma.roomAttribute.findMany({ where: { branchId, id: { in: ids } }, select: { id: true } });
+  },
+  typeAttributeIds(roomTypeId: string) {
+    return prisma.roomTypeAttribute.findMany({ where: { roomTypeId }, select: { attributeId: true } });
+  },
+  overrides(roomId: string) {
+    return prisma.roomAttributeOverride.findMany({ where: { roomId }, select: { attributeId: true, mode: true } });
+  },
+  /** Reemplaza los ajustes de atributos de UNA habitación (atómico; no toca el tipo ni otras). */
+  replaceOverrides(roomId: string, rows: Array<{ attributeId: string; mode: 'ADD' | 'REMOVE' }>) {
+    return prisma.$transaction([
+      prisma.roomAttributeOverride.deleteMany({ where: { roomId } }),
+      ...(rows.length ? [prisma.roomAttributeOverride.createMany({ data: rows.map((x) => ({ ...x, roomId })) })] : []),
+    ]);
   },
 };

@@ -257,8 +257,9 @@ model RoomAttribute {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  branch    Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  roomTypes RoomTypeAttribute[]
+  branch        Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  roomTypes     RoomTypeAttribute[]
+  roomOverrides RoomAttributeOverride[]
 
   @@index([branchId])
 }
@@ -274,6 +275,24 @@ model RoomTypeAttribute {
 
   @@unique([roomTypeId, attributeId])
   @@index([roomTypeId])
+  @@index([attributeId])
+}
+
+/// Ajuste de atributos de UNA habitación sobre los heredados de su tipo (fuente única = RoomAttribute).
+/// mode ADD = atributo propio de la habitación; REMOVE = desactiva un atributo heredado del tipo.
+/// Atributos efectivos = (tipo − REMOVE) ∪ ADD. No toca el tipo ni otras habitaciones.
+model RoomAttributeOverride {
+  id          String   @id @default(uuid())
+  roomId      String
+  attributeId String
+  mode        String // ADD | REMOVE
+  createdAt   DateTime @default(now())
+
+  room      Room          @relation(fields: [roomId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  attribute RoomAttribute @relation(fields: [attributeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([roomId, attributeId])
+  @@index([roomId])
   @@index([attributeId])
 }
 
@@ -830,15 +849,16 @@ model Room {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  branch            Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  roomType          RoomType                @relation(fields: [roomTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  stays             Stay[]
-  reservations      Reservation[]
-  observations      Observation[]
-  conciergeRequests ConciergeRequest[]
-  inventory         RoomInventory[]
-  invMovements      RoomInventoryMovement[]
-  subWarehouseRooms SubWarehouseRoom[]
+  branch             Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  roomType           RoomType                @relation(fields: [roomTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  stays              Stay[]
+  reservations       Reservation[]
+  observations       Observation[]
+  conciergeRequests  ConciergeRequest[]
+  inventory          RoomInventory[]
+  invMovements       RoomInventoryMovement[]
+  subWarehouseRooms  SubWarehouseRoom[]
+  attributeOverrides RoomAttributeOverride[]
 
   @@unique([branchId, number])
   @@index([branchId])

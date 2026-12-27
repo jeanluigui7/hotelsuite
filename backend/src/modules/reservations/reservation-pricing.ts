@@ -57,7 +57,17 @@ export interface PricedUnit {
  *  - Cada habitación necesita un precio > 0; no se repite una habitación dentro de la reserva.
  * Muta `dto.habitaciones[i].precio` con el total calculado para que el total de la reserva cuadre.
  */
-export async function priceUnits(branchId: string, dto: CreateReservationDto, checkoutHora: string): Promise<PricedUnit[]> {
+export interface PriceUnitsOpts {
+  /**
+   * Tipos ya guardados con ESTA misma modalidad (edición de una reserva existente): no se les exige
+   * tarifa activa para no bloquear la edición de reservas antiguas. Sin opts se exige a todos.
+   */
+  keepTypeIds?: Set<string>;
+  /** Reprogramación: la modalidad y los tipos no cambian; no se revalida la oferta del tipo. */
+  skipTypeOffer?: boolean;
+}
+
+export async function priceUnits(branchId: string, dto: CreateReservationDto, checkoutHora: string, opts: PriceUnitsOpts = {}): Promise<PricedUnit[]> {
   if (dto.salidaAt.getTime() <= dto.entradaAt.getTime()) throw new ValidationError('La salida debe ser posterior a la entrada.');
   const seen = new Set<string>();
   for (const h of dto.habitaciones) {
@@ -73,6 +83,23 @@ export async function priceUnits(branchId: string, dto: CreateReservationDto, ch
   const pernocte = dto.modalidad === 'PERNOCTE';
   const nights = pernocte ? reservationNights(dto.entradaAt, dto.salidaAt, checkoutHora) : null;
   const stayMin = Math.round((dto.salidaAt.getTime() - dto.entradaAt.getTime()) / 60_000);
+
+  // Fase 1 · el tipo debe ofrecer la modalidad: al menos una tarifa ACTIVA de pernocte (o por horas).
+  if (!opts.skipTypeOffer) {
+    const typeIds = [...new Set(dto.habitaciones.map((h) => h.roomTypeId).filter((x): x is string => !!x && !opts.keepTypeIds?.has(x)))];
+    if (typeIds.length) {
+      const active = await prisma.rate.findMany({
+        where: { branchId, roomTypeId: { in: typeIds }, status: 'active' },
+        select: { roomTypeId: true, label: true, pernocta: true },
+      });
+      for (const t of typeIds) {
+        if (!active.some((r) => r.roomTypeId === t && isPernoctaRate(r) === pernocte)) {
+          const name = (await prisma.roomType.findUnique({ where: { id: t }, select: { name: true } }))?.name ?? 'El tipo elegido';
+          throw new ValidationError(`«${name}» no tiene tarifas activas ${pernocte ? 'de pernocte' : 'por horas'}: elige otro tipo de habitación o cambia la modalidad.`);
+        }
+      }
+    }
+  }
 
   return dto.habitaciones.map((h, i) => {
     const n = i + 1;

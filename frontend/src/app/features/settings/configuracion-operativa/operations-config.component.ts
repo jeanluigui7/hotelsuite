@@ -86,10 +86,8 @@ const DEFAULTS: OperationsConfig = {
 
           <article class="card">
             <h3>Reservas</h3>
-            <p class="desc">Define con cuánta anticipación una reserva bloquea la habitación. Una reserva sin hora definida se maneja con las reglas generales del sistema.</p>
-            <label>Margen de bloqueo (minutos)</label>
-            <p-inputNumber [(ngModel)]="cfg.reservaMarginMin" [min]="0" [max]="1440" suffix=" min" [disabled]="!canEdit" styleClass="w" />
-            <p class="hint">Ej.: reserva 18:00 con margen 60 → la habitación queda bloqueada desde las 17:00.</p>
+            <p class="desc">El margen de protección de las reservas y el aviso de reserva próxima ahora se configuran en un solo lugar: <strong>Configuraciones › Políticas de reservas › Horarios y preparación</strong>.</p>
+            <p class="hint">Así no hay dos parámetros distintos para el mismo bloqueo.</p>
           </article>
 
           <article class="card">

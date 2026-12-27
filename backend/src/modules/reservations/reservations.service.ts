@@ -238,6 +238,50 @@ async function assertRefs(branchId: string, dto: CreateReservationDto): Promise<
   }
 }
 
+/** ¿El documento es válido para registrar un cliente? (DNI 8 dígitos, RUC 11; otros ≥ 4 caracteres). */
+function validDoc(type: string, num: string): boolean {
+  if (type === 'DNI') return /^\d{8}$/.test(num);
+  if (type === 'RUC') return /^\d{11}$/.test(num);
+  return num.length >= 4;
+}
+
+/**
+ * Fase 1 · vincula al responsable y a cada huésped con su cliente del PMS por tipo + número de documento;
+ * si no existe, lo registra (datos de RENIEC/SUNAT o escritos a mano). Nunca duplica: el par
+ * (tipo, número) es único. Responsable (p. ej. empresa por RUC) y huéspedes (DNI) son registros distintos.
+ * Muta el DTO con los guestId resueltos.
+ */
+async function linkPeople(dto: CreateReservationDto): Promise<void> {
+  const resolve = async (p: { documentType?: string | null; documentNumber?: string | null; firstName: string; lastName?: string | null; phone?: string | null; email?: string | null; nationality?: string | null }): Promise<string | null> => {
+    const type = (p.documentType ?? '').trim().toUpperCase();
+    const num = (p.documentNumber ?? '').trim();
+    if (!type || !num || !validDoc(type, num) || !p.firstName.trim()) return null;
+    const found = await guestsRepository.findByDocument(type, num);
+    if (found) return found.id;
+    try {
+      const g = await guestsRepository.create({
+        documentType: type, documentNumber: num, firstName: p.firstName.trim(), lastName: p.lastName?.trim() || null,
+        phone: p.phone?.trim() || null, email: p.email?.trim() || null, nationality: p.nationality?.trim() || null, status: 'active',
+      });
+      return g.id;
+    } catch (e) {
+      // Carrera: otro guardado lo registró al mismo tiempo → se reutiliza.
+      if ((e as { code?: string }).code === 'P2002') return (await guestsRepository.findByDocument(type, num))?.id ?? null;
+      throw e;
+    }
+  };
+  const c = dto.contacto;
+  const contactName = (c.firstName ?? '').trim() || (c.nombre ?? '').trim();
+  const cid = await resolve({ documentType: c.documentType, documentNumber: c.documentNumber, firstName: contactName, lastName: (c.firstName ?? '').trim() ? c.lastName : null, phone: c.telefono, email: c.email });
+  if (cid) c.guestId = cid;
+  for (const h of dto.habitaciones) {
+    for (const g of h.huespedes) {
+      const gid = await resolve(g);
+      if (gid) g.guestId = gid;
+    }
+  }
+}
+
 /** Total de la reserva (habitaciones + cochera) según el DTO. */
 function totalOf(dto: CreateReservationDto): number {
   const roomsTotal = dto.habitaciones.reduce((acc, h) => acc + (h.precio ?? 0), 0);
@@ -554,6 +598,7 @@ export const reservationsService = {
     // R1-B2 · habitaciones asignadas libres + cupo para las unidades sin número (según cómo quedará).
     await availabilityService.assertReservationFits(scope, dto, holdKindOf(statusForState(finalState), finalState));
     assertContactPhone(cfg, finalState, dto.contacto.telefono);
+    await linkPeople(dto); // tras validar: un guardado rechazado no registra clientes
 
     const code = dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`;
     // Nace sin dinero (tentativa); cada pago entra por Caja y luego se recalcula el estado.
@@ -587,7 +632,11 @@ export const reservationsService = {
     if (existing.rooms.some((u) => u.unitStatus === 'CANCELADA')) throw new ConflictError('La reserva tiene habitaciones canceladas: no se puede modificar desde el asistente (reactivaría habitaciones ya canceladas y su dinero gestionado).');
     await assertRefs(branchId, dto);
     const cfg = await reservationsConfigService.getForBranch(branchId);
-    const priced = await priceUnits(branchId, dto, cfg.horarios.checkoutHora);
+    // Tipos ya guardados con la misma modalidad no se revalidan (no bloquea editar reservas antiguas).
+    const keepTypeIds = existing.modalidad === dto.modalidad
+      ? new Set(existing.rooms.map((u) => u.roomTypeId).filter((x): x is string => !!x))
+      : new Set<string>();
+    const priced = await priceUnits(branchId, dto, cfg.horarios.checkoutHora, { keepTypeIds });
     // Los pagos NO se editan aquí (se registran desde el detalle y quedan con su vínculo a caja).
     const paid = Number(existing.paid ?? 0);
     const total = totalOf(dto);
@@ -596,6 +645,7 @@ export const reservationsService = {
     const st = paymentStateOf(total, paid, cfg.adelantos.minimoPct);
     await availabilityService.assertReservationFits(scope, dto, holdKindOf(statusForState(st), st), id);
     assertContactPhone(cfg, st, dto.contacto.telefono);
+    await linkPeople(dto); // tras validar: un guardado rechazado no registra clientes
     const code = existing.code ?? (dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`);
     const { input } = await buildInput(branchId, scope, dto, code, { paid, status: statusForState(st), paymentStatus: st, cfg, priced });
     const { reservation, ...rest } = input;

@@ -498,6 +498,8 @@ export interface ReservaApiInput {
     documentType?: string | null;
     documentNumber?: string | null;
     nombre?: string | null;
+    firstName?: string | null;
+    lastName?: string | null;
     telefono?: string | null;
     telefonoAlt?: string | null;
     email?: string | null;
@@ -568,7 +570,7 @@ export interface AvailabilityType {
 }
 /** Políticas de reservas de la sucursal (Configuración › Políticas de reservas). */
 export interface ReservasConfigData {
-  horarios: { checkinHora: string; checkoutHora: string; preparacionMin: number; margenMin: number };
+  horarios: { checkinHora: string; checkoutHora: string; preparacionMin: number; margenMin: number; avisoProximaHoras: number; proteccionMin: number };
   adelantos: { minimoPct: number; optimoPct: number; permitirPersonalizado: boolean; permitirPagoTotal: boolean; notaInterna: string };
   tentativas: { bloqueaDisponibilidad: boolean; mostrarTiempoTranscurrido: boolean; requiereMotivoAlQuitar: boolean; vigenciaHoras: number; recordarHoras: number; autoVencer: boolean };
   tolerancia: { porDefectoMin: number; acordarPorReserva: boolean };

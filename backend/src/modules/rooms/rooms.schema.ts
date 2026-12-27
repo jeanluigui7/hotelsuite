@@ -12,7 +12,16 @@ export const createRoomSchema = z.object({
   subWarehouseId: z.string().min(1).nullable().optional(),
 });
 
-export const updateRoomSchema = createRoomSchema.partial();
+/**
+ * Ajustes de atributos de la habitación sobre los heredados de su tipo (ids del menú Atributos).
+ * add = atributos propios; remove = heredados desactivados. Reemplaza los ajustes anteriores.
+ */
+export const roomAttributesSchema = z.object({
+  add: z.array(z.string().min(1)).max(100),
+  remove: z.array(z.string().min(1)).max(100),
+});
+
+export const updateRoomSchema = createRoomSchema.partial().extend({ attributes: roomAttributesSchema.optional() });
 
 // Manual status changes never set OCCUPIED (that happens via check-in).
 export const changeRoomStatusSchema = z.object({
@@ -21,4 +30,5 @@ export const changeRoomStatusSchema = z.object({
 
 export type CreateRoomDto = z.infer<typeof createRoomSchema>;
 export type UpdateRoomDto = z.infer<typeof updateRoomSchema>;
+export type RoomAttributesDto = z.infer<typeof roomAttributesSchema>;
 export type ChangeRoomStatusDto = z.infer<typeof changeRoomStatusSchema>;

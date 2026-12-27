@@ -1,11 +1,12 @@
 import type { Prisma } from '@prisma/client';
-import { ConflictError, NotFoundError } from '../../shared/errors';
+import { AppError, ConflictError, NotFoundError } from '../../shared/errors';
 import { pageMeta } from '../../shared/pagination';
 import { prisma } from '../../config/prisma';
 import { requireActiveBranch } from '../../shared/scope';
 import type { RequestScope } from '../../shared/context';
 import { guestsRepository } from './guests.repository';
 import type { CreateGuestDto, UpdateGuestDto, BlacklistGuestDto } from './guests.schema';
+import { reniecService } from '../reniec/reniec.service';
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -39,7 +40,50 @@ async function stayAggregates(guestIds: string[]): Promise<Map<string, { reserva
 }
 
 /** Guests are global (no branch scope). */
+/** Resultado de buscar a una persona/empresa por documento (PMS primero, luego RENIEC/SUNAT). */
+export interface DocumentLookupResult {
+  source: 'PMS' | 'RENIEC' | 'SUNAT' | null;
+  guestId: string | null;
+  documentType: string;
+  documentNumber: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  blacklisted: boolean;
+  /** Aviso no bloqueante (p. ej. el plan no incluye RUC): la UI deja escribir el nombre a mano. */
+  warning: string | null;
+}
+
 export const guestsService = {
+  /**
+   * Busca por tipo + número: 1) clientes del PMS; 2) si no existe, RENIEC (DNI) o SUNAT (RUC) con la
+   * integración existente. Nunca crea registros: la vinculación ocurre al guardar (sin duplicados).
+   */
+  async documentLookup(documentType: string, documentNumber: string): Promise<DocumentLookupResult> {
+    const type = documentType.trim().toUpperCase();
+    const number = documentNumber.trim();
+    const empty = { guestId: null, documentType: type, documentNumber: number, firstName: '', lastName: '', fullName: '', phone: null, email: null, blacklisted: false };
+    const g = await guestsRepository.findByDocument(type, number);
+    if (g) {
+      return {
+        source: 'PMS', guestId: g.id, documentType: g.documentType, documentNumber: g.documentNumber,
+        firstName: g.firstName, lastName: g.lastName ?? '', fullName: `${g.firstName} ${g.lastName ?? ''}`.trim(),
+        phone: g.phone, email: g.email, blacklisted: g.blacklisted, warning: null,
+      };
+    }
+    if (type !== 'DNI' && type !== 'RUC') return { ...empty, source: null, warning: null };
+    try {
+      const d = type === 'DNI' ? await reniecService.lookupDni(number) : await reniecService.lookupRuc(number);
+      return { ...empty, source: type === 'DNI' ? 'RENIEC' : 'SUNAT', documentNumber: d.documentNumber, firstName: d.firstName, lastName: d.lastName, fullName: d.fullName, warning: null };
+    } catch (e) {
+      // No encontrado / sin plan / sin conexión: aviso claro y captura manual (no bloquea la reserva).
+      if (e instanceof AppError) return { ...empty, source: null, warning: e.message };
+      throw e;
+    }
+  },
+
   /** Construye las filas enriquecidas (todas las coincidencias) ordenadas según el criterio pedido. */
   async enrichedRows(params: ListGuestParams): Promise<GuestRow[]> {
     const where: Prisma.GuestWhereInput = {};

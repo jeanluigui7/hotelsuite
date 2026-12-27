@@ -78,7 +78,7 @@ async function computeDated(scope: RequestScope, r: ReservationFull, cfg: Reserv
   let conflicto: string | null = null;
   let priced: Awaited<ReturnType<typeof priceUnits>> = [];
   try {
-    priced = await priceUnits(r.branchId, dto, cfg.horarios.checkoutHora);
+    priced = await priceUnits(r.branchId, dto, cfg.horarios.checkoutHora, { skipTypeOffer: true });
   } catch (e) {
     if (e instanceof AppError) conflicto = e.message;
     else throw e;

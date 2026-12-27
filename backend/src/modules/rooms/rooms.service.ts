@@ -9,7 +9,8 @@ import { roomsRepository, type RoomForMap } from './rooms.repository';
 import { roomTypesRepository } from '../room-types/room-types.repository';
 import { subWarehousesService } from '../subwarehouses/subwarehouses.service';
 import { frigobarReviewService } from '../frigobar-review/frigobar-review.service';
-import type { ChangeRoomStatusDto, CreateRoomDto, UpdateRoomDto } from './rooms.schema';
+import type { ChangeRoomStatusDto, CreateRoomDto, RoomAttributesDto, UpdateRoomDto } from './rooms.schema';
+import { effectiveOf, loadRoomAttrDetails, type RoomAttrDetail } from '../room-attributes/room-effective-attributes';
 import { waEvents } from '../whatsapp/events/wa-events.service';
 
 async function assertRoomTypeInBranch(roomTypeId: string, branchId: string): Promise<void> {
@@ -19,7 +20,7 @@ async function assertRoomTypeInBranch(roomTypeId: string, branchId: string): Pro
   }
 }
 
-function serializeMap(room: RoomForMap) {
+function serializeMap(room: RoomForMap, attrs: RoomAttrDetail | undefined) {
   const stay = room.stays[0];
   return {
     id: room.id,
@@ -29,7 +30,8 @@ function serializeMap(room: RoomForMap) {
     status: room.status,
     blocked: room.blocked,
     roomType: { id: room.roomType.id, name: room.roomType.name },
-    attributes: room.roomType.attributes.map((a) => ({ name: a.attribute.name, icon: a.attribute.icon })),
+    // Atributos EFECTIVOS (tipo − desactivados + propios); source distingue heredado/propio.
+    attributes: effectiveOf(attrs).map((a) => ({ name: a.name, icon: a.icon, source: a.source })),
     notes: room.notes,
     imageUrl: room.imageUrl,
     frigobarEnabled: room.frigobarEnabled,
@@ -100,6 +102,7 @@ export const roomsService = {
     const roomIds = rooms.map((r) => r.id);
     // R3 · reserva próxima o retrasada asignada a cada habitación (tolerancia de llegada).
     const arrivals = await reservationNoticesService.arrivalsForRooms(branchId, roomIds);
+    const attrDetails = await loadRoomAttrDetails(rooms);
     const openFaults = roomIds.length
       ? await prisma.maintenance.findMany({
           where: { branchId, roomId: { in: roomIds }, status: { in: ['OPEN', 'IN_PROGRESS'] } },
@@ -149,7 +152,7 @@ export const roomsService = {
       };
     };
     return rooms.map((r) => {
-      const m = { ...serializeMap(r), reservaProxima: arrivals.get(r.id) ?? null };
+      const m = { ...serializeMap(r, attrDetails.get(r.id)), reservaProxima: arrivals.get(r.id) ?? null };
       const fp = frigoPending.get(r.id);
       const frigobarReposition = fp ? { reviewId: fp.reviewId, stayId: fp.stayId, pending: fp.pending, count: fp.pending.reduce((a, l) => a + l.qty, 0) } : null;
       const g = faultsByRoom.get(r.id);
@@ -213,6 +216,7 @@ export const roomsService = {
         ...(dto.roomTypeId ? { roomType: { connect: { id: dto.roomTypeId } } } : {}),
       });
       if (dto.subWarehouseId !== undefined) await subWarehousesService.assignRoom(scope, id, dto.subWarehouseId);
+      if (dto.attributes) await this.saveAttributes(branchId, room.id, room.roomTypeId, dto.attributes);
       return room;
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -220,6 +224,43 @@ export const roomsService = {
       }
       throw err;
     }
+  },
+
+  /** Ajustes de atributos de la habitación (heredados del tipo + propios) para la edición. */
+  async attributes(scope: RequestScope, id: string) {
+    const room = await this.getEntity(scope, id);
+    const [detail, ov] = await Promise.all([
+      loadRoomAttrDetails([{ id: room.id, roomTypeId: room.roomTypeId }]),
+      roomsRepository.overrides(room.id),
+    ]);
+    const d = detail.get(room.id);
+    return {
+      roomTypeId: room.roomTypeId,
+      inherited: d?.inherited ?? [],
+      own: d?.own ?? [],
+      effective: effectiveOf(d),
+      add: ov.filter((o) => o.mode === 'ADD').map((o) => o.attributeId),
+      remove: ov.filter((o) => o.mode === 'REMOVE').map((o) => o.attributeId),
+    };
+  },
+
+  /**
+   * Guarda los ajustes de UNA habitación: solo atributos del catálogo de la sucursal; REMOVE solo
+   * sobre heredados del tipo y ADD solo sobre los que el tipo no tiene (sin duplicar).
+   */
+  async saveAttributes(branchId: string, roomId: string, roomTypeId: string, dto: RoomAttributesDto) {
+    const ids = [...new Set([...dto.add, ...dto.remove])];
+    const valid = new Set((await roomsRepository.attributesInBranch(branchId, ids)).map((a) => a.id));
+    const bad = ids.filter((x) => !valid.has(x));
+    if (bad.length) throw new ValidationError('Hay atributos que no existen en el menú Atributos de esta sucursal.');
+    const inType = new Set((await roomsRepository.typeAttributeIds(roomTypeId)).map((a) => a.attributeId));
+    const remove = [...new Set(dto.remove)].filter((x) => inType.has(x));
+    const removeSet = new Set(remove);
+    const add = [...new Set(dto.add)].filter((x) => !inType.has(x) && !removeSet.has(x));
+    await roomsRepository.replaceOverrides(roomId, [
+      ...add.map((attributeId) => ({ attributeId, mode: 'ADD' as const })),
+      ...remove.map((attributeId) => ({ attributeId, mode: 'REMOVE' as const })),
+    ]);
   },
 
   async changeStatus(scope: RequestScope, id: string, dto: ChangeRoomStatusDto) {

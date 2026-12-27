@@ -1,5 +1,6 @@
 import { prisma } from '../../config/prisma';
 import { reservationsConfigService } from '../reservations-config/reservations-config.service';
+import { loadEffectiveAttributes } from '../room-attributes/room-effective-attributes';
 
 /**
  * R1-B2 · Compromisos de reservas sobre el inventario de habitaciones.
@@ -74,16 +75,17 @@ async function settingInt(branchId: string, key: string, def: number): Promise<n
 /**
  * Parámetros de holgura de la sucursal. El tiempo de preparación efectivo entre una ocupación y
  * la siguiente es el MAYOR de: Políticas (preparación + margen entre reservas), el ciclo de
- * limpieza (`ops.cleaningBufferMin`) y el margen de bloqueo de reservas (`ops.reservaMarginMin`).
+ * limpieza (`ops.cleaningBufferMin`) y el margen de protección de la reserva (Políticas › Horarios).
  */
 export async function prepSettings(branchId: string): Promise<{ prepMin: number; cleaningBufferMin: number; tentativeBlocks: boolean }> {
-  const [cfg, cleaningBufferMin, marginMin] = await Promise.all([
+  const [cfg, cleaningBufferMin] = await Promise.all([
     reservationsConfigService.getForBranch(branchId),
     settingInt(branchId, 'ops.cleaningBufferMin', 30),
-    settingInt(branchId, 'ops.reservaMarginMin', 60),
   ]);
   const policyMin = (cfg.horarios.preparacionMin ?? 0) + (cfg.horarios.margenMin ?? 0);
-  return { prepMin: Math.max(policyMin, cleaningBufferMin, marginMin), cleaningBufferMin, tentativeBlocks: cfg.tentativas.bloqueaDisponibilidad };
+  // Fase 1 · el margen de protección vive en Políticas de reservas (reemplaza a ops.reservaMarginMin).
+  const proteccionMin = cfg.horarios.proteccionMin ?? 120;
+  return { prepMin: Math.max(policyMin, cleaningBufferMin, proteccionMin), cleaningBufferMin, tentativeBlocks: cfg.tentativas.bloqueaDisponibilidad };
 }
 
 /** Unidades de reserva activas cuya ventana se cruza con [from, to). */
@@ -160,18 +162,12 @@ export async function loadCapRooms(
   });
   if (!rooms.length) return [];
   const ids = rooms.map((r) => r.id);
-  const typeIds = [...new Set(rooms.map((r) => r.roomTypeId))];
-  const [attrs, stays, tasks] = await Promise.all([
-    prisma.roomTypeAttribute.findMany({ where: { roomTypeId: { in: typeIds } }, select: { roomTypeId: true, attribute: { select: { name: true } } } }),
+  // Atributos EFECTIVOS por habitación (heredados del tipo − desactivados + propios).
+  const [effAttrs, stays, tasks] = await Promise.all([
+    loadEffectiveAttributes(rooms),
     prisma.stay.findMany({ where: { roomId: { in: ids }, status: 'OPEN' }, select: { roomId: true, checkInAt: true, plannedCheckoutAt: true } }),
     prisma.housekeepingTask.findMany({ where: { roomId: { in: ids }, status: { in: ['PENDING', 'IN_PROGRESS'] } }, select: { roomId: true } }),
   ]);
-  const attrsByType = new Map<string, Set<string>>();
-  for (const a of attrs) {
-    const set = attrsByType.get(a.roomTypeId) ?? new Set<string>();
-    set.add(norm(a.attribute.name));
-    attrsByType.set(a.roomTypeId, set);
-  }
   const cleaning = new Set(tasks.map((t) => t.roomId));
   const now = Date.now();
   return rooms.map((room) => {
@@ -180,7 +176,7 @@ export async function loadCapRooms(
     if (CLEANING_STATES.has(room.status) || cleaning.has(room.id)) busy.push([now, now + opts.cleaningBufferMin * 60000]);
     for (const s of stays) if (s.roomId === room.id) busy.push([s.checkInAt.getTime(), s.plannedCheckoutAt.getTime()]);
     for (const h of holds) if (h.roomId === room.id && isProtected(h.kind, opts.tentativeBlocks)) busy.push([h.from, h.to]);
-    return { id: room.id, number: room.number, roomTypeId: room.roomTypeId, attrs: attrsByType.get(room.roomTypeId) ?? new Set<string>(), busy };
+    return { id: room.id, number: room.number, roomTypeId: room.roomTypeId, attrs: new Set((effAttrs.get(room.id) ?? []).map((a) => norm(a.name))), busy };
   });
 }
 

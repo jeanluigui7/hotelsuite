@@ -121,18 +121,26 @@
         <div class="panel">
           <h3>Persona que reserva</h3>
           <div class="grid">
-            <div class="fld"><label>Tipo</label><p-select [options]="tipoOpts" optionLabel="label" optionValue="value" [(ngModel)]="contacto.tipo" styleClass="w-full" /></div>
+            <div class="fld"><label>Tipo</label><p-select [options]="tipoOpts" optionLabel="label" optionValue="value" [(ngModel)]="contacto.tipo" (onChange)="onContactoTipo()" styleClass="w-full" /></div>
             <div class="fld">
-              <label>Buscar cliente existente</label>
+              <label>Buscar por nombre (clientes del PMS)</label>
               <div class="search-row"><input pInputText placeholder="Nombre o documento…" [(ngModel)]="guestSearch" (keyup.enter)="searchGuests()" /><p-button icon="pi pi-search" (onClick)="searchGuests()" /></div>
             </div>
             <div class="fld"><label>Cliente registrado</label><p-select [options]="guestResults()" optionValue="id" [(ngModel)]="contacto.guestId" [showClear]="true" placeholder="Sin vincular" (onChange)="onGuestPick()" styleClass="w-full"><ng-template let-g pTemplate="item">{{ g.firstName }} {{ g.lastName }} · {{ g.documentNumber }}</ng-template><ng-template let-g pTemplate="selectedItem">{{ g.firstName }} {{ g.lastName }}</ng-template></p-select></div>
           </div>
           <div class="grid">
-            <div class="fld"><label>Tipo doc.</label><p-select [options]="docOpts" optionLabel="label" optionValue="value" [(ngModel)]="contacto.documentType" styleClass="w-full" /></div>
-            <div class="fld"><label>Número doc.</label><input pInputText [(ngModel)]="contacto.documentNumber" /></div>
+            <div class="fld"><label>Tipo doc.</label><p-select [options]="docOpts" optionLabel="label" optionValue="value" [(ngModel)]="contacto.documentType" (onChange)="onContactoDocInput()" styleClass="w-full" /></div>
+            <div class="fld"><label>Número doc.</label>
+              <div class="search-row">
+                <input pInputText [(ngModel)]="contacto.documentNumber" (ngModelChange)="onContactoDocInput()" (keyup.enter)="buscarContacto()" inputmode="numeric" [attr.aria-label]="'Número de ' + contacto.documentType" />
+                <p-button icon="pi pi-search" [loading]="contactoBusy()" (onClick)="buscarContacto()" [ariaLabel]="contacto.documentType === 'RUC' ? 'Consultar SUNAT' : contacto.documentType === 'DNI' ? 'Consultar RENIEC' : 'Buscar en el PMS'" />
+              </div>
+            </div>
             <div class="fld"><label>{{ contacto.tipo === 'EMPRESA' ? 'Razón social' : 'Nombre completo' }}</label><input pInputText [(ngModel)]="contacto.nombre" /></div>
           </div>
+          @if (contactoLookup(); as cl) {
+            <p class="doc-src" [class.ok]="!!cl.source" [class.warn]="!cl.source" role="status"><i class="pi" [class.pi-check-circle]="!!cl.source" [class.pi-info-circle]="!cl.source"></i> {{ lookupLabel(cl) }}</p>
+          }
           <div class="grid">
             <div class="fld">
               <label>WhatsApp del responsable @if (whatsappObligatorio) { <span class="req">*</span> } @else { <span class="muted small">(recomendado)</span> }</label>
@@ -285,14 +293,23 @@
 
 <!-- Agregar huésped -->
 <p-dialog [(visible)]="huespedDialog" [modal]="true" [style]="{ width: '760px' }" header="Agregar huésped">
+  <p class="muted small">Ingresa el documento: se busca primero en el PMS y, si no existe, en RENIEC (DNI) o SUNAT (RUC).</p>
   <div class="grid">
+    <div class="fld"><label>Tipo doc.</label><p-select [options]="docOpts" optionLabel="label" optionValue="value" [(ngModel)]="huespedForm.documentType" (onChange)="onHuespedDocInput()" styleClass="w-full" appendTo="body" /></div>
+    <div class="fld"><label>Número doc.</label>
+      <div class="search-row">
+        <input pInputText [(ngModel)]="huespedForm.documentNumber" (ngModelChange)="onHuespedDocInput()" (keyup.enter)="buscarHuesped()" inputmode="numeric" [attr.aria-label]="'Número de ' + huespedForm.documentType" />
+        <p-button icon="pi pi-search" [loading]="huespedBusy()" (onClick)="buscarHuesped()" [ariaLabel]="huespedForm.documentType === 'DNI' ? 'Consultar RENIEC' : 'Buscar'" />
+      </div>
+    </div>
     <div class="fld"><label>Nombres</label><input pInputText [(ngModel)]="huespedForm.firstName" /></div>
     <div class="fld"><label>Apellidos</label><input pInputText [(ngModel)]="huespedForm.lastName" /></div>
-    <div class="fld"><label>Tipo doc.</label><p-select [options]="docOpts" optionLabel="label" optionValue="value" [(ngModel)]="huespedForm.documentType" styleClass="w-full" /></div>
-    <div class="fld"><label>Número doc.</label><input pInputText [(ngModel)]="huespedForm.documentNumber" /></div>
     <div class="fld"><label>Nacionalidad</label><input pInputText [(ngModel)]="huespedForm.nationality" /></div>
     <div class="fld"><label>Teléfono (opcional)</label><input pInputText [(ngModel)]="huespedForm.phone" /></div>
   </div>
+  @if (huespedLookup(); as hl) {
+    <p class="doc-src" [class.ok]="!!hl.source" [class.warn]="!hl.source" role="status"><i class="pi" [class.pi-check-circle]="!!hl.source" [class.pi-info-circle]="!hl.source"></i> {{ lookupLabel(hl) }}</p>
+  }
   <ng-template pTemplate="footer">
     <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="huespedDialog = false" />
     <p-button label="Guardar" icon="pi pi-check" (onClick)="saveHuesped()" />

@@ -63,11 +63,11 @@ export function dueKinds(r: NoticeSubject, cfg: ReservasConfigDto, now: Date = n
 export type ArrivalState = 'PROXIMA' | 'EN_TOLERANCIA' | 'TOLERANCIA_AGOTADA';
 
 /** Estado de llegada para la tarjeta de la habitación; null si está fuera del horizonte. */
-export function arrivalState(entrada: Date, toleranceMin: number, now: Date = new Date()): { estado: ArrivalState; minutosRetraso: number; limiteAt: string } | null {
+export function arrivalState(entrada: Date, toleranceMin: number, now: Date = new Date(), upcomingH: number = UPCOMING_H): { estado: ArrivalState; minutosRetraso: number; limiteAt: string } | null {
   const t = now.getTime();
   const e = entrada.getTime();
   const limite = new Date(e + toleranceMin * MIN);
-  if (t < e) return t >= e - UPCOMING_H * H ? { estado: 'PROXIMA', minutosRetraso: 0, limiteAt: limite.toISOString() } : null;
+  if (t < e) return t >= e - upcomingH * H ? { estado: 'PROXIMA', minutosRetraso: 0, limiteAt: limite.toISOString() } : null;
   if (t >= e + LATE_CUTOFF_H * H) return null;
   const late = Math.floor((t - e) / MIN);
   return { estado: toleranceMin > 0 && late <= toleranceMin ? 'EN_TOLERANCIA' : 'TOLERANCIA_AGOTADA', minutosRetraso: late, limiteAt: limite.toISOString() };

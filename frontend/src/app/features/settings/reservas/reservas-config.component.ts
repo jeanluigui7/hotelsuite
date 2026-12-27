@@ -50,7 +50,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 /** Valores por defecto (mismos que el servidor). */
 function defaultConfig(): ReservasConfig {
   return {
-    horarios: { checkinHora: '14:00', checkoutHora: '12:00', preparacionMin: 60, margenMin: 0 },
+    horarios: { checkinHora: '14:00', checkoutHora: '12:00', preparacionMin: 60, margenMin: 0, avisoProximaHoras: 12, proteccionMin: 120 },
     adelantos: { minimoPct: 35, optimoPct: 50, permitirPersonalizado: true, permitirPagoTotal: true, notaInterna: 'Solicitar preferentemente un adelanto del 50%. Se permite confirmar la reserva con un adelanto mínimo del 35%.' },
     tentativas: { bloqueaDisponibilidad: false, mostrarTiempoTranscurrido: true, requiereMotivoAlQuitar: true, vigenciaHoras: 0, recordarHoras: 0, autoVencer: false },
     tolerancia: { porDefectoMin: 0, acordarPorReserva: true },

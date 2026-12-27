@@ -267,3 +267,8 @@
 
 /* R1-B4 · pago por verificar */
 .pv-row { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.6rem 0 0.3rem; }
+
+/* Fase 1 · origen de los datos del documento (PMS / RENIEC / SUNAT / manual) */
+.doc-src { display: flex; align-items: center; gap: 0.4rem; margin: 0.35rem 0 0; font-size: 0.8rem; padding: 0.4rem 0.6rem; border-radius: 8px; }
+.doc-src.ok { background: rgba(16, 185, 129, 0.12); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+.doc-src.warn { background: rgba(245, 158, 11, 0.12); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }

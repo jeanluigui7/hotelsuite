@@ -12,6 +12,7 @@ guestsRouter.use(authenticate(), tenant());
 // Clientes (huéspedes) — globales. Lectura para recepción (operations) y administración (settings);
 // edición/eliminación/exportación solo administración; Lista Negra: agregar recepción+admin, quitar solo admin.
 guestsRouter.get('/guests-lookup', requirePermission('operations', 'view'), asyncHandler(guestsController.lookup));
+guestsRouter.get('/guests-document-lookup', requirePermission('operations', 'view'), asyncHandler(guestsController.documentLookup));
 guestsRouter.get('/guests', requireAnyPermission(['settings', 'view'], ['operations', 'view']), asyncHandler(guestsController.list));
 guestsRouter.get('/guests/stats', requireAnyPermission(['settings', 'view'], ['operations', 'view']), asyncHandler(guestsController.stats));
 guestsRouter.get('/guests/blacklist', requireAnyPermission(['settings', 'view'], ['operations', 'view']), asyncHandler(guestsController.blacklist));

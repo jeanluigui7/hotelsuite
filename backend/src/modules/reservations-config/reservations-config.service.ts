@@ -45,6 +45,13 @@ export const reservasConfigSchema = z
       checkoutHora: z.string(),
       preparacionMin: z.coerce.number().int().min(0),
       margenMin: z.coerce.number().int().min(0),
+      /** Fase 1 · horas antes de la entrada en que la card muestra el aviso de RESERVA PRÓXIMA. */
+      avisoProximaHoras: z.coerce.number().int().min(1).max(72),
+      /**
+       * Fase 1 · margen de protección: minutos antes de la entrada en que la habitación deja de
+       * alquilarse (la salida de cualquier alquiler previo debe respetarlo) y la card pasa a RESERVADA.
+       */
+      proteccionMin: z.coerce.number().int().min(0).max(1440),
     }),
     /** Adelantos y confirmación. */
     adelantos: z.object({
@@ -168,7 +175,7 @@ export const reservasConfigSchema = z
 export type ReservasConfigDto = z.infer<typeof reservasConfigSchema>;
 
 export const DEFAULT_RESERVAS_CONFIG: ReservasConfigDto = {
-  horarios: { checkinHora: '14:00', checkoutHora: '12:00', preparacionMin: 60, margenMin: 0 },
+  horarios: { checkinHora: '14:00', checkoutHora: '12:00', preparacionMin: 60, margenMin: 0, avisoProximaHoras: 12, proteccionMin: 120 },
   adelantos: {
     minimoPct: 35,
     optimoPct: 50,

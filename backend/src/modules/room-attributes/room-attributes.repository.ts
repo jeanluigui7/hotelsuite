@@ -30,6 +30,7 @@ export const roomAttributesRepository = {
   async delete(id: string) {
     // Break the (NoAction) join rows first, then delete the attribute.
     await prisma.roomTypeAttribute.deleteMany({ where: { attributeId: id } });
+    await prisma.roomAttributeOverride.deleteMany({ where: { attributeId: id } });
     return prisma.roomAttribute.delete({ where: { id } });
   },
 };

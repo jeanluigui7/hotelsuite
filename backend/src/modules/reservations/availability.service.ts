@@ -73,7 +73,7 @@ const uniq = (xs: Array<string | null>): string[] => [...new Set(xs.filter((x): 
 
 function conflictMessage(roomNumber: string, h: UnitHold, prepMin: number): string {
   const latest = new Date(h.from - prepMin * 60000).toLocaleString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
-  return `La Hab. ${roomNumber} está reservada: ${holdRef(h)} · reserva ${HOLD_LABEL[h.kind]}. La estadía no puede terminar después de las ${latest} (entrada de la reserva menos ${prepMin} min de preparación).`;
+  return `La Hab. ${roomNumber} está reservada: ${holdRef(h)} · reserva ${HOLD_LABEL[h.kind]}. La estadía no puede terminar después de las ${latest} (entrada de la reserva menos ${prepMin} min de margen de protección).`;
 }
 
 /**

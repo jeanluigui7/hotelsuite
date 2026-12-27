@@ -17,6 +17,7 @@ import { CatalogApiService } from '../../settings/catalogs/catalog-api.service';
 import type { Guest, Rate, RoomAttribute, RoomType } from '../../settings/catalogs/catalog.models';
 import { OperationsApiService } from '../services/operations-api.service';
 import { ReservasStore } from './reservas-store.service';
+import { DocumentLookupService, docReady, lookupSourceLabel, type DocumentLookup } from './document-lookup.service';
 import { PAYMENT_METHOD_OPTIONS, paymentMethodLabel, paymentRequiresReference } from '../../../shared/payment-methods';
 import {
   MODALIDAD_LABEL,
@@ -49,6 +50,7 @@ type PagoModo = 'MINIMO' | 'OPTIMO' | 'PCT' | 'IMPORTE' | 'TOTAL';
 
 interface WHuesped {
   uid: string;
+  guestId?: string | null;
   firstName: string;
   lastName: string;
   documentType: string;
@@ -160,6 +162,9 @@ export class ReservasWizardComponent implements OnInit {
     documentType: 'DNI',
     documentNumber: '',
     nombre: '',
+    // Nombres separados de RENIEC/SUNAT (solo se envían si el nombre no se editó a mano).
+    firstName: '',
+    lastName: '',
     telefono: '',
     telefonoAlt: '',
     email: '',
@@ -323,9 +328,18 @@ export class ReservasWizardComponent implements OnInit {
   }
 
   // ── Catálogos derivados ──
+  /**
+   * Fase 1 · solo los tipos con al menos una tarifa ACTIVA de la modalidad elegida (el tarifario es la
+   * única fuente). Al editar una reserva antigua se conserva su tipo guardado si la modalidad no cambió.
+   */
   roomTypeOpts() {
-    return this.roomTypes().map((t) => ({ label: t.name, value: t.id }));
+    const keep = this.modalidad === this.keepModalidad ? this.keepTypeIds : new Set<string>();
+    return this.roomTypes()
+      .filter((t) => this.ratesFor(t.id).length > 0 || keep.has(t.id))
+      .map((t) => ({ label: t.name, value: t.id }));
   }
+  private keepTypeIds = new Set<string>();
+  private keepModalidad: Modalidad | null = null;
   attrOpts() {
     return this.attributes().map((a) => ({ label: a.name, value: a.name }));
   }
@@ -396,9 +410,19 @@ export class ReservasWizardComponent implements OnInit {
   onModalidadChange(): void {
     this.datesTouched = true;
     // Las tarifas de la otra modalidad dejan de aplicar.
+    const keep = this.modalidad === this.keepModalidad ? this.keepTypeIds : new Set<string>();
+    let cleared = 0;
     for (const r of this.rooms) {
       const rate = this.rateOf(r);
       if (rate && isPernoctaRate(rate) !== this.isPernocte()) { r.rateId = null; r.precio = null; r.precioNoche = null; }
+      // Fase 1 · el tipo sin tarifas activas de la nueva modalidad deja de ser válido: se limpia la unidad.
+      if (r.roomTypeId && !this.ratesFor(r.roomTypeId).length && !keep.has(r.roomTypeId)) {
+        r.roomTypeId = null; r.roomTypeName = ''; r.roomId = null; r.roomNumber = null; r.rateId = null; r.precio = null; r.precioNoche = null;
+        cleared++;
+      }
+    }
+    if (cleared) {
+      this.messages.add({ severity: 'info', summary: 'Tipo de habitación limpiado', detail: `${cleared === 1 ? 'Un tipo elegido no tiene' : cleared + ' tipos elegidos no tienen'} tarifas ${this.isPernocte() ? 'de pernocte' : 'por horas'}. Vuelve a elegirlo.` });
     }
     if (this.isPernocte() && this.entradaAt) {
       const inAt = new Date(this.entradaAt);
@@ -590,6 +614,8 @@ export class ReservasWizardComponent implements OnInit {
   openHuesped(roomUid: string): void {
     this.huespedRoomUid = roomUid;
     this.huespedForm = this.emptyHuesped();
+    this.huespedLookup.set(null);
+    this.lastHuespedDoc = '';
     this.huespedDialog = true;
   }
   saveHuesped(): void {
@@ -605,6 +631,102 @@ export class ReservasWizardComponent implements OnInit {
     room.huespedes = room.huespedes.filter((x) => x.uid !== h.uid);
   }
 
+  // ── Búsqueda por documento (PMS → RENIEC/SUNAT), responsable y huéspedes ──
+  private readonly docLookup = inject(DocumentLookupService);
+  readonly contactoLookup = signal<DocumentLookup | null>(null);
+  readonly contactoBusy = signal(false);
+  readonly huespedLookup = signal<DocumentLookup | null>(null);
+  readonly huespedBusy = signal(false);
+  private lastContactoDoc = '';
+  private lastHuespedDoc = '';
+  lookupLabel = lookupSourceLabel;
+
+  onContactoTipo(): void {
+    // Empresa → RUC por defecto; persona → DNI (si aún no se escribió número).
+    if (!this.contacto.documentNumber.trim()) this.contacto.documentType = this.contacto.tipo === 'EMPRESA' ? 'RUC' : 'DNI';
+  }
+  onContactoDocInput(): void {
+    const key = `${this.contacto.documentType}:${this.contacto.documentNumber.trim()}`;
+    if (this.contactoLookup() && key !== this.lastContactoDoc) {
+      // Cambió el documento: deja de estar vinculado al cliente anterior.
+      this.contactoLookup.set(null);
+      this.contacto.guestId = null;
+    }
+    if ((this.contacto.documentType === 'DNI' || this.contacto.documentType === 'RUC') && docReady(this.contacto.documentType, this.contacto.documentNumber) && key !== this.lastContactoDoc) {
+      this.buscarContacto();
+    }
+  }
+  buscarContacto(): void {
+    const type = this.contacto.documentType;
+    const num = this.contacto.documentNumber.trim();
+    if (!docReady(type, num)) {
+      this.messages.add({ severity: 'warn', summary: 'Documento incompleto', detail: type === 'RUC' ? 'El RUC tiene 11 dígitos.' : type === 'DNI' ? 'El DNI tiene 8 dígitos.' : 'Ingresa el número de documento.' });
+      return;
+    }
+    this.lastContactoDoc = `${type}:${num}`;
+    this.contactoBusy.set(true);
+    this.docLookup.lookup(type, num).subscribe({
+      next: (l) => {
+        this.contactoBusy.set(false);
+        this.contactoLookup.set(l);
+        if (l.source) {
+          const name = type === 'RUC' ? l.firstName : `${l.firstName} ${l.lastName}`.trim();
+          this.contacto.nombre = name;
+          this.contacto.firstName = l.firstName;
+          this.contacto.lastName = l.lastName;
+          this.contacto.guestId = l.guestId;
+          if (l.source === 'PMS') {
+            if (!this.contacto.telefono.trim() && l.phone) this.contacto.telefono = l.phone;
+            if (!this.contacto.email.trim() && l.email) this.contacto.email = l.email;
+            if (l.blacklisted) this.messages.add({ severity: 'warn', summary: 'Cliente en lista negra', detail: `${name} figura en la lista negra del PMS.` });
+          }
+        } else if (l.warning) {
+          this.messages.add({ severity: 'warn', summary: type === 'RUC' ? 'Consulta RUC' : 'Consulta de documento', detail: l.warning });
+        }
+      },
+      error: (e: HttpErrorResponse) => {
+        this.contactoBusy.set(false);
+        this.messages.add({ severity: 'error', summary: 'Consulta de documento', detail: e.error?.error?.message ?? 'No se pudo consultar el documento.' });
+      },
+    });
+  }
+  onHuespedDocInput(): void {
+    const f = this.huespedForm;
+    const key = `${f.documentType}:${f.documentNumber.trim()}`;
+    if (this.huespedLookup() && key !== this.lastHuespedDoc) { this.huespedLookup.set(null); f.guestId = null; }
+    if ((f.documentType === 'DNI' || f.documentType === 'RUC') && docReady(f.documentType, f.documentNumber) && key !== this.lastHuespedDoc) this.buscarHuesped();
+  }
+  buscarHuesped(): void {
+    const f = this.huespedForm;
+    const type = f.documentType;
+    const num = f.documentNumber.trim();
+    if (!docReady(type, num)) {
+      this.messages.add({ severity: 'warn', summary: 'Documento incompleto', detail: type === 'DNI' ? 'El DNI tiene 8 dígitos.' : 'Ingresa el número de documento.' });
+      return;
+    }
+    this.lastHuespedDoc = `${type}:${num}`;
+    this.huespedBusy.set(true);
+    this.docLookup.lookup(type, num).subscribe({
+      next: (l) => {
+        this.huespedBusy.set(false);
+        this.huespedLookup.set(l);
+        if (l.source) {
+          f.firstName = l.firstName;
+          f.lastName = l.lastName;
+          f.guestId = l.guestId;
+          if (l.source === 'PMS' && !f.phone.trim() && l.phone) f.phone = l.phone;
+          if (l.blacklisted) this.messages.add({ severity: 'warn', summary: 'Cliente en lista negra', detail: `${l.fullName} figura en la lista negra del PMS.` });
+        } else if (l.warning) {
+          this.messages.add({ severity: 'warn', summary: 'Consulta de documento', detail: l.warning });
+        }
+      },
+      error: (e: HttpErrorResponse) => {
+        this.huespedBusy.set(false);
+        this.messages.add({ severity: 'error', summary: 'Consulta de documento', detail: e.error?.error?.message ?? 'No se pudo consultar el documento.' });
+      },
+    });
+  }
+
   // ── Cliente ──
   searchGuests(): void {
     this.catalog.guests.list({ pageSize: 20, search: this.guestSearch || undefined }).subscribe((r) => this.guestResults.set(r.data ?? []));
@@ -617,6 +739,10 @@ export class ReservasWizardComponent implements OnInit {
       this.contacto.documentNumber = g.documentNumber;
       this.contacto.telefono = g.phone ?? '';
       this.contacto.email = g.email ?? '';
+      this.contacto.firstName = g.firstName;
+      this.contacto.lastName = g.lastName ?? '';
+      this.lastContactoDoc = `${g.documentType}:${(g.documentNumber ?? '').trim()}`;
+      this.contactoLookup.set({ source: 'PMS', guestId: g.id, documentType: g.documentType, documentNumber: g.documentNumber, firstName: g.firstName, lastName: g.lastName ?? '', fullName: this.contacto.nombre, phone: g.phone ?? null, email: g.email ?? null, blacklisted: false, warning: null });
     }
   }
 
@@ -852,6 +978,8 @@ export class ReservasWizardComponent implements OnInit {
     this.codigo = r.codigo;
     this.editingDemo = r.origin === 'DEMO';
     this.modalidad = r.modalidad;
+    this.keepModalidad = r.modalidad;
+    this.keepTypeIds = new Set(r.habitaciones.map((h) => h.roomTypeId).filter((x): x is string => !!x));
     this.entradaAt = this.toLocal(new Date(r.entradaAt));
     this.salidaAt = this.toLocal(new Date(r.salidaAt));
     this.datesTouched = true;
@@ -869,7 +997,7 @@ export class ReservasWizardComponent implements OnInit {
       children: h.children ?? 0,
       requisitos: [...h.requisitos],
       preferencias: [...h.preferencias],
-      huespedes: h.huespedes.map((x) => ({ uid: x.uid, firstName: x.firstName, lastName: x.lastName ?? '', documentType: x.documentType ?? 'DNI', documentNumber: x.documentNumber ?? '', nationality: x.nationality ?? '', phone: x.phone ?? '' })),
+      huespedes: h.huespedes.map((x) => ({ uid: x.uid, guestId: (x as { guestId?: string | null }).guestId ?? null, firstName: x.firstName, lastName: x.lastName ?? '', documentType: x.documentType ?? 'DNI', documentNumber: x.documentNumber ?? '', nationality: x.nationality ?? '', phone: x.phone ?? '' })),
     }));
     if (this.rooms.length === 0) this.rooms = [this.emptyRoom()];
     this.cochera = { requiere: r.cochera.requiere, vehiculos: r.cochera.vehiculos || 1, estado: r.cochera.estado, precio: r.cochera.precio ?? null, placasText: r.cochera.placas.join(', ') };
@@ -880,6 +1008,8 @@ export class ReservasWizardComponent implements OnInit {
       documentType: r.contacto.documentType ?? 'DNI',
       documentNumber: r.contacto.documentNumber ?? '',
       nombre: r.contacto.nombre,
+      firstName: '',
+      lastName: '',
       telefono: r.contacto.telefono ?? '',
       telefonoAlt: r.contacto.telefonoAlt ?? '',
       email: r.contacto.email ?? '',
@@ -943,6 +1073,14 @@ export class ReservasWizardComponent implements OnInit {
     this.realSave();
   }
 
+  /** Nombres separados (RENIEC/SUNAT/PMS) solo si el nombre visible no se editó a mano. */
+  private contactoNames(): { firstName?: string; lastName?: string } {
+    const f = this.contacto.firstName.trim();
+    if (!f) return {};
+    const joined = (this.contacto.documentType === 'RUC' ? f : `${f} ${this.contacto.lastName}`).trim().replace(/\s+/g, ' ');
+    return joined.toUpperCase() === this.contacto.nombre.trim().replace(/\s+/g, ' ').toUpperCase() ? { firstName: f, lastName: this.contacto.lastName.trim() } : {};
+  }
+
   private buildApiInput(): ReservaApiInput {
     const placas = this.cochera.placasText.split(',').map((s) => s.trim()).filter(Boolean);
     return {
@@ -957,6 +1095,7 @@ export class ReservasWizardComponent implements OnInit {
         documentType: this.contacto.documentType,
         documentNumber: this.contacto.documentNumber,
         nombre: this.contacto.nombre,
+        ...this.contactoNames(),
         telefono: this.contacto.telefono,
         telefonoAlt: this.contacto.telefonoAlt,
         email: this.contacto.email,
@@ -972,7 +1111,7 @@ export class ReservasWizardComponent implements OnInit {
         children: r.children,
         requisitos: r.requisitos,
         preferencias: r.preferencias,
-        huespedes: r.huespedes.map((g) => ({ guestId: null, firstName: g.firstName, lastName: g.lastName, documentType: g.documentType, documentNumber: g.documentNumber, nationality: g.nationality, phone: g.phone })),
+        huespedes: r.huespedes.map((g) => ({ guestId: g.guestId ?? null, firstName: g.firstName, lastName: g.lastName, documentType: g.documentType, documentNumber: g.documentNumber, nationality: g.nationality, phone: g.phone })),
       })),
       cochera: { requiere: this.cochera.requiere, vehiculos: this.cochera.vehiculos, estado: this.cochera.estado, precio: this.cochera.precio, placas },
       // En edición los pagos no se reenvían: el servidor los conserva intactos.

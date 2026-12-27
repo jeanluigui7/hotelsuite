@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
-import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { DatePipe, DecimalPipe, NgClass, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
@@ -20,7 +20,7 @@ import { OperationsApiService } from '../services/operations-api.service';
 import { CatalogApiService } from '../../settings/catalogs/catalog-api.service';
 import type { RoomType } from '../../settings/catalogs/catalog.models';
 import { docLabel, natLabel } from '../services/operations.models';
-import type { ActiveStay, CheckoutSummary, FaultCatalogCategory, FaultSeverity, Maintenance, ReportFaultLine, RoomMapItem } from '../services/operations.models';
+import type { ActiveStay, CheckoutSummary, FaultCatalogCategory, FaultSeverity, Maintenance, ReportFaultLine, ReservaProxima, RoomMapItem } from '../services/operations.models';
 import { AnulacionService } from '../../../shared/anulacion/anulacion.service';
 import { CheckInDialogComponent } from '../habitaciones/check-in-dialog.component';
 import { VentaProductosComponent } from './venta-productos.component';
@@ -51,7 +51,7 @@ interface FaultLineUI {
   // OnPush: evita que eventos ajenos (polls/HTTP/overlays de otras partes) re-rendericen este
   // tablero enorme. El reloj interno (nowTick, 1 s, señal) garantiza refresco ≤1 s de todo el estado.
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, FormsModule, ButtonModule, SelectModule, InputTextModule, InputNumberModule, DatePickerModule, TooltipModule, DialogModule, CheckInDialogComponent, VentaProductosComponent, ServiciosPenalidadesComponent, FolioEstanciaComponent, FrigobarRepositionComponent, FrigobarInspectionComponent, FrigobarInventoryComponent, WaButtonComponent],
+  imports: [DatePipe, DecimalPipe, NgClass, NgTemplateOutlet, FormsModule, ButtonModule, SelectModule, InputTextModule, InputNumberModule, DatePickerModule, TooltipModule, DialogModule, CheckInDialogComponent, VentaProductosComponent, ServiciosPenalidadesComponent, FolioEstanciaComponent, FrigobarRepositionComponent, FrigobarInspectionComponent, FrigobarInventoryComponent, WaButtonComponent],
   template: `
     <section class="board">
       <header class="top">
@@ -196,7 +196,7 @@ interface FaultLineUI {
               } @else if (r.activeStay.renewalCleaningStatus === 'EN_CURSO') {
                 <div class="oc-cleaninfo cur"><i class="pi pi-spin pi-spinner"></i> Limpieza de renovación en curso…</div>
               }
-              @if (r.reservaProxima; as rp) { <ng-container *ngTemplateOutlet="resvChip; context: { rp: rp }"></ng-container> }
+              @if (r.reservaProxima; as rp) { <ng-container *ngTemplateOutlet="resvChip; context: { rp: rp, full: false }"></ng-container> }
               <div class="oc-foot">
                 <button class="cta out" (click)="confirmCheckout(r)"><i class="pi pi-sign-out"></i> Pre Checkout</button>
                 @if (isAdminProfile()) { <button class="cta out ghost2" (click)="openEdit(r)"><i class="pi pi-pencil"></i> Editar</button> }
@@ -217,7 +217,7 @@ interface FaultLineUI {
               </div>
               <div class="rc-line"></div>
               <div class="rc-body"><i [class]="st(r).icon"></i><div class="caption">{{ st(r).caption }}</div></div>
-              @if (r.reservaProxima; as rp) { <ng-container *ngTemplateOutlet="resvChip; context: { rp: rp }"></ng-container> }
+              @if (r.reservaProxima; as rp) { <ng-container *ngTemplateOutlet="resvChip; context: { rp: rp, full: isReservadaView(r) }"></ng-container> }
               @if (r.frigobarReposition?.pending?.length) {
                 <div class="frc">
                   <div class="frc-h"><i class="pi pi-exclamation-triangle"></i><div><b>REPOSICIÓN PENDIENTE</b><small>FRIGOBAR INCOMPLETO</small></div></div>
@@ -271,14 +271,51 @@ interface FaultLineUI {
     </section>
 
     <!-- R3 · reserva próxima o retrasada asignada a la habitación (tolerancia de llegada). -->
-    <ng-template #resvChip let-rp="rp">
-      <button type="button" class="rsv" [class.tol]="rp.estado === 'EN_TOLERANCIA'" [class.out]="rp.estado === 'TOLERANCIA_AGOTADA'" (click)="goReserva(rp.reservationId); $event.stopPropagation()" [attr.aria-label]="'Ver reserva ' + rp.codigo">
-        <span class="rsv-h"><i class="pi" [class.pi-calendar]="rp.estado === 'PROXIMA'" [class.pi-clock]="rp.estado === 'EN_TOLERANCIA'" [class.pi-exclamation-triangle]="rp.estado === 'TOLERANCIA_AGOTADA'"></i>
-          <b>{{ rp.estado === 'PROXIMA' ? 'RESERVA ' + (rp.entradaAt | date: 'HH:mm') : rp.estado === 'EN_TOLERANCIA' ? 'RETRASO ' + rp.minutosRetraso + ' MIN' : 'TOLERANCIA AGOTADA' }}</b></span>
-        <small>{{ rp.codigo }} · {{ rp.cliente }}@if (rp.estadoReserva === 'TENTATIVA') { · tentativa }</small>
-        @if (rp.estado === 'EN_TOLERANCIA') { <small>Tolerancia hasta {{ rp.limiteAt | date: 'HH:mm' }}</small> }
-        @if (rp.estado === 'TOLERANCIA_AGOTADA') { <small>{{ rp.minutosRetraso }} min tarde · decide No show o seguir esperando</small> }
-      </button>
+    <!--
+      Fase 1 · recuadro de reserva en la card.
+      full=false → aviso RESERVA PRÓXIMA (morado) dentro de la card verde/azul/etc. (la card conserva su color).
+      full=true  → la habitación libre ya está dentro del margen de protección: card morada RESERVADA y
+                   el recuadro toma el color de la condición (verde/celeste/amarillo/gris). Solo visual.
+    -->
+    <ng-template #resvChip let-rp="rp" let-full="full">
+      @if (full) {
+        <button type="button" class="rbox" [ngClass]="'c-' + rp.condicion" (click)="goReserva(rp.reservationId); $event.stopPropagation()" [attr.aria-label]="'Ver reserva ' + rp.codigo">
+          <span class="rbox-h"><i class="pi" [ngClass]="condIcon(rp)"></i><b>RESERVA - {{ condLabel(rp) }}</b></span>
+          <span class="rbox-who">{{ rp.codigo }} · {{ rp.cliente }}</span>
+          <dl class="rbox-dl">
+            <div><dt>Entrada</dt><dd>{{ rp.entradaAt | date: 'dd/MM HH:mm' }}</dd></div>
+            <div><dt>Salida</dt><dd>{{ rp.salidaAt | date: 'dd/MM HH:mm' }}</dd></div>
+            <div><dt>Duración</dt><dd>{{ durLabel(rp) }}</dd></div>
+            @if (rp.condicion === 'CON_ANTICIPO') {
+              <div><dt>Anticipo recibido</dt><dd>S/ {{ rp.pagado | number: '1.2-2' }}</dd></div>
+              @if (rp.abonoInsuficiente) { <div><dt>Porcentaje abonado</dt><dd>{{ rp.pctAbonado | number: '1.0-1' }}% <small>(mín. {{ rp.minimoPct }}%)</small></dd></div> }
+              <div><dt>Saldo pendiente</dt><dd>S/ {{ rp.saldo | number: '1.2-2' }}</dd></div>
+            }
+            @if (rp.condicion === 'TENTATIVA') {
+              <div><dt>Pendiente de pago</dt><dd>S/ {{ rp.saldo | number: '1.2-2' }}</dd></div>
+            }
+            @if (rp.condicion === 'NO_SHOW') {
+              <div><dt>Desde la entrada</dt><dd>{{ minLabel(rp.minutosRetraso) }}@if (rp.toleranciaMin) { <small> (tol. {{ rp.toleranciaMin }} min)</small> }</dd></div>
+              @if (rp.pagado > 0) {
+                <div><dt>Abonado</dt><dd>S/ {{ rp.pagado | number: '1.2-2' }}</dd></div>
+                <div><dt>Saldo pendiente</dt><dd>S/ {{ rp.saldo | number: '1.2-2' }}</dd></div>
+              }
+            }
+          </dl>
+          @if (rp.condicion === 'CON_ANTICIPO' && rp.abonoInsuficiente) { <span class="rbox-warn"><i class="pi pi-exclamation-triangle"></i> ABONO INSUFICIENTE</span> }
+          @if (rp.estado === 'EN_TOLERANCIA') { <span class="rbox-note"><i class="pi pi-clock"></i> Retraso {{ rp.minutosRetraso }} min · tolerancia hasta {{ rp.limiteAt | date: 'HH:mm' }}</span> }
+          @if (rp.condicion === 'NO_SHOW') { <span class="rbox-note">No se presentó tras la tolerancia · decide No show o seguir esperando</span> }
+        </button>
+      } @else {
+        <button type="button" class="rsv" [class.tol]="rp.estado === 'EN_TOLERANCIA'" [class.out]="rp.estado === 'TOLERANCIA_AGOTADA'" (click)="goReserva(rp.reservationId); $event.stopPropagation()" [attr.aria-label]="'Ver reserva ' + rp.codigo">
+          <span class="rsv-h"><i class="pi" [class.pi-calendar]="rp.estado === 'PROXIMA'" [class.pi-clock]="rp.estado === 'EN_TOLERANCIA'" [class.pi-exclamation-triangle]="rp.estado === 'TOLERANCIA_AGOTADA'"></i>
+            <b>{{ rp.estado === 'PROXIMA' ? 'RESERVA PRÓXIMA' : rp.estado === 'EN_TOLERANCIA' ? 'RETRASO ' + rp.minutosRetraso + ' MIN' : 'TOLERANCIA AGOTADA' }}</b></span>
+          <small>Entrada {{ rp.entradaAt | date: 'dd/MM HH:mm' }} · {{ rp.codigo }} · {{ rp.cliente }}@if (rp.estadoReserva === 'TENTATIVA') { · tentativa }</small>
+          @if (rp.estado === 'PROXIMA') { <small>Se reserva desde las {{ rp.proteccionDesde | date: 'HH:mm' }} (alquileres previos deben salir antes)</small> }
+          @if (rp.estado === 'EN_TOLERANCIA') { <small>Tolerancia hasta {{ rp.limiteAt | date: 'HH:mm' }}</small> }
+          @if (rp.estado === 'TOLERANCIA_AGOTADA') { <small>{{ rp.minutosRetraso }} min tarde · decide No show o seguir esperando</small> }
+        </button>
+      }
     </ng-template>
 
     <!-- Menú reutilizable "Acciones de habitación": mismo contenido en vista normal, real y compacta. -->
@@ -609,9 +646,32 @@ interface FaultLineUI {
         <div class="fld"><label>URL de Imagen</label><input pInputText [(ngModel)]="editForm.imageUrl" placeholder="https://ejemplo.com/habitacion.jpg" /></div>
         <div class="fld">
           <label>Atributos de Habitación</label>
-          <div class="ed-attrs">
-            @for (a of editAttributes(); track a.name) { <span class="ed-attr">{{ a.name }}</span> }
-            @if (!editAttributes().length) { <span class="muted">El tipo seleccionado no tiene atributos. Configúralos en Tipos de Habitación.</span> }
+          <p class="ed-attr-help">Los heredados vienen del tipo de habitación; desactívalos si no aplican a esta habitación. Los propios solo afectan a esta habitación.</p>
+          <div class="ed-attr-group">
+            <span class="ed-attr-cap">Heredados del tipo</span>
+            <div class="ed-attrs">
+              @for (a of editInherited(); track a.id) {
+                <button type="button" class="ed-attr inh" [class.off]="!a.active" (click)="toggleInherited(a.id)" [attr.aria-pressed]="a.active" [pTooltip]="a.active ? 'Desactivar en esta habitación' : 'Volver a activar'">
+                  <i class="pi" [class.pi-check]="a.active" [class.pi-ban]="!a.active"></i> {{ a.name }}
+                </button>
+              }
+              @if (!editInherited().length) { <span class="muted">El tipo seleccionado no tiene atributos generales.</span> }
+            </div>
+          </div>
+          <div class="ed-attr-group">
+            <span class="ed-attr-cap">Propios de esta habitación</span>
+            <div class="ed-attrs">
+              @for (a of editOwn(); track a.id) {
+                <span class="ed-attr own"><i class="pi pi-star-fill"></i> {{ a.name }}
+                  <button type="button" class="ed-attr-x" (click)="removeOwn(a.id)" [attr.aria-label]="'Quitar ' + a.name"><i class="pi pi-times"></i></button>
+                </span>
+              }
+              @if (!editOwn().length) { <span class="muted">Sin atributos propios.</span> }
+            </div>
+            <div class="ed-attr-add">
+              <p-select [options]="editAddOpts()" optionLabel="name" optionValue="id" [(ngModel)]="editAttrPick" [filter]="true" filterBy="name" placeholder="Agregar atributo del catálogo…" styleClass="w" appendTo="body" emptyMessage="No hay más atributos en el menú Atributos" />
+              <p-button icon="pi pi-plus" label="Agregar" size="small" [disabled]="!editAttrPick" (onClick)="addOwn()" />
+            </div>
           </div>
         </div>
         <label class="ed-toggle">
@@ -956,7 +1016,22 @@ interface FaultLineUI {
       .frc-msg, .frc-ok { margin-top: 0.4rem; font-size: 0.76rem; display: flex; align-items: center; gap: 0.35rem; } .frc-msg { font-style: italic; color: #fde68a; } .frc-ok { color: #bbf7d0; }
       .frc-btn { margin-top: 0.55rem; width: 100%; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22); color: #fff; border-radius: 9px; padding: 0.55rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; }
       /* Banner de falla en la card */
-      .rsv { display: flex; flex-direction: column; gap: 0.15rem; width: 100%; margin: 0.5rem 0; padding: 0.5rem 0.7rem; border-radius: 10px; border: 1px solid rgba(255,255,255,0.35); background: rgba(14,116,144,0.55); color: #fff; text-align: left; cursor: pointer; font: inherit; }
+      .rsv { display: flex; flex-direction: column; gap: 0.15rem; width: 100%; margin: 0.5rem 0; padding: 0.5rem 0.7rem; border-radius: 10px; border: 1px solid rgba(221,214,254,0.55); background: rgba(91,33,182,0.82); color: #fff; text-align: left; cursor: pointer; font: inherit; }
+      /* Fase 1 · recuadro de condición dentro de la card RESERVADA (fondos claros + texto oscuro: legible) */
+      .rbox { display: flex; flex-direction: column; gap: 0.3rem; width: 100%; margin: 0.5rem 0; padding: 0.55rem 0.7rem; border-radius: 10px; border: 1px solid transparent; text-align: left; cursor: pointer; font: inherit; }
+      .rbox:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+      .rbox.c-CONFIRMADA { background: #bbf7d0; color: #052e16; border-color: #4ade80; }
+      .rbox.c-CON_ANTICIPO { background: #bae6fd; color: #082f49; border-color: #38bdf8; }
+      .rbox.c-TENTATIVA { background: #fef08a; color: #422006; border-color: #facc15; }
+      .rbox.c-NO_SHOW { background: #d1d5db; color: #111827; border-color: #9ca3af; }
+      .rbox-h { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; letter-spacing: 0.04em; }
+      .rbox-who { font-size: 0.74rem; font-weight: 600; opacity: 0.85; }
+      .rbox-dl { margin: 0; display: grid; gap: 0.1rem; }
+      .rbox-dl div { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.74rem; }
+      .rbox-dl dt { opacity: 0.8; } .rbox-dl dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+      .rbox-dl small { font-weight: 500; opacity: 0.8; }
+      .rbox-warn { align-self: flex-start; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.05em; color: #7f1d1d; background: rgba(254,202,202,0.9); border: 1px solid #f87171; border-radius: 6px; padding: 0.1rem 0.45rem; display: inline-flex; align-items: center; gap: 0.3rem; }
+      .rbox-note { font-size: 0.7rem; opacity: 0.85; display: inline-flex; align-items: center; gap: 0.3rem; }
       .rsv small { font-size: 0.72rem; opacity: 0.92; }
       .rsv-h { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; letter-spacing: 0.03em; }
       .rsv.tol { background: rgba(180,83,9,0.7); }
@@ -1199,6 +1274,16 @@ interface FaultLineUI {
       .ed-form input[pInputText] { width: 100%; }
       :host ::ng-deep .ed-form .w { width: 100%; }
       .ed-attrs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+      .ed-attr-help { margin: 0 0 0.5rem; font-size: 0.78rem; color: var(--p-text-muted-color, #94a3b8); }
+      .ed-attr-group { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.6rem; }
+      .ed-attr-cap { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--p-text-muted-color, #94a3b8); }
+      .ed-attr.inh { cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem; font-family: inherit; }
+      .ed-attr.inh.off { opacity: 0.55; text-decoration: line-through; border-style: dashed; }
+      .ed-attr.own { display: inline-flex; align-items: center; gap: 0.3rem; background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.55); color: #fcd34d; }
+      .ed-attr-x { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 0 0 0.15rem; display: inline-flex; }
+      .ed-attr-x:focus-visible, .ed-attr.inh:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+      .ed-attr-add { display: flex; gap: 0.5rem; align-items: center; }
+      .ed-attr-add .w { flex: 1; min-width: 0; }
       .ed-attr { background: #1a2333; border: 1px solid #2c3a4f; color: #cdd7e4; border-radius: 999px; padding: 0.25rem 0.7rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; }
       .ed-toggle { display: flex; align-items: center; justify-content: space-between; gap: 1rem; background: #131b27; border: 1px solid #243245; border-radius: 12px; padding: 0.9rem 1rem; cursor: pointer; }
       .ed-tg-body { display: flex; flex-direction: column; gap: 0.2rem; }
@@ -1540,7 +1625,14 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
       const sf = this.stateFilter;
       // CLEANING agrupa toda la familia de limpieza (en espera / solicitada / en curso / repaso).
       const cleaning = ['CLEANING', 'LIMPIEZA_SOLICITADA', 'LIMPIEZA_EN_CURSO', 'REQUIERE_REPASO'];
-      list = sf === 'CLEANING' ? list.filter((r) => cleaning.includes(r.status)) : list.filter((r) => r.status === sf);
+      // RESERVADA incluye las libres que ya entraron al margen de protección (se ven moradas); FREE las excluye.
+      list = sf === 'CLEANING'
+        ? list.filter((r) => cleaning.includes(r.status))
+        : sf === 'RESERVADA'
+          ? list.filter((r) => this.isReservadaView(r))
+          : sf === 'FREE'
+            ? list.filter((r) => r.status === 'FREE' && !this.isReservadaView(r))
+            : list.filter((r) => r.status === sf);
     }
     if (this.typeFilter) list = list.filter((r) => r.roomType.name === this.typeFilter);
     if (this.estanciaFilter) {
@@ -1872,7 +1964,35 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   }
 
   st(r: RoomMapItem) {
-    return roomState(r.status);
+    return roomState(this.isReservadaView(r) ? 'RESERVADA' : r.status);
+  }
+
+  /**
+   * Fase 1 · la card se muestra RESERVADA (morada) si la habitación está LIBRE y ya entró al margen de
+   * protección de su reserva (entrada − margen), o si se marcó Reservada a mano. Ocupada / en limpieza /
+   * mantenimiento conservan su estado operativo hasta quedar libres. Solo visual: no cambia disponibilidad.
+   */
+  isReservadaView(r: RoomMapItem): boolean {
+    if (r.status === 'RESERVADA') return true;
+    return r.status === 'FREE' && !!r.reservaProxima?.protegida;
+  }
+  condLabel(rp: ReservaProxima): string {
+    return rp.condicion === 'CONFIRMADA' ? 'CONFIRMADA' : rp.condicion === 'CON_ANTICIPO' ? 'CON ANTICIPO' : rp.condicion === 'TENTATIVA' ? 'TENTATIVA' : 'NO SHOW';
+  }
+  condIcon(rp: ReservaProxima): string {
+    return rp.condicion === 'CONFIRMADA' ? 'pi-check-circle' : rp.condicion === 'CON_ANTICIPO' ? 'pi-wallet' : rp.condicion === 'TENTATIVA' ? 'pi-hourglass' : 'pi-user-minus';
+  }
+  minLabel(min: number): string {
+    const h = Math.floor(Math.max(0, min) / 60);
+    const m = Math.max(0, min) % 60;
+    return h ? `${h} h${m ? ' ' + m + ' min' : ''}` : `${m} min`;
+  }
+  durLabel(rp: ReservaProxima): string {
+    if (rp.modalidad === 'PERNOCTE') {
+      const n = Math.max(1, Math.round(rp.duracionMin / 1440));
+      return `${n} noche${n > 1 ? 's' : ''}`;
+    }
+    return this.minLabel(rp.duracionMin);
   }
 
   // --- Tarjeta de habitación ocupada ---
@@ -2031,17 +2151,58 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
       imageUrl: r.imageUrl ?? '',
       frigobarEnabled: !!r.frigobarEnabled,
     };
+    this.editAttrAdd.set([]);
+    this.editAttrRemove.set([]);
+    this.editAttrPick = null;
+    this.loadAttrCatalog();
+    this.http.get<ApiResponse<{ add: string[]; remove: string[] }>>(`${this.apiUrl}/rooms/${r.id}/attributes`)
+      .subscribe({ next: (res) => { if (this.editRoom?.id === r.id) { this.editAttrAdd.set(res.data?.add ?? []); this.editAttrRemove.set(res.data?.remove ?? []); } }, error: () => {} });
     this.editVisible = true;
     // Precarga el subalmacén de ropa al que está asignada la habitación.
     this.http.get<ApiResponse<{ subWarehouseId: string | null }>>(`${this.apiUrl}/subwarehouses/room-assignment`, { params: { roomId: r.id } })
       .subscribe({ next: (res) => { if (this.editRoom?.id === r.id) this.editForm.subWarehouseId = res.data?.subWarehouseId ?? null; }, error: () => {} });
   }
 
-  /** Atributos a mostrar: los del tipo seleccionado (fuente única = Tipos de Habitación). */
-  editAttributes(): { name: string; icon?: string | null }[] {
-    const rt = this.roomTypes().find((t) => t.id === this.editForm.roomTypeId);
-    if (rt) return rt.attributes ?? [];
-    return this.editRoom?.attributes ?? [];
+  // ---- Atributos de la habitación: heredados del tipo + propios (catálogo = menú Atributos) ----
+  readonly attrCatalog = signal<{ id: string; name: string; status: string }[]>([]);
+  readonly editAttrAdd = signal<string[]>([]);
+  readonly editAttrRemove = signal<string[]>([]);
+  editAttrPick: string | null = null;
+
+  loadAttrCatalog(): void {
+    if (this.attrCatalog().length) return;
+    this.catalog.roomAttributes.list({ pageSize: 200, sortBy: 'name' }).subscribe({ next: (res) => this.attrCatalog.set(res.data ?? []), error: () => {} });
+  }
+  private editTypeAttrs(): { id: string; name: string }[] {
+    return this.roomTypes().find((t) => t.id === this.editForm.roomTypeId)?.attributes ?? [];
+  }
+  /** Heredados del tipo seleccionado, con su estado en esta habitación. */
+  editInherited(): { id: string; name: string; active: boolean }[] {
+    const off = new Set(this.editAttrRemove());
+    return this.editTypeAttrs().map((a) => ({ id: a.id, name: a.name, active: !off.has(a.id) }));
+  }
+  /** Propios: agregados a esta habitación y que el tipo no trae. */
+  editOwn(): { id: string; name: string }[] {
+    const inType = new Set(this.editTypeAttrs().map((a) => a.id));
+    const byId = new Map(this.attrCatalog().map((a) => [a.id, a.name]));
+    return this.editAttrAdd().filter((id) => !inType.has(id)).map((id) => ({ id, name: byId.get(id) ?? 'Atributo' }));
+  }
+  /** Catálogo activo menos lo que la habitación ya tiene (heredado o propio). */
+  editAddOpts(): { id: string; name: string }[] {
+    const taken = new Set([...this.editTypeAttrs().map((a) => a.id), ...this.editAttrAdd()]);
+    return this.attrCatalog().filter((a) => a.status !== 'inactive' && !taken.has(a.id));
+  }
+  toggleInherited(id: string): void {
+    const cur = this.editAttrRemove();
+    this.editAttrRemove.set(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
+  }
+  addOwn(): void {
+    const id = this.editAttrPick;
+    if (id && !this.editAttrAdd().includes(id)) this.editAttrAdd.set([...this.editAttrAdd(), id]);
+    this.editAttrPick = null;
+  }
+  removeOwn(id: string): void {
+    this.editAttrAdd.set(this.editAttrAdd().filter((x) => x !== id));
   }
 
   /** Resumen de atributos para el pie de la tarjeta. */
@@ -2066,6 +2227,11 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
         subWarehouseId: this.editForm.subWarehouseId ?? null,
         imageUrl: this.editForm.imageUrl.trim(),
         frigobarEnabled: this.editForm.frigobarEnabled,
+        // Ajustes de atributos de ESTA habitación (no toca el tipo ni otras habitaciones).
+        attributes: {
+          add: this.editOwn().map((a) => a.id),
+          remove: this.editInherited().filter((a) => !a.active).map((a) => a.id),
+        },
       } as never)
       .subscribe({
         next: () => this.applyEditStatus(r),

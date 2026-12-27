@@ -85,7 +85,12 @@ export const reservationNoticesRepository = {
       },
       select: {
         roomId: true,
-        reservation: { select: { id: true, code: true, status: true, expectedCheckInAt: true, toleranceMin: true, contactName: true, guestName: true, balance: true } },
+        reservation: {
+          select: {
+            id: true, code: true, status: true, paymentStatus: true, modalidad: true, expectedCheckInAt: true, expectedCheckOutAt: true, durationMinutes: true,
+            toleranceMin: true, contactName: true, guestName: true, total: true, paid: true, balance: true,
+          },
+        },
       },
     });
   },

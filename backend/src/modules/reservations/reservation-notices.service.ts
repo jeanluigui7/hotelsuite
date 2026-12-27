@@ -5,6 +5,33 @@ import { reservationsConfigService, type ReservasConfigDto } from '../reservatio
 import { arrivalState, dueKeyOf, dueKinds, LATE_CUTOFF_H, NOTICE_LABEL, toleranceOf, UPCOMING_H, type NoticeKind, type NoticeSubject } from './reservation-notices';
 import { reservationNoticesRepository as repo, type NoticeCandidateRow } from './reservation-notices.repository';
 import { noticeText } from './reservation-notify.service';
+import { prepSettings } from './reservation-holds';
+
+/** Reserva que se muestra en la card de una habitación (aviso, protección y recuadro de condición). */
+export interface RoomArrival {
+  reservationId: string;
+  codigo: string;
+  cliente: string;
+  entradaAt: string;
+  toleranciaMin: number;
+  estado: string;
+  minutosRetraso: number;
+  limiteAt: string;
+  estadoReserva: string;
+  saldo: number;
+  salidaAt: string;
+  duracionMin: number;
+  modalidad: string;
+  total: number;
+  pagado: number;
+  pctAbonado: number;
+  minimoPct: number;
+  abonoInsuficiente: boolean;
+  condicion: 'CONFIRMADA' | 'CON_ANTICIPO' | 'TENTATIVA' | 'NO_SHOW';
+  proteccionDesde: string;
+  protegida: boolean;
+  proteccionMin: number;
+}
 
 /**
  * R3 · Avisos automáticos al cliente y estado de llegada de las reservas.
@@ -107,23 +134,58 @@ export const reservationNoticesService = {
     };
   },
 
-  /** Tarjeta del tablero: la reserva más próxima (o retrasada) asignada a cada habitación. */
+  /**
+   * Tarjeta del tablero: la reserva más próxima (o retrasada) asignada a cada habitación.
+   * Fase 1 · dos parámetros independientes de Políticas › Horarios:
+   *  - avisoProximaHoras: desde cuándo se muestra el recuadro RESERVA PRÓXIMA (la card conserva su color).
+   *  - margen de protección (prepMin efectivo): desde entrada − margen la habitación libre se muestra
+   *    RESERVADA (`protegida`). Es el mismo límite con el que el check-in rechaza alquileres previos.
+   * La «condición» solo pinta el recuadro interno; no cancela, no cobra ni libera nada.
+   */
   async arrivalsForRooms(branchId: string, roomIds: string[], now: Date = new Date()) {
-    const rows = await repo.arrivalsByRooms(branchId, roomIds, new Date(now.getTime() - LATE_CUTOFF_H * H), new Date(now.getTime() + UPCOMING_H * H));
-    const out = new Map<string, { reservationId: string; codigo: string; cliente: string; entradaAt: string; toleranciaMin: number; estado: string; minutosRetraso: number; limiteAt: string; estadoReserva: string; saldo: number }>();
+    const out = new Map<string, RoomArrival>();
+    if (!roomIds.length) return out;
+    const [cfg, ps] = await Promise.all([reservationsConfigService.getForBranch(branchId), prepSettings(branchId)]);
+    const avisoH = cfg.horarios.avisoProximaHoras ?? UPCOMING_H;
+    const windowH = Math.max(avisoH, Math.ceil(ps.prepMin / 60));
+    const rows = await repo.arrivalsByRooms(branchId, roomIds, new Date(now.getTime() - LATE_CUTOFF_H * H), new Date(now.getTime() + windowH * H));
     if (!rows.length) return out;
-    const cfg = await reservationsConfigService.getForBranch(branchId);
     const sorted = [...rows].sort((a, b) => a.reservation.expectedCheckInAt.getTime() - b.reservation.expectedCheckInAt.getTime());
     for (const u of sorted) {
       if (!u.roomId || out.has(u.roomId)) continue;
       const r = u.reservation;
       const tol = toleranceOf(r, cfg).min;
-      const st = arrivalState(r.expectedCheckInAt, tol, now);
+      const entrada = r.expectedCheckInAt.getTime();
+      const proteccionDesde = entrada - ps.prepMin * 60_000;
+      const protegida = now.getTime() >= proteccionDesde;
+      // Fuera de la ventana de aviso solo se muestra si ya está dentro del margen de protección.
+      const st = arrivalState(r.expectedCheckInAt, tol, now, protegida ? Math.max(avisoH, windowH) : avisoH);
       if (!st) continue;
+      const total = r2(Number(r.total ?? 0));
+      const paid = r2(Number(r.paid ?? 0));
+      const saldo = r2(Number(r.balance ?? Math.max(0, total - paid)));
+      const salida = r.expectedCheckOutAt ?? new Date(entrada + (r.durationMinutes || 1440) * 60_000);
+      const condicion: RoomArrival['condicion'] =
+        st.estado === 'TOLERANCIA_AGOTADA' ? 'NO_SHOW'
+          : r.status === 'CONFIRMED' && saldo <= 0.005 ? 'CONFIRMADA'
+            : paid > 0 ? 'CON_ANTICIPO'
+              : 'TENTATIVA';
       out.set(u.roomId, {
         reservationId: r.id, codigo: r.code ?? `R-${r.id.slice(0, 6)}`, cliente: r.contactName ?? r.guestName ?? 'Cliente', entradaAt: r.expectedCheckInAt.toISOString(),
         toleranciaMin: tol, estado: st.estado, minutosRetraso: st.minutosRetraso, limiteAt: st.limiteAt,
-        estadoReserva: r.status === 'CONFIRMED' ? 'CONFIRMADA' : 'TENTATIVA', saldo: r2(Number(r.balance ?? 0)),
+        estadoReserva: r.status === 'CONFIRMED' ? 'CONFIRMADA' : 'TENTATIVA', saldo,
+        salidaAt: salida.toISOString(),
+        duracionMin: Math.max(0, Math.round((salida.getTime() - entrada) / 60_000)),
+        modalidad: r.modalidad,
+        total, pagado: paid,
+        pctAbonado: total > 0 ? Math.round((paid / total) * 1000) / 10 : 0,
+        minimoPct: cfg.adelantos.minimoPct,
+        // Abonó algo pero no llega al mínimo de Políticas (la reserva sigue pendiente de confirmación).
+        abonoInsuficiente: paid > 0 && r.status !== 'CONFIRMED',
+        condicion,
+        proteccionDesde: new Date(proteccionDesde).toISOString(),
+        protegida,
+        proteccionMin: ps.prepMin,
       });
     }
     return out;

@@ -23,3 +23,15 @@ reniecRouter.get(
     res.status(200).json(ok(await reniecService.lookupDni(numero)));
   }),
 );
+
+// Consulta SUNAT por RUC (misma integración/clave; depende del plan contratado).
+reniecRouter.get(
+  '/reniec/ruc',
+  requireAnyPermission(['operations', 'view'], ['settings', 'view'], ['operations', 'create']),
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!req.scope) throw new UnauthorizedError();
+    const numero = typeof req.query.numero === 'string' ? req.query.numero : '';
+    if (!numero) throw new ValidationError('Indica el número de RUC.');
+    res.status(200).json(ok(await reniecService.lookupRuc(numero)));
+  }),
+);

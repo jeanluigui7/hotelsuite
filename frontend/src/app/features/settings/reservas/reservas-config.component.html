@@ -204,6 +204,20 @@
             <div class="fld"><label>Tiempo de preparación (min)</label><p-inputNumber [(ngModel)]="cfg.horarios.preparacionMin" [min]="0" styleClass="w-full" /></div>
             <div class="fld"><label>Margen entre reservas (min)</label><p-inputNumber [(ngModel)]="cfg.horarios.margenMin" [min]="0" styleClass="w-full" /></div>
           </div>
+          <h4 class="sub-h">Aviso y protección de la reserva en el tablero</h4>
+          <div class="grid">
+            <div class="fld">
+              <label for="avisoProx">Anticipación del aviso de reserva próxima (horas)</label>
+              <p-inputNumber inputId="avisoProx" [(ngModel)]="cfg.horarios.avisoProximaHoras" [min]="1" [max]="72" suffix=" h" styleClass="w-full" />
+              <small class="muted">La card conserva su color (verde si está libre, azul si está ocupada) y muestra el recuadro morado RESERVA PRÓXIMA con la entrada programada.</small>
+            </div>
+            <div class="fld">
+              <label for="protMin">Margen de protección de la reserva (minutos)</label>
+              <p-inputNumber inputId="protMin" [(ngModel)]="cfg.horarios.proteccionMin" [min]="0" [max]="1440" suffix=" min" styleClass="w-full" />
+              <small class="muted">Ej.: reserva 18:00 con 120 min → ningún alquiler previo puede salir después de las 16:00; a las 16:00, si está libre, la card pasa a RESERVADA. Las tentativas no bloquean la disponibilidad.</small>
+            </div>
+          </div>
+          <p class="muted small">El bloqueo efectivo es el mayor entre el margen de protección, la preparación + margen entre reservas y el ciclo de limpieza.</p>
         }
 
         @case ('promociones') {

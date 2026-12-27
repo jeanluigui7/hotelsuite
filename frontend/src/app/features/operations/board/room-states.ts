@@ -43,10 +43,11 @@ export const ROOM_STATES: Record<string, RoomStateConfig> = {
     icon: 'pi pi-users',
     caption: 'Limpieza en espera',
   },
+  // Fase 1 · mantenimiento y falla crítica (bloqueo) = ROJO (antes morado).
   MAINTENANCE: {
     label: 'Mantenimiento',
-    color: '#a855f7',
-    gradient: 'linear-gradient(160deg, #9333ea 0%, #6b21a8 100%)',
+    color: '#ef4444',
+    gradient: 'linear-gradient(160deg, #dc2626 0%, #991b1b 100%)',
     icon: 'pi pi-wrench',
     caption: 'En mantenimiento',
   },
@@ -59,10 +60,11 @@ export const ROOM_STATES: Record<string, RoomStateConfig> = {
     caption: 'Servicios adicionales',
   },
   // Estados RIZZOS (se activan al construir sus flujos)
+  // Fase 1 · RESERVADA = morado sobrio y uniforme (la condición de la reserva va en el recuadro interno).
   RESERVADA: {
     label: 'Reservada',
-    color: '#0ea5e9',
-    gradient: 'linear-gradient(160deg, #0284c7 0%, #075985 100%)',
+    color: '#8b5cf6',
+    gradient: 'linear-gradient(160deg, #6d28d9 0%, #4c1d95 100%)',
     icon: 'pi pi-bookmark',
     caption: 'Reservada',
   },
