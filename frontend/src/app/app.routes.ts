@@ -99,10 +99,10 @@ export const routes: Routes = [
       },
       {
         // Clientes y Fidelización (niveles, movimientos, recompensas, promociones, configuración).
-        // Administración (settings) hasta crear el permiso propio de fidelización (T2).
+        // Permiso propio 'loyalty' (Clientes vive en /clientes con settings).
         path: 'fidelizacion',
         canActivate: [permissionGuard],
-        data: { permission: { module: 'settings', action: 'view' } },
+        data: { permission: { module: 'loyalty', action: 'view' } },
         loadChildren: () => import('./features/fidelizacion/fidelizacion.routes'),
       },
       {

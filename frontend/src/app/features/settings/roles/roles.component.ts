@@ -25,6 +25,7 @@ const MODULE_LABELS: Record<string, string> = {
   reports: 'Reportes',
   whatsapp: 'WhatsApp',
   whatsappadmin: 'WhatsApp · Administración',
+  loyalty: 'Clientes y Fidelización',
   settings: 'Configuraciones',
 };
 

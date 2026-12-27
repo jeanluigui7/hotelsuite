@@ -296,22 +296,35 @@ model RoomAttributeOverride {
   @@index([attributeId])
 }
 
-/// Tier de cliente (por sucursal): aplica un descuento porcentual.
+/// Tier de cliente / NIVEL DE FIDELIZACIÓN.
+/// - `branchId` NULL  → nivel GLOBAL del programa de fidelización (Club RIZZOS: Bronce, Plata…).
+/// - `branchId` con valor → tier por sucursal heredado (selector del check-in y tarifas personalizadas;
+///   esos flujos siguen filtrando por sucursal, así que los niveles globales no los alteran).
 model ClientTier {
-  id              String   @id @default(uuid())
-  branchId        String
-  name            String
-  discountPercent Decimal  @default(0) @db.Decimal(5, 2)
-  description     String?
-  status          String   @default("active")
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id               String   @id @default(uuid())
+  branchId         String?
+  name             String
+  discountPercent  Decimal  @default(0) @db.Decimal(5, 2)
+  description      String?
+  status           String   @default("active")
+  // ── Fidelización (T2) ──
+  sortOrder        Int      @default(0) // jerarquía (1 = nivel inicial); única entre niveles globales
+  color            String? // color de la insignia (#hex)
+  icon             String? // icono de la insignia (pi-crown, pi-star…)
+  minPoints        Int? // puntos de categoría mínimos del rango
+  maxPoints        Int? // máximo del rango; NULL = rango abierto («10,000 a más»)
+  pointsMultiplier Decimal  @default(1) @db.Decimal(6, 2) // multiplicador de acumulación del nivel
+  benefitsJson     String?  @db.NVarChar(Max) // beneficios adicionales [{ title, description }]
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  branch      Branch       @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  customRates CustomRate[]
-  stays       Stay[]
+  branch          Branch?          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  customRates     CustomRate[]
+  stays           Stay[]
+  loyaltyAccounts LoyaltyAccount[]
 
   @@index([branchId])
+  @@index([sortOrder])
 }
 
 /// Cliente / huésped. GLOBAL: compartido entre sucursales.
@@ -341,6 +354,7 @@ model Guest {
   stays           Stay[]
   additionalStays StayGuest[]
   reservations    Reservation[]
+  loyaltyAccount  LoyaltyAccount?
 
   @@unique([documentType, documentNumber])
   @@index([documentNumber])
@@ -2914,4 +2928,228 @@ model PrintQueueJob {
 
   @@index([branchId, status, createdAt])
   @@index([agentId, status])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CLIENTES Y FIDELIZACIÓN (Club RIZZOS) · T2 — estructura; el programa nace DESACTIVADO.
+// Configuración en Setting: `loyalty.config` (global, branchId NULL), `loyalty.branch` (por sucursal)
+// y `loyalty.masterKey` (hash de la clave maestra; nunca se expone).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Cuenta de fidelización del cliente (GLOBAL: un saldo único en todas las sucursales).
+/// Los saldos son la CACHÉ del historial: LoyaltyMovement es la única fuente de verdad.
+model LoyaltyAccount {
+  id                String    @id @default(uuid())
+  guestId           String    @unique
+  redeemableBalance Int       @default(0) // puntos CANJEABLES disponibles
+  categoryPoints    Int       @default(0) // puntos de CATEGORÍA (definen el nivel; canjear no los descuenta)
+  lifetimeEarned    Int       @default(0) // históricos generados
+  lifetimeRedeemed  Int       @default(0) // históricos canjeados
+  lifetimeExpired   Int       @default(0) // históricos vencidos
+  tierId            String? // nivel actual (ClientTier global)
+  tierSince         DateTime?
+  status            String    @default("ACTIVE") // ACTIVE | SUSPENDED
+  enrolledAt        DateTime  @default(now())
+  lastActivityAt    DateTime?
+  version           Int       @default(0) // control de concurrencia optimista
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  guest       Guest               @relation(fields: [guestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tier        ClientTier?         @relation(fields: [tierId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  movements   LoyaltyMovement[]
+  redemptions LoyaltyRedemption[]
+
+  @@index([tierId])
+  @@index([status])
+}
+
+/// Movimiento de puntos: historial ÚNICO, inmutable y auditable (lo consultan la ficha del cliente y
+/// Fidelización › Movimientos). Nunca se edita ni se borra: las correcciones son movimientos
+/// compensatorios (REVERSAL/ADJUSTMENT). Conserva la regla, el multiplicador y el nivel del momento.
+model LoyaltyMovement {
+  id               String    @id @default(uuid())
+  code             String    @unique @db.NVarChar(30) // correlativo legible: PM-00000001
+  accountId        String
+  guestId          String
+  branchId         String? // sucursal de origen (NULL = operación global del programa)
+  type             String // ACCUMULATION | REDEMPTION | BONUS | EXPIRATION | REVERSAL | ADJUSTMENT | RESET
+  originType       String // RENTAL | RENEWAL | RESERVATION | PRODUCT_SALE | SERVICE | PROMOTION | REWARD | ADMIN_ADJUSTMENT | EXPIRATION | VOID | PROGRAM
+  originId         String? // id de la operación de origen
+  originRef        String? // referencia legible («Venta #1854», «Hab. 208»)
+  dedupeKey        String?   @db.NVarChar(200) // único (filtrado): impide aplicar dos veces el mismo evento
+  points           Int // puntos ingresados (+) o descontados (−) del saldo canjeable
+  redeemableDelta  Int       @default(0)
+  categoryDelta    Int       @default(0)
+  redeemableBefore Int
+  redeemableAfter  Int
+  categoryBefore   Int
+  categoryAfter    Int
+  eligibleAmount   Decimal?  @db.Decimal(12, 2) // importe elegible para acumulación
+  multiplier       Decimal?  @db.Decimal(6, 2) // multiplicador aplicado
+  ruleSnapshot     String?   @db.NVarChar(Max) // regla de puntos aplicada (JSON congelado)
+  tierIdAtTime     String? // nivel del cliente al momento de la operación
+  tierNameAtTime   String?
+  expiresAt        DateTime? // vencimiento del lote (cuando corresponda)
+  remainingPoints  Int? // lotes (+): puntos aún disponibles; se consumen por vencimiento más próximo
+  reversalOfId     String? // movimiento original (reversiones)
+  status           String    @default("CONFIRMED") // CONFIRMED | REVERSED
+  reason           String?   @db.NVarChar(500)
+  userId           String?
+  userName         String? // responsable (snapshot); NULL + isSystem = «Sistema»
+  isSystem         Boolean   @default(false)
+  masterKeyUsed    Boolean   @default(false) // operación autorizada con clave maestra
+  createdAt        DateTime  @default(now())
+
+  account      LoyaltyAccount     @relation(fields: [accountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reversalOf   LoyaltyMovement?   @relation("LoyaltyReversal", fields: [reversalOfId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reversals    LoyaltyMovement[]  @relation("LoyaltyReversal")
+  lotUsages    LoyaltyLotUsage[]  @relation("LoyaltyLot")
+  consumptions LoyaltyLotUsage[]  @relation("LoyaltyConsumer")
+  redemption   LoyaltyRedemption?
+
+  @@index([accountId])
+  @@index([guestId, createdAt])
+  @@index([branchId])
+  @@index([type])
+  @@index([originType])
+  @@index([createdAt])
+  @@index([expiresAt])
+  @@index([reversalOfId])
+  @@index([dedupeKey])
+}
+
+/// Consumo de un lote de puntos (trazabilidad FIFO por vencimiento más próximo): qué movimiento
+/// (canje/vencimiento/reinicio) consumió cuántos puntos de qué lote de acumulación.
+model LoyaltyLotUsage {
+  id         String   @id @default(uuid())
+  lotId      String // movimiento (+) que generó los puntos
+  consumerId String // movimiento (−) que los consumió
+  points     Int
+  createdAt  DateTime @default(now())
+
+  lot      LoyaltyMovement @relation("LoyaltyLot", fields: [lotId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  consumer LoyaltyMovement @relation("LoyaltyConsumer", fields: [consumerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([lotId])
+  @@index([consumerId])
+}
+
+/// Correlativos del programa (p. ej. código de movimiento PM-00000001).
+model LoyaltyCounter {
+  key   String @id @db.NVarChar(50)
+  value Int    @default(0)
+}
+
+/// Recompensa canjeable (catálogo). `branchId` NULL = disponible en todas las sucursales.
+model LoyaltyReward {
+  id                 String    @id @default(uuid())
+  branchId           String?
+  name               String
+  description        String?   @db.NVarChar(1000)
+  type               String // POINTS_TO_CASH | FIXED_DISCOUNT | PERCENT_DISCOUNT | FREE_PRODUCT | EXTRA_TIME | FREE_STAY | OTHER
+  pointsCost         Int
+  value              Decimal?  @db.Decimal(10, 2) // soles, %, minutos o unidades según el tipo
+  valueUnit          String? // SOLES | PERCENT | MINUTES | UNITS
+  productId          String? // catálogos existentes (validados en el servicio)
+  rateId             String?
+  serviceConceptId   String?
+  roomTypeId         String?
+  tierIdsJson        String?   @db.NVarChar(Max) // niveles participantes (vacío = todos)
+  validFrom          DateTime?
+  validTo            DateTime?
+  available          Boolean   @default(true)
+  usageLimitTotal    Int?
+  usageLimitPerGuest Int?
+  usageCount         Int       @default(0)
+  restrictions       String?   @db.NVarChar(Max)
+  combinable         Boolean   @default(false) // compatible con otros beneficios
+  compatibilityJson  String?   @db.NVarChar(Max) // detalle de compatibilidad (promociones, descuento por nivel)
+  status             String    @default("inactive") // active | inactive
+  createdByUserId    String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  redemptions LoyaltyRedemption[]
+
+  @@index([branchId])
+  @@index([status])
+  @@index([type])
+}
+
+/// Canje de una recompensa. Siempre ligado a su movimiento REDEMPTION (misma fuente de puntos).
+model LoyaltyRedemption {
+  id           String   @id @default(uuid())
+  rewardId     String
+  accountId    String
+  guestId      String
+  branchId     String?
+  movementId   String   @unique
+  pointsUsed   Int
+  valueGranted Decimal? @db.Decimal(10, 2)
+  status       String   @default("REGISTERED") // REGISTERED | APPLIED | REVERSED
+  operationRef String? // operación donde se aplicó (futuro: venta/estancia/folio)
+  userId       String?
+  createdAt    DateTime @default(now())
+
+  reward   LoyaltyReward   @relation(fields: [rewardId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  account  LoyaltyAccount  @relation(fields: [accountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  movement LoyaltyMovement @relation(fields: [movementId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([rewardId])
+  @@index([guestId])
+  @@index([branchId])
+}
+
+/// Promoción / campaña: motor CENTRALIZADO (lo consumirán Reservas, Recepción y Landing).
+/// Independiente del sistema de puntos. `branchId` NULL = todas las sucursales.
+model Promotion {
+  id                         String    @id @default(uuid())
+  branchId                   String?
+  name                       String
+  description                String?   @db.NVarChar(1000)
+  code                       String?   @db.NVarChar(50) // código promocional opcional (único si existe)
+  status                     String    @default("DRAFT") // DRAFT | ACTIVE | PAUSED | ENDED
+  channelsJson               String?   @db.NVarChar(Max) // LANDING | RECEPTION | WHATSAPP
+  audience                   String    @default("ALL") // ALL | NEW | RECURRENT | TIERS
+  tierIdsJson                String?   @db.NVarChar(Max)
+  conditionsMatch            String    @default("ALL") // ALL = deben cumplirse todas · ANY = alguna
+  conditionsJson             String?   @db.NVarChar(Max)
+  benefitsJson               String?   @db.NVarChar(Max)
+  startsAt                   DateTime?
+  endsAt                     DateTime?
+  excludedDatesJson          String?   @db.NVarChar(Max)
+  scheduleJson               String?   @db.NVarChar(Max) // días y horarios participantes
+  usageLimitTotal            Int?
+  usageLimitPerGuest         Int?
+  usageCount                 Int       @default(0)
+  combinableWithPromotions   Boolean   @default(false)
+  combinableWithTierDiscount Boolean   @default(false)
+  combinableWithRedemptions  Boolean   @default(false)
+  priority                   Int       @default(0) // mayor = se evalúa primero
+  createdByUserId            String?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+
+  usages PromotionUsage[]
+
+  @@index([branchId])
+  @@index([status])
+  @@index([code])
+}
+
+/// Uso de una promoción (preparado para la integración; único por operación de origen).
+model PromotionUsage {
+  id          String   @id @default(uuid())
+  promotionId String
+  guestId     String?
+  branchId    String?
+  originType  String // RESERVATION | RENTAL | RENEWAL | PRODUCT_SALE | …
+  originId    String   @db.NVarChar(100)
+  createdAt   DateTime @default(now())
+
+  promotion Promotion @relation(fields: [promotionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([promotionId, originType, originId])
+  @@index([guestId])
 }

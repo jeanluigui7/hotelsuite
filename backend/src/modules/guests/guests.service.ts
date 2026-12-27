@@ -7,6 +7,7 @@ import type { RequestScope } from '../../shared/context';
 import { guestsRepository } from './guests.repository';
 import type { CreateGuestDto, UpdateGuestDto, BlacklistGuestDto } from './guests.schema';
 import { reniecService } from '../reniec/reniec.service';
+import { loyaltyService } from '../loyalty/loyalty.service';
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -117,6 +118,8 @@ export const guestsService = {
 
     const guests = await prisma.guest.findMany({ where, take: 10000 });
     const agg = await stayAggregates(guests.map((g) => g.id));
+    // Saldo y nivel REALES desde la cuenta de fidelización (caché del historial de movimientos).
+    const accounts = await loyaltyService.accountsMap(guests.map((g) => g.id));
     // Nombres de quien realizó el bloqueo (solo para los que están en lista negra).
     const blockerIds = [...new Set(guests.filter((g) => g.blacklisted && g.blacklistedByUserId).map((g) => g.blacklistedByUserId as string))];
     const blockers = blockerIds.length ? await prisma.user.findMany({ where: { id: { in: blockerIds } }, select: { id: true, name: true, email: true } }) : [];
@@ -124,15 +127,15 @@ export const guestsService = {
 
     const rows: GuestRow[] = guests.map((g) => {
       const a = agg.get(g.id) ?? { reservas: 0, gasto: 0, lastStay: null };
+      const acc = accounts.get(g.id);
       return {
         id: g.id, documentType: g.documentType, documentNumber: g.documentNumber,
         firstName: g.firstName, lastName: g.lastName, phone: g.phone, email: g.email,
         nationality: g.nationality, notes: g.notes, status: g.status,
         reservas: a.reservas, gastoTotal: round2(a.gasto), promedio: a.reservas ? round2(a.gasto / a.reservas) : 0,
-        // Saldo real de fidelización: 0 hasta que exista el historial de movimientos (T2). Ya no se
-        // estima a partir del gasto.
-        points: 0, lastStay: a.lastStay,
-        tierId: null, tierName: null, tierColor: null,
+        // Saldo canjeable real (sin cuenta = 0). Ya no se estima a partir del gasto.
+        points: acc?.redeemableBalance ?? 0, lastStay: a.lastStay,
+        tierId: acc?.tierId ?? null, tierName: acc?.tier?.name ?? null, tierColor: acc?.tier?.color ?? null,
         blacklisted: g.blacklisted, blacklistReason: g.blacklistReason, blacklistMode: g.blacklistMode, blacklistedAt: g.blacklistedAt,
         blacklistedBy: g.blacklistedByUserId ? (blockerMap.get(g.blacklistedByUserId) ?? null) : null,
       };
@@ -174,18 +177,22 @@ export const guestsService = {
     const admin = scope.isSuperAdmin || scope.permissions.includes('settings:view');
     const startMonth = new Date();
     startMonth.setDate(1); startMonth.setHours(0, 0, 0, 0);
-    const s = await guestsRepository.statsAggregates(startMonth);
+    const [s, pts, loyaltyCfg] = await Promise.all([
+      guestsRepository.statsAggregates(startMonth), loyaltyService.totals(), loyaltyService.globalConfig(),
+    ]);
     const ingresosTotales = round2(s.ingresos);
     return {
       totalClientes: admin ? s.totalClientes : null,
       clientesConEstadias: admin ? s.conEstadias : null,
       activosMes: admin ? s.activosMes : null,
-      // Puntos REALES del historial de fidelización (T2). Antes «Puntos distribuidos» era floor(ingresos):
-      // una estimación sin respaldo. Hasta activar el programa, todos los saldos son 0.
-      puntosDistribuidos: 0,
-      puntosDisponibles: 0,
-      puntosCanjeados: 0,
-      puntosVencidos: 0,
+      // Puntos REALES de las cuentas de fidelización (caché del historial). Antes «Puntos distribuidos»
+      // era floor(ingresos): una estimación sin respaldo. Distribuidos = histórico generado;
+      // disponibles = saldo canjeable vigente (son cifras distintas).
+      puntosDistribuidos: pts.distributed,
+      puntosDisponibles: pts.available,
+      puntosCanjeados: pts.redeemed,
+      puntosVencidos: pts.expired,
+      programStatus: loyaltyCfg.general.programStatus,
       ingresosTotales: admin ? ingresosTotales : null,
       // Promedio por cliente CON estadías (antes dividía entre todos los registrados, incluidos los que
       // nunca se hospedaron, y subestimaba el gasto promedio).
@@ -234,8 +241,8 @@ export const guestsService = {
   /**
    * Ficha del cliente (modal de detalle): datos, resumen de estadías (mismas cifras que el listado:
    * estadías como titular, no anuladas) y el historial de estadías (titular o acompañante).
-   * La fidelización (nivel, saldo, movimientos, canjes) se integra desde el historial único de
-   * movimientos (T2/T4); hasta entonces el programa no está activo y no hay datos que mostrar.
+   * La fidelización (nivel, saldos, equivalencia) sale de la cuenta del cliente; el historial de puntos
+   * se consulta aparte en GET /guests/:id/loyalty-movements (misma fuente que el submenú Movimientos).
    */
   async profile(id: string) {
     const guest = await this.getById(id);
@@ -264,7 +271,7 @@ export const guestsService = {
         durationMinutes: s.durationMinutes, priceAgreed: round2(Number(s.priceAgreed)), folioCode: s.folioCode,
         renewals: s.renewalCount, branch: s.branch?.name ?? null, room: s.room?.number ?? null, rate: s.rate?.label ?? null,
       })),
-      loyalty: { programActive: false, points: 0, tierId: null as string | null, tierName: null as string | null },
+      loyalty: await loyaltyService.guestSummary(id),
     };
   },
 

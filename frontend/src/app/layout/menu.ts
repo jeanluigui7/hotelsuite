@@ -134,18 +134,19 @@ export const ADMIN_MENU: MenuItem[] = [
     ],
   },
   {
-    // Clientes y Fidelización (Club RIZZOS). Gateado con settings hasta el permiso propio (T2).
+    // Clientes y Fidelización (Club RIZZOS). El grupo se ve con settings (Clientes); los submenús de
+    // fidelización exigen el permiso propio 'loyalty' (Super Admin; al resto se asigna en la matriz).
     label: 'Clientes y Fidelización',
     icon: 'pi pi-star',
     route: '/fidelizacion',
     module: 'settings',
     children: [
       { label: 'Clientes', route: '/clientes' },
-      { label: 'Niveles de fidelización', route: '/fidelizacion/niveles' },
-      { label: 'Movimientos de puntos', route: '/fidelizacion/movimientos' },
-      { label: 'Recompensas y canjes', route: '/fidelizacion/recompensas' },
-      { label: 'Promociones y campañas', route: '/fidelizacion/promociones' },
-      { label: 'Configuración', route: '/fidelizacion/configuracion' },
+      { label: 'Niveles de fidelización', route: '/fidelizacion/niveles', module: 'loyalty' },
+      { label: 'Movimientos de puntos', route: '/fidelizacion/movimientos', module: 'loyalty' },
+      { label: 'Recompensas y canjes', route: '/fidelizacion/recompensas', module: 'loyalty' },
+      { label: 'Promociones y campañas', route: '/fidelizacion/promociones', module: 'loyalty' },
+      { label: 'Configuración', route: '/fidelizacion/configuracion', module: 'loyalty' },
     ],
   },
   {

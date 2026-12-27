@@ -35,7 +35,7 @@ interface GuestRow {
 interface Stats {
   totalClientes: number | null; clientesConEstadias: number | null; activosMes: number | null;
   puntosDistribuidos: number; puntosDisponibles: number; puntosCanjeados: number; puntosVencidos: number;
-  ingresosTotales: number | null; promedioPorCliente: number;
+  ingresosTotales: number | null; promedioPorCliente: number; programStatus?: string;
 }
 interface BlacklistRow { id: string; documentNumber: string; firstName: string; lastName: string | null; reason: string | null; mode: string; at: string | null; by: string | null; }
 interface ProfileStay {
@@ -50,7 +50,18 @@ interface Profile {
   };
   summary: { estadias: number; gastoTotal: number; promedio: number; lastStay: string | null };
   stays: ProfileStay[];
-  loyalty: { programActive: boolean; points: number; tierId: string | null; tierName: string | null };
+  loyalty: {
+    programActive: boolean; programStatus: string; hasAccount: boolean; points: number; categoryPoints: number;
+    lifetimeEarned: number; lifetimeRedeemed: number; lifetimeExpired: number;
+    tierId: string | null; tierName: string | null; tierColor: string | null; tierSince: string | null;
+    equivalenceSoles: number | null; pointsPerSol: number | null;
+  };
+}
+/** Fila del historial de puntos: misma fuente que Fidelización › Movimientos de puntos. */
+interface LoyaltyMovementRow {
+  id: string; code: string; createdAt: string; typeLabel: string; originLabel: string; originRef: string | null;
+  branchName: string | null; points: number; redeemableBefore: number; redeemableAfter: number;
+  expiresAt: string | null; status: string; responsible: string;
 }
 type DetailTab = 'general' | 'estadias' | 'fidelizacion' | 'historial' | 'canjes';
 interface Form { id?: string; documentType: DocumentType; documentNumber: string; firstName: string; lastName: string; nationality: string; phone: string; email: string; notes: string; status: 'active' | 'inactive'; }
@@ -84,7 +95,8 @@ const EMPTY: Form = { documentType: 'DNI', documentNumber: '', firstName: '', la
       <div class="panel pts">
         <div class="pts-h">
           <div><h3><i class="pi pi-star"></i> Puntos de fidelización</h3><span class="muted sm">Saldos reales del historial de movimientos de puntos.</span></div>
-          <span class="state off"><i class="pi pi-pause-circle"></i> Programa no activo</span>
+          @if (stats()?.programStatus === 'ACTIVE') { <span class="state on"><i class="pi pi-check-circle"></i> Programa activo</span> }
+          @else { <span class="state off"><i class="pi pi-pause-circle"></i> Programa no activo</span> }
         </div>
         <div class="pts-g">
           <div><span>Distribuidos (histórico)</span><strong>{{ stats()?.puntosDistribuidos ?? 0 | number }}</strong><small>Total generado desde el inicio del programa</small></div>
@@ -153,7 +165,7 @@ const EMPTY: Form = { documentType: 'DNI', documentNumber: '', firstName: '', la
       @if (profile(); as p) {
         <div class="dtabs" role="tablist">
           @for (t of detailTabs; track t.id) {
-            <button type="button" role="tab" [class.on]="dtab() === t.id" [attr.aria-selected]="dtab() === t.id" (click)="dtab.set(t.id)"><i class="pi" [class]="t.icon"></i> {{ t.label }}</button>
+            <button type="button" role="tab" [class.on]="dtab() === t.id" [attr.aria-selected]="dtab() === t.id" (click)="selectTab(t.id)"><i class="pi" [class]="t.icon"></i> {{ t.label }}</button>
           }
         </div>
 
@@ -208,22 +220,47 @@ const EMPTY: Form = { documentType: 'DNI', documentNumber: '', firstName: '', la
             @if (p.stays.length >= 100) { <p class="muted sm">Se muestran las 100 estadías más recientes.</p> }
           }
           @case ('fidelizacion') {
-            <div class="loy-off"><i class="pi pi-pause-circle"></i><div><strong>Programa de fidelización no activo</strong><span>Los niveles, saldos y vencimientos se mostrarán aquí cuando el programa se inicie formalmente desde Fidelización › Configuración.</span></div></div>
+            @if (!p.loyalty.programActive) {
+              <div class="loy-off"><i class="pi pi-pause-circle"></i><div><strong>Programa de fidelización no activo</strong><span>Los niveles, saldos y vencimientos se mostrarán aquí cuando el programa se inicie formalmente desde Fidelización › Configuración.</span></div></div>
+            }
             <div class="dgrid three">
-              <div><span>Nivel actual</span><strong>{{ p.loyalty.tierName || 'Sin nivel' }}</strong></div>
+              <div><span>Nivel actual</span><strong>@if (p.loyalty.tierColor) {<i class="dot" [style.background]="p.loyalty.tierColor"></i>}{{ p.loyalty.tierName || 'Sin nivel' }}</strong></div>
               <div><span>Progreso al siguiente nivel</span><strong>—</strong></div>
               <div><span>Multiplicador</span><strong>—</strong></div>
               <div><span>Saldo disponible</span><strong class="gr">{{ p.loyalty.points | number }} pts</strong></div>
-              <div><span>Equivalencia en soles</span><strong>—</strong></div>
-              <div><span>Puntos históricos</span><strong>0</strong></div>
-              <div><span>Canjeados</span><strong>0</strong></div>
-              <div><span>Vencidos</span><strong>0</strong></div>
+              <div><span>Equivalencia en soles</span><strong>{{ p.loyalty.equivalenceSoles === null ? '—' : ('S/ ' + (p.loyalty.equivalenceSoles | number: '1.2-2')) }}</strong></div>
+              <div><span>Puntos históricos</span><strong>{{ p.loyalty.lifetimeEarned | number }}</strong></div>
+              <div><span>Canjeados</span><strong>{{ p.loyalty.lifetimeRedeemed | number }}</strong></div>
+              <div><span>Vencidos</span><strong>{{ p.loyalty.lifetimeExpired | number }}</strong></div>
               <div><span>Próximos a vencer</span><strong>0</strong></div>
             </div>
             <p class="muted sm">Beneficios del nivel: se configuran en Fidelización › Niveles de fidelización.</p>
           }
           @case ('historial') {
-            <div class="empty"><i class="pi pi-history"></i><strong>Sin movimientos de puntos</strong><span>Este historial y Fidelización › Movimientos de puntos consultan la misma fuente auditable. Aún no hay movimientos porque el programa no está activo.</span></div>
+            @if (movLoading()) { <div class="empty"><i class="pi pi-spin pi-spinner"></i><span>Cargando movimientos…</span></div> }
+            @else if (movs().length === 0) {
+              <div class="empty"><i class="pi pi-history"></i><strong>Sin movimientos de puntos</strong><span>Este historial y Fidelización › Movimientos de puntos consultan la misma fuente auditable.@if (!p.loyalty.programActive) { Aún no hay movimientos porque el programa no está activo.}</span></div>
+            } @else {
+              <div class="tscroll">
+                <table class="mini">
+                  <thead><tr><th>Código</th><th>Fecha</th><th>Tipo</th><th>Origen</th><th>Sucursal</th><th class="r">Puntos</th><th class="r">Saldo</th><th>Vence</th><th>Estado</th><th>Responsable</th></tr></thead>
+                  <tbody>
+                    @for (m of movs(); track m.id) {
+                      <tr>
+                        <td class="nw">{{ m.code }}</td><td class="nw">{{ m.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+                        <td>{{ m.typeLabel }}</td><td>{{ m.originLabel }}@if (m.originRef) { <span class="muted sm">· {{ m.originRef }}</span> }</td>
+                        <td>{{ m.branchName || '—' }}</td>
+                        <td class="r nw" [class.gr]="m.points > 0" [class.rd]="m.points < 0">{{ m.points > 0 ? '+' : '' }}{{ m.points | number }}</td>
+                        <td class="r nw">{{ m.redeemableBefore | number }} → {{ m.redeemableAfter | number }}</td>
+                        <td class="nw">{{ m.expiresAt ? (m.expiresAt | date: 'dd/MM/yyyy') : '—' }}</td>
+                        <td>{{ m.status === 'REVERSED' ? 'Revertido' : 'Vigente' }}</td><td>{{ m.responsible }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+              @if (movTotal() > movs().length) { <p class="muted sm">Se muestran los {{ movs().length }} movimientos más recientes de {{ movTotal() }}.</p> }
+            }
           }
           @case ('canjes') {
             <div class="empty"><i class="pi pi-gift"></i><strong>Sin canjes</strong><span>Las recompensas y beneficios utilizados por el cliente aparecerán aquí.</span></div>
@@ -322,10 +359,12 @@ const EMPTY: Form = { documentType: 'DNI', documentNumber: '', firstName: '', la
       .panel h3 { margin: 0 0 0.7rem; font-size: 1rem; } .ph { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.4rem; } .ph h3 { margin: 0; }
       .pts-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.7rem; } .pts-h > div { display: flex; flex-direction: column; } .pts-h h3 { margin: 0 0 0.15rem; display: flex; gap: 0.4rem; align-items: center; } .pts-h h3 i { color: #f59e0b; }
       .state { font-size: 0.74rem; font-weight: 700; padding: 0.2rem 0.6rem; border-radius: 999px; display: inline-flex; gap: 0.3rem; align-items: center; } .state.off { background: rgba(148,163,184,0.15); color: var(--p-text-muted-color, #94a3b8); }
+      .state.on { background: rgba(16,185,129,0.15); color: #10b981; }
       .pts-g { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; }
       .pts-g > div { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.6rem 0.8rem; border-radius: 10px; background: rgba(148,163,184,0.07); }
       .pts-g span { font-size: 0.76rem; color: var(--p-text-muted-color, #94a3b8); } .pts-g strong { font-size: 1.3rem; font-variant-numeric: tabular-nums; } .pts-g small { font-size: 0.7rem; color: var(--p-text-muted-color, #94a3b8); }
-      .gr { color: #10b981; }
+      .gr { color: #10b981; } .rd { color: #ef4444; } .nw { white-space: nowrap; }
+      .dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; margin-right: 0.35rem; vertical-align: middle; }
       .filters .frow { display: grid; grid-template-columns: 2fr repeat(5, minmax(120px, 1fr)) auto; gap: 0.7rem; align-items: end; }
       .fcol { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; } .fcol label { font-size: 0.78rem; color: var(--p-text-muted-color, #94a3b8); } .fcol.end { align-self: end; }
       .cname { font-weight: 600; display: block; min-width: 11rem; } .sub { font-size: 0.74rem; color: var(--p-text-muted-color, #94a3b8); display: block; }
@@ -392,6 +431,10 @@ export class GuestsComponent implements OnInit {
   readonly blacklist = signal<BlacklistRow[]>([]);
   readonly profile = signal<Profile | null>(null);
   readonly detailLoading = signal(false);
+  readonly movs = signal<LoyaltyMovementRow[]>([]);
+  readonly movTotal = signal(0);
+  readonly movLoading = signal(false);
+  private movsFor: string | null = null;
   readonly detailHeader = signal('Detalle del cliente');
   readonly dtab = signal<DetailTab>('general');
   readonly banTarget = signal<GuestRow | null>(null);
@@ -506,12 +549,27 @@ export class GuestsComponent implements OnInit {
   openDetails(r: GuestRow): void {
     this.dtab.set('general');
     this.profile.set(null);
+    this.movs.set([]);
+    this.movTotal.set(0);
+    this.movsFor = null;
     this.detailHeader.set(this.fullName(r));
     this.detailVisible = true;
     this.detailLoading.set(true);
     this.http.get<ApiResponse<Profile>>(`${this.apiUrl}/guests/${r.id}/profile`).subscribe({
       next: (res) => { this.profile.set(res.data ?? null); this.detailLoading.set(false); },
       error: (e: HttpErrorResponse) => { this.detailLoading.set(false); this.detailVisible = false; this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo cargar la ficha.' }); },
+    });
+  }
+  /** Al abrir la pestaña Historial carga los movimientos (misma fuente que el submenú). */
+  selectTab(t: DetailTab): void {
+    this.dtab.set(t);
+    const id = this.profile()?.guest.id;
+    if (t !== 'historial' || !id || this.movsFor === id) return;
+    this.movsFor = id;
+    this.movLoading.set(true);
+    this.http.get<ApiResponse<LoyaltyMovementRow[]>>(`${this.apiUrl}/guests/${id}/loyalty-movements`, { params: { pageSize: 50 } }).subscribe({
+      next: (res) => { this.movs.set(res.data ?? []); this.movTotal.set(res.meta?.total ?? (res.data?.length ?? 0)); this.movLoading.set(false); },
+      error: () => { this.movLoading.set(false); this.movsFor = null; this.toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo cargar el historial de puntos.' }); },
     });
   }
   editFromDetail(): void {

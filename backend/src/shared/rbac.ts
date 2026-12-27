@@ -24,6 +24,11 @@ export const MODULES = [
   // Separados de 'operations'/'settings' para poder permitir tarifas pero no tipos, etc.
   'rooms',
   'roomtypes',
+  // Clientes y Fidelización (Club RIZZOS): view = niveles/movimientos/recompensas/promociones/config ·
+  // create/edit/delete = catálogos y configuración · approve = operaciones protegidas con clave maestra
+  // (inicio/suspensión del programa, ajustes y reinicios). Super Admin lo recibe por el seed; al resto
+  // se asigna desde la matriz de permisos (no se agrega a roles base).
+  'loyalty',
 ] as const;
 
 export const ACTIONS = ['view', 'create', 'edit', 'delete', 'approve'] as const;

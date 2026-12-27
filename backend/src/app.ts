@@ -17,6 +17,7 @@ import { roomAttributesRouter } from './modules/room-attributes/room-attributes.
 import { roomTypesRouter } from './modules/room-types/room-types.routes';
 import { clientTiersRouter } from './modules/client-tiers/client-tiers.routes';
 import { guestsRouter } from './modules/guests/guests.routes';
+import { loyaltyRouter } from './modules/loyalty/loyalty.routes';
 import { ratesRouter } from './modules/rates/rates.routes';
 import { areasRouter } from './modules/areas/areas.routes';
 import { dotacionRouter } from './modules/dotacion/dotacion.routes';
@@ -144,6 +145,7 @@ export function createApp(): Application {
   app.use('/api', roomTypesRouter);
   app.use('/api', clientTiersRouter);
   app.use('/api', guestsRouter);
+  app.use('/api', loyaltyRouter);
   app.use('/api', ratesRouter);
   app.use('/api', areasRouter);
   app.use('/api', dotacionRouter);
