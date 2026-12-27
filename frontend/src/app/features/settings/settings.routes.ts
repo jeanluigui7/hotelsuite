@@ -33,11 +33,13 @@ const routes: Routes = [
   },
   {
     path: 'tiers',
-    loadComponent: () => import('./tiers/client-tiers.component').then((m) => m.ClientTiersComponent),
+    // Reubicado en Clientes y Fidelización › Niveles de fidelización (se conserva el enlace antiguo).
+    redirectTo: '/fidelizacion/niveles',
   },
   {
     path: 'clientes',
-    loadComponent: () => import('./clientes/guests.component').then((m) => m.GuestsComponent),
+    // Reubicado en Clientes y Fidelización › Clientes (se conserva el enlace antiguo).
+    redirectTo: '/clientes',
   },
   {
     path: 'tarifas-base',

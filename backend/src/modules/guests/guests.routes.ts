@@ -18,6 +18,7 @@ guestsRouter.get('/guests/stats', requireAnyPermission(['settings', 'view'], ['o
 guestsRouter.get('/guests/blacklist', requireAnyPermission(['settings', 'view'], ['operations', 'view']), asyncHandler(guestsController.blacklist));
 // Exportar toda la base: SOLO administración (recepción no puede exportar).
 guestsRouter.get('/guests/export', requirePermission('settings', 'view'), asyncHandler(guestsController.exportRows));
+guestsRouter.get('/guests/:id/profile', requireAnyPermission(['settings', 'view'], ['operations', 'view']), asyncHandler(guestsController.profile));
 guestsRouter.get('/guests/:id', requireAnyPermission(['settings', 'view'], ['operations', 'view']), asyncHandler(guestsController.getById));
 guestsRouter.post('/guests', requireAnyPermission(['settings', 'create'], ['operations', 'create']), asyncHandler(guestsController.create));
 guestsRouter.put('/guests/:id', requirePermission('settings', 'edit'), asyncHandler(guestsController.update));

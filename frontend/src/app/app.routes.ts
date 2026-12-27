@@ -98,6 +98,14 @@ export const routes: Routes = [
         loadComponent: () => import('./features/settings/clientes/guests.component').then((m) => m.GuestsComponent),
       },
       {
+        // Clientes y Fidelización (niveles, movimientos, recompensas, promociones, configuración).
+        // Administración (settings) hasta crear el permiso propio de fidelización (T2).
+        path: 'fidelizacion',
+        canActivate: [permissionGuard],
+        data: { permission: { module: 'settings', action: 'view' } },
+        loadChildren: () => import('./features/fidelizacion/fidelizacion.routes'),
+      },
+      {
         path: 'settings',
         canActivate: [permissionGuard],
         data: { permission: { module: 'settings', action: 'view' } },

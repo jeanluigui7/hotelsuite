@@ -26,6 +26,7 @@ import type { CheckInInput, RoomMapItem, Stay } from '../services/operations.mod
 import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
 import type { Reserva, ReservasConfigData, ReservationHoldConflict } from '../reservas/reservas.model';
 import { ReservaConflictoDialogComponent } from './reserva-conflicto-dialog.component';
+import { namesForSave, type ReniecParts } from '../reniec-name';
 
 type Tab = 'huesped' | 'adicionales' | 'venta' | 'pago';
 interface TicketByStay {
@@ -763,6 +764,8 @@ export class CheckInDialogComponent {
   readonly pays = signal<PayRow[]>([]);
   readonly debts = signal<Debts>({ items: [], total: 0 });
   readonly reniecBusy = signal(false);
+  /** Última respuesta de RENIEC (nombres/apellidos separados) para guardar el titular correctamente. */
+  private reniecParts: ReniecParts | null = null;
   readonly saving = signal(false);
   // Lista negra del titular (si aplica): dispara el modal de alerta y, en modo BLOQUEO, impide el check-in.
   readonly blacklistInfo = signal<{ name: string; reason: string; mode: string } | null>(null);
@@ -987,6 +990,8 @@ export class CheckInDialogComponent {
         const d = res.data;
         if (d) {
           this.guestName = d.fullName || `${d.firstName} ${d.lastName}`.trim();
+          // Se recuerda la separación de RENIEC para guardar nombres y apellidos por separado.
+          this.reniecParts = { doc, firstName: d.firstName ?? '', lastName: d.lastName ?? '', fullName: this.guestName };
           this.messages.add({ severity: 'success', summary: 'RENIEC', detail: this.guestName });
         }
       },
@@ -1327,7 +1332,9 @@ export class CheckInDialogComponent {
         this.catalog.guests.update(this.foundGuestId, { phone: this.phone.trim() } as never).subscribe({ error: () => {} });
       }
     } else {
-      input.newGuest = { documentType: this.docType as never, documentNumber: this.docNumber, firstName: this.guestName, lastName: '', phone: this.phone || '', email: '', nationality: this.nationality.trim() || undefined, documentPhotoUrl: this.docPhoto() || undefined };
+      // Nombres y apellidos por separado cuando vienen de RENIEC sin editar (antes: todo en firstName).
+      const names = namesForSave(this.guestName, this.docNumber, this.docType === 'DNI' ? this.reniecParts : null);
+      input.newGuest = { documentType: this.docType as never, documentNumber: this.docNumber, firstName: names.firstName, lastName: names.lastName, phone: this.phone || '', email: '', nationality: this.nationality.trim() || undefined, documentPhotoUrl: this.docPhoto() || undefined };
     }
     // R1-B3 · Reserva: el cobro viaja en la MISMA operación; el servidor arma el saldo de la tarifa
     // (precio − abono), reparte el abono y valida las condiciones de ingreso antes de ocupar.

@@ -32,6 +32,7 @@ import { FrigobarInspectionComponent } from './frigobar-inspection.component';
 import { roomState } from './room-states';
 import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
 import { WaUnreadService } from '../../whatsapp/services/wa-unread.service';
+import { namesForSave, type ReniecParts } from '../reniec-name';
 
 type ViewMode = 'normal' | 'compacta' | 'real';
 
@@ -717,7 +718,7 @@ interface FaultLineUI {
             <div class="se-row"><span>{{ g.name }}</span><button class="se-x" (click)="removeExistingGuest(g.id)" pTooltip="Quitar"><i class="pi pi-times"></i></button></div>
           }
           @for (g of stayEditNew(); track g.documentNumber) {
-            <div class="se-row nw"><span>{{ g.firstName }} <small>· {{ g.documentNumber }} (nuevo)</small></span><button class="se-x" (click)="removeNewGuest(g.documentNumber)"><i class="pi pi-times"></i></button></div>
+            <div class="se-row nw"><span>{{ g.firstName }} {{ g.lastName }} <small>· {{ g.documentNumber }} (nuevo)</small></span><button class="se-x" (click)="removeNewGuest(g.documentNumber)"><i class="pi pi-times"></i></button></div>
           }
         </div>
       }
@@ -1413,7 +1414,9 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   stayEditPhone = '';
   stayEditPlate = '';
   readonly stayEditGuests = signal<{ id: string; name: string }[]>([]);
-  readonly stayEditNew = signal<{ documentType: string; documentNumber: string; firstName: string }[]>([]);
+  readonly stayEditNew = signal<{ documentType: string; documentNumber: string; firstName: string; lastName: string }[]>([]);
+  /** Separación de RENIEC del acompañante consultado (para guardar nombres y apellidos por separado). */
+  private acompParts: ReniecParts | null = null;
   showAcompForm = false;
   acompDoc = '';
   acompName = '';
@@ -1449,8 +1452,8 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
     const doc = this.acompDoc.trim();
     if (doc.length !== 8) { this.toast.add({ severity: 'warn', summary: 'DNI inválido', detail: 'El DNI debe tener 8 dígitos.' }); return; }
     this.acompBusy.set(true);
-    this.http.get<{ data?: { fullName?: string; firstName?: string } }>(`${this.apiUrl}/reniec/dni`, { params: { numero: doc } }).subscribe({
-      next: (res) => { this.acompBusy.set(false); const n = res.data?.fullName || res.data?.firstName; if (n) this.acompName = n; else this.toast.add({ severity: 'info', summary: 'RENIEC', detail: 'Sin resultados.' }); },
+    this.http.get<{ data?: { fullName?: string; firstName?: string; lastName?: string } }>(`${this.apiUrl}/reniec/dni`, { params: { numero: doc } }).subscribe({
+      next: (res) => { this.acompBusy.set(false); const n = res.data?.fullName || res.data?.firstName; if (n) { this.acompName = n; this.acompParts = { doc, firstName: res.data?.firstName ?? '', lastName: res.data?.lastName ?? '', fullName: n }; } else this.toast.add({ severity: 'info', summary: 'RENIEC', detail: 'Sin resultados.' }); },
       error: () => { this.acompBusy.set(false); this.toast.add({ severity: 'error', summary: 'RENIEC', detail: 'No se pudo consultar.' }); },
     });
   }
@@ -1458,7 +1461,8 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   addAcomp(): void {
     const doc = this.acompDoc.trim(); const name = this.acompName.trim();
     if (!doc || !name) return;
-    this.stayEditNew.update((l) => [...l, { documentType: 'DNI', documentNumber: doc, firstName: name }]);
+    const names = namesForSave(name, doc, this.acompParts);
+    this.stayEditNew.update((l) => [...l, { documentType: 'DNI', documentNumber: doc, firstName: names.firstName, lastName: names.lastName }]);
     this.acompDoc = ''; this.acompName = ''; this.showAcompForm = false;
   }
 

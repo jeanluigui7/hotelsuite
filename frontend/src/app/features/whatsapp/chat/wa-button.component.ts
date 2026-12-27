@@ -17,7 +17,7 @@ import { normalizeWaPhone } from './wa-phone';
         class="wa-btn"
         [class.lg]="size() === 'lg'"
         [disabled]="!phoneOk() && !conversationId()"
-        [title]="phoneOk() || conversationId() ? 'Abrir conversación de WhatsApp' : 'Ingresa un número válido para abrir WhatsApp'"
+        [title]="phoneOk() || conversationId() ? 'Abrir conversación de WhatsApp' : (disabledHint() || 'Ingresa un número válido para abrir WhatsApp')"
         [attr.aria-label]="'Abrir conversación de WhatsApp' + (unread() ? ' (' + unread() + ' sin leer)' : '')"
         (click)="open($event)"
       >
@@ -54,6 +54,8 @@ export class WaButtonComponent {
   /** Conversación concreta a abrir (p. ej. la de un WhatsApp vinculado con mensajes sin leer). */
   readonly conversationId = input<string | null | undefined>(null);
   readonly size = input<'sm' | 'lg'>('sm');
+  /** Explicación cuando el botón está deshabilitado (p. ej. «Cliente sin celular válido registrado»). */
+  readonly disabledHint = input<string | null>(null);
 
   readonly visible = this.auth.can('whatsapp', 'view');
   readonly phoneOk = computed(() => !!normalizeWaPhone(this.phone()));

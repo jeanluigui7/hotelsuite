@@ -134,6 +134,21 @@ export const ADMIN_MENU: MenuItem[] = [
     ],
   },
   {
+    // Clientes y Fidelización (Club RIZZOS). Gateado con settings hasta el permiso propio (T2).
+    label: 'Clientes y Fidelización',
+    icon: 'pi pi-star',
+    route: '/fidelizacion',
+    module: 'settings',
+    children: [
+      { label: 'Clientes', route: '/clientes' },
+      { label: 'Niveles de fidelización', route: '/fidelizacion/niveles' },
+      { label: 'Movimientos de puntos', route: '/fidelizacion/movimientos' },
+      { label: 'Recompensas y canjes', route: '/fidelizacion/recompensas' },
+      { label: 'Promociones y campañas', route: '/fidelizacion/promociones' },
+      { label: 'Configuración', route: '/fidelizacion/configuracion' },
+    ],
+  },
+  {
     label: 'Finanzas',
     icon: 'pi pi-wallet',
     route: '/finance',
@@ -267,8 +282,6 @@ export const ADMIN_MENU: MenuItem[] = [
       { label: 'Políticas de reservas', route: '/settings/reservas' },
       { label: 'Pernoctación (Día Hotelero)', route: '/settings/pernoctacion' },
       { label: 'Tickets', route: '/settings/tickets' },
-      { label: 'Clientes', route: '/settings/clientes' },
-      { label: 'Tiers de Clientes', route: '/settings/tiers' },
       { label: 'Tarifas', route: '/settings/tarifas-base' },
       { label: 'Tipos de Habitación', route: '/settings/tipos-habitacion' },
       { label: 'Atributos de Habitación', route: '/settings/atributos' },

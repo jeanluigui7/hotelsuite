@@ -1,13 +1,12 @@
 import type { Request, Response } from 'express';
 import { ok } from '../../shared/response';
-import { paginationSchema } from '../../shared/pagination';
 import { UnauthorizedError } from '../../shared/errors';
 import { guestsService } from './guests.service';
-import { documentLookupQuerySchema, createGuestSchema, updateGuestSchema, blacklistGuestSchema, blacklistModeSchema } from './guests.schema';
+import { documentLookupQuerySchema, createGuestSchema, updateGuestSchema, blacklistGuestSchema, blacklistModeSchema, listGuestsQuerySchema } from './guests.schema';
 
 export const guestsController = {
   async list(req: Request, res: Response): Promise<void> {
-    const params = paginationSchema.parse(req.query);
+    const params = listGuestsQuerySchema.parse(req.query);
     const { items, meta } = await guestsService.list(params);
     res.status(200).json(ok(items, meta));
   },
@@ -37,7 +36,7 @@ export const guestsController = {
   },
 
   async exportRows(req: Request, res: Response): Promise<void> {
-    const params = paginationSchema.parse(req.query);
+    const params = listGuestsQuerySchema.parse(req.query);
     res.status(200).json(ok(await guestsService.enrichedRows(params)));
   },
 
@@ -52,6 +51,10 @@ export const guestsController = {
     if (!req.scope) throw new UnauthorizedError();
     const q = documentLookupQuerySchema.parse(req.query);
     res.status(200).json(ok(await guestsService.documentLookup(q.documentType, q.documentNumber)));
+  },
+
+  async profile(req: Request, res: Response): Promise<void> {
+    res.status(200).json(ok(await guestsService.profile(req.params.id)));
   },
 
   async getById(req: Request, res: Response): Promise<void> {

@@ -42,6 +42,7 @@ export interface Guest {
   lastName?: string | null;
   phone?: string | null;
   email?: string | null;
+  nationality?: string | null;
   notes?: string | null;
   status: string;
 }

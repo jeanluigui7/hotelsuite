@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { paginationSchema } from '../../shared/pagination';
 
 export const createGuestSchema = z.object({
   documentType: z.enum(['DNI', 'CE', 'PASAPORTE', 'RUC']).default('DNI'),
@@ -7,11 +8,20 @@ export const createGuestSchema = z.object({
   lastName: z.string().max(120).optional().or(z.literal('')),
   phone: z.string().max(30).optional().or(z.literal('')),
   email: z.string().email().max(160).optional().or(z.literal('')),
+  nationality: z.string().max(80).optional().or(z.literal('')),
   notes: z.string().max(500).optional().or(z.literal('')),
   status: z.enum(['active', 'inactive']).default('active'),
 });
 
 export const updateGuestSchema = createGuestSchema.partial();
+
+/** Listado de Clientes: paginación + filtros (estado, nivel de fidelización, disponibilidad de puntos). */
+export const listGuestsQuerySchema = paginationSchema.extend({
+  status: z.enum(['active', 'inactive', 'blacklisted']).optional(),
+  tierId: z.string().trim().min(1).max(60).optional(),
+  hasPoints: z.enum(['yes', 'no']).optional(),
+});
+export type ListGuestsQuery = z.infer<typeof listGuestsQuerySchema>;
 
 /** Agregar a Lista Negra: motivo obligatorio. Modo opcional (por defecto AVISO). */
 export const blacklistGuestSchema = z.object({

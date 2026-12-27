@@ -10,16 +10,26 @@ import { reniecService } from '../reniec/reniec.service';
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/** Fila de cliente enriquecida con estadísticas reales (reservas, gasto, puntos, última estancia). */
+/**
+ * Fila de cliente enriquecida con estadísticas reales.
+ * - `reservas`: cantidad de ESTADÍAS no anuladas (nombre de campo histórico; la UI lo rotula «Estadías»).
+ * - `gastoTotal`: suma del precio pactado de esas estadías (hospedaje; no incluye productos/servicios).
+ * - `points`: saldo REAL de fidelización. Antes era una estimación (1 punto por sol de gasto, calculada al
+ *   vuelo, nunca almacenada); por decisión del usuario se reemplaza por el saldo del historial de
+ *   movimientos, que empieza en 0 (sin acumulación retroactiva). El historial se conecta en la T2.
+ * - `tierId/tierName/tierColor`: nivel de fidelización actual (sin asignar hasta activar el programa).
+ */
 export interface GuestRow {
   id: string; documentType: string; documentNumber: string; firstName: string; lastName: string | null;
-  phone: string | null; email: string | null; nationality: string | null; status: string;
+  phone: string | null; email: string | null; nationality: string | null; notes: string | null; status: string;
   reservas: number; gastoTotal: number; promedio: number; points: number; lastStay: Date | null;
+  tierId: string | null; tierName: string | null; tierColor: string | null;
   blacklisted: boolean; blacklistReason: string | null; blacklistMode: string; blacklistedAt: Date | null; blacklistedBy: string | null;
 }
 
 interface ListGuestParams {
   search?: string; sortBy?: string; sortDir?: 'asc' | 'desc'; page?: number; pageSize?: number; blacklisted?: boolean;
+  status?: 'active' | 'inactive' | 'blacklisted'; tierId?: string; hasPoints?: 'yes' | 'no';
 }
 
 /** Agregados de estancias por cliente (reservas, gasto = suma de precios pactados, última estancia). */
@@ -101,6 +111,9 @@ export const guestsService = {
       ];
     }
     if (params.blacklisted !== undefined) where.blacklisted = params.blacklisted;
+    // Estado: «Bloqueado» (lista negra) prevalece sobre activo/inactivo, igual que en la columna Estado.
+    if (params.status === 'blacklisted') where.blacklisted = true;
+    else if (params.status) { where.status = params.status; where.blacklisted = false; }
 
     const guests = await prisma.guest.findMany({ where, take: 10000 });
     const agg = await stayAggregates(guests.map((g) => g.id));
@@ -114,9 +127,12 @@ export const guestsService = {
       return {
         id: g.id, documentType: g.documentType, documentNumber: g.documentNumber,
         firstName: g.firstName, lastName: g.lastName, phone: g.phone, email: g.email,
-        nationality: g.nationality, status: g.status,
+        nationality: g.nationality, notes: g.notes, status: g.status,
         reservas: a.reservas, gastoTotal: round2(a.gasto), promedio: a.reservas ? round2(a.gasto / a.reservas) : 0,
-        points: Math.floor(a.gasto), lastStay: a.lastStay, // puntos = 1 por sol de gasto histórico
+        // Saldo real de fidelización: 0 hasta que exista el historial de movimientos (T2). Ya no se
+        // estima a partir del gasto.
+        points: 0, lastStay: a.lastStay,
+        tierId: null, tierName: null, tierColor: null,
         blacklisted: g.blacklisted, blacklistReason: g.blacklistReason, blacklistMode: g.blacklistMode, blacklistedAt: g.blacklistedAt,
         blacklistedBy: g.blacklistedByUserId ? (blockerMap.get(g.blacklistedByUserId) ?? null) : null,
       };
@@ -133,7 +149,12 @@ export const guestsService = {
         default: return `${a.firstName} ${a.lastName ?? ''}`.localeCompare(`${b.firstName} ${b.lastName ?? ''}`) * dir;
       }
     };
-    return rows.sort(cmp);
+    // Filtros de fidelización sobre el saldo/nivel real de cada cliente.
+    const filtered = rows.filter((r) =>
+      (!params.tierId || r.tierId === params.tierId)
+      && (params.hasPoints !== 'yes' || r.points > 0)
+      && (params.hasPoints !== 'no' || r.points <= 0));
+    return filtered.sort(cmp);
   },
 
   async list(params: ListGuestParams) {
@@ -151,20 +172,24 @@ export const guestsService = {
    */
   async stats(scope: RequestScope) {
     const admin = scope.isSuperAdmin || scope.permissions.includes('settings:view');
-    const [totalClientes, agg] = await Promise.all([
-      prisma.guest.count(),
-      prisma.stay.aggregate({ where: { status: { not: 'CANCELLED' } }, _sum: { priceAgreed: true } }),
-    ]);
-    const ingresosTotales = round2(Number(agg._sum.priceAgreed ?? 0));
     const startMonth = new Date();
     startMonth.setDate(1); startMonth.setHours(0, 0, 0, 0);
-    const activosMesRows = await prisma.stay.findMany({ where: { checkInAt: { gte: startMonth } }, distinct: ['guestId'], select: { guestId: true } });
+    const s = await guestsRepository.statsAggregates(startMonth);
+    const ingresosTotales = round2(s.ingresos);
     return {
-      totalClientes: admin ? totalClientes : null,
-      puntosDistribuidos: Math.floor(ingresosTotales),
+      totalClientes: admin ? s.totalClientes : null,
+      clientesConEstadias: admin ? s.conEstadias : null,
+      activosMes: admin ? s.activosMes : null,
+      // Puntos REALES del historial de fidelización (T2). Antes «Puntos distribuidos» era floor(ingresos):
+      // una estimación sin respaldo. Hasta activar el programa, todos los saldos son 0.
+      puntosDistribuidos: 0,
+      puntosDisponibles: 0,
+      puntosCanjeados: 0,
+      puntosVencidos: 0,
       ingresosTotales: admin ? ingresosTotales : null,
-      promedioPorCliente: totalClientes ? round2(ingresosTotales / totalClientes) : 0,
-      activosMes: admin ? activosMesRows.length : null,
+      // Promedio por cliente CON estadías (antes dividía entre todos los registrados, incluidos los que
+      // nunca se hospedaron, y subestimaba el gasto promedio).
+      promedioPorCliente: s.conEstadias ? round2(ingresosTotales / s.conEstadias) : 0,
     };
   },
 
@@ -204,6 +229,43 @@ export const guestsService = {
     const guest = await guestsRepository.findById(id);
     if (!guest) throw new NotFoundError('Cliente no encontrado');
     return guest;
+  },
+
+  /**
+   * Ficha del cliente (modal de detalle): datos, resumen de estadías (mismas cifras que el listado:
+   * estadías como titular, no anuladas) y el historial de estadías (titular o acompañante).
+   * La fidelización (nivel, saldo, movimientos, canjes) se integra desde el historial único de
+   * movimientos (T2/T4); hasta entonces el programa no está activo y no hay datos que mostrar.
+   */
+  async profile(id: string) {
+    const guest = await this.getById(id);
+    const [agg, stays] = await Promise.all([stayAggregates([id]), guestsRepository.staysOfGuest(id, 100)]);
+    const a = agg.get(id) ?? { reservas: 0, gasto: 0, lastStay: null };
+    const blockedBy = guest.blacklistedByUserId
+      ? await prisma.user.findUnique({ where: { id: guest.blacklistedByUserId }, select: { name: true, email: true } })
+      : null;
+    return {
+      guest: {
+        id: guest.id, documentType: guest.documentType, documentNumber: guest.documentNumber,
+        firstName: guest.firstName, lastName: guest.lastName, phone: guest.phone, email: guest.email,
+        nationality: guest.nationality, notes: guest.notes, status: guest.status, createdAt: guest.createdAt,
+        blacklisted: guest.blacklisted, blacklistReason: guest.blacklistReason, blacklistMode: guest.blacklistMode,
+        blacklistedAt: guest.blacklistedAt, blacklistedBy: blockedBy ? (blockedBy.name || blockedBy.email) : null,
+      },
+      summary: {
+        estadias: a.reservas,
+        gastoTotal: round2(a.gasto),
+        promedio: a.reservas ? round2(a.gasto / a.reservas) : 0,
+        lastStay: a.lastStay,
+      },
+      stays: stays.map((s) => ({
+        id: s.id, role: s.guestId === id ? 'TITULAR' : 'ACOMPANANTE', status: s.status,
+        checkInAt: s.checkInAt, checkOutAt: s.checkOutAt, plannedCheckoutAt: s.plannedCheckoutAt,
+        durationMinutes: s.durationMinutes, priceAgreed: round2(Number(s.priceAgreed)), folioCode: s.folioCode,
+        renewals: s.renewalCount, branch: s.branch?.name ?? null, room: s.room?.number ?? null, rate: s.rate?.label ?? null,
+      })),
+      loyalty: { programActive: false, points: 0, tierId: null as string | null, tierName: null as string | null },
+    };
   },
 
   /**
@@ -257,6 +319,7 @@ export const guestsService = {
       lastName: dto.lastName || null,
       phone: dto.phone || null,
       email: dto.email || null,
+      nationality: dto.nationality?.trim() || null,
       notes: dto.notes || null,
       status: dto.status,
     });
@@ -279,6 +342,7 @@ export const guestsService = {
       lastName: dto.lastName === '' ? null : dto.lastName,
       phone: dto.phone === '' ? null : dto.phone,
       email: dto.email === '' ? null : dto.email,
+      nationality: dto.nationality === '' ? null : dto.nationality?.trim(),
       notes: dto.notes === '' ? null : dto.notes,
       status: dto.status,
     });
