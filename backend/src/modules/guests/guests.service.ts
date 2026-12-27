@@ -23,18 +23,24 @@ interface ListGuestParams {
 }
 
 /** Agregados de estancias por cliente (reservas, gasto = suma de precios pactados, última estancia). */
+const STAY_AGG_CHUNK = 1000;
+
 async function stayAggregates(guestIds: string[]): Promise<Map<string, { reservas: number; gasto: number; lastStay: Date | null }>> {
   const map = new Map<string, { reservas: number; gasto: number; lastStay: Date | null }>();
   if (!guestIds.length) return map;
-  const grouped = await prisma.stay.groupBy({
-    by: ['guestId'],
-    where: { status: { not: 'CANCELLED' }, guestId: { in: guestIds } },
-    _count: { _all: true },
-    _sum: { priceAgreed: true },
-    _max: { checkInAt: true },
-  });
-  for (const g of grouped) {
-    map.set(g.guestId, { reservas: g._count._all, gasto: Number(g._sum.priceAgreed ?? 0), lastStay: g._max.checkInAt ?? null });
+  // SQL Server admite como máximo 2100 parámetros por consulta: con más clientes, el IN único fallaba
+  // (500 en Clientes). Se consulta en tandas; cada cliente cae en una sola tanda, sin doble conteo.
+  for (let i = 0; i < guestIds.length; i += STAY_AGG_CHUNK) {
+    const grouped = await prisma.stay.groupBy({
+      by: ['guestId'],
+      where: { status: { not: 'CANCELLED' }, guestId: { in: guestIds.slice(i, i + STAY_AGG_CHUNK) } },
+      _count: { _all: true },
+      _sum: { priceAgreed: true },
+      _max: { checkInAt: true },
+    });
+    for (const g of grouped) {
+      map.set(g.guestId, { reservas: g._count._all, gasto: Number(g._sum.priceAgreed ?? 0), lastStay: g._max.checkInAt ?? null });
+    }
   }
   return map;
 }
