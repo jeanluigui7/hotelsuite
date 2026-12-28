@@ -41,6 +41,10 @@ const ACTIVITY_LABEL: Record<string, string> = {
   LOYALTY_REWARD_DELETE: 'Recompensa eliminada',
   LOYALTY_PROMOTION_CREATE: 'Promoción creada', LOYALTY_PROMOTION_UPDATE: 'Promoción modificada', LOYALTY_PROMOTION_STATUS: 'Estado de promoción',
   LOYALTY_PROMOTION_DELETE: 'Promoción eliminada',
+  LOYALTY_CONFIG_UPDATE: 'Configuración de fidelización modificada',
+  LOYALTY_MASTER_KEY_SET: 'Clave maestra configurada',
+  LOYALTY_MASTER_KEY_USE: 'Clave maestra usada',
+  LOYALTY_MASTER_KEY_FAIL: 'Clave maestra incorrecta',
 };
 const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde', NOCHE: 'Noche', FUERA_DE_TURNO: 'Fuera de turno' };
 const AREA_CLASS: Record<string, string> = {

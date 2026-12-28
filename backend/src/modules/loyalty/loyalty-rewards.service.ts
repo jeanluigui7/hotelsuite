@@ -7,6 +7,7 @@ import { loyaltyRewardsRepository, type RedemptionRecord, type RewardRecord } fr
 import type { ListRedemptionsQuery, ListRewardsQuery, RewardCompatibility, RewardInput } from './loyalty-rewards.schema';
 import { REWARD_TYPES, type RewardType } from './loyalty.constants';
 import { loyaltyService } from './loyalty.service';
+import { programActive } from './loyalty-config';
 
 /**
  * RECOMPENSAS Y CANJES (T5) — catálogo configurable por sucursal (o para todas: branchId NULL).
@@ -129,7 +130,8 @@ export const loyaltyRewardsService = {
     ]);
     return {
       total, active, availableNow, redemptions: red._count._all, pointsRedeemed: red._sum.pointsUsed ?? 0,
-      programStatus: cfg.general.programStatus, redemptionEnabled: cfg.general.redemptionEnabled,
+      // Canje «habilitado» solo si además el programa está formalmente iniciado.
+      programStatus: cfg.general.programStatus, redemptionEnabled: cfg.general.redemptionEnabled && programActive(cfg),
       types: REWARD_TYPES.map((v) => ({ value: v, label: REWARD_TYPE_LABEL[v] })),
     };
   },

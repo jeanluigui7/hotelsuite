@@ -7,6 +7,7 @@ import { loyaltyController } from './loyalty.controller';
 import { loyaltyLevelsController } from './loyalty-levels.controller';
 import { loyaltyRewardsController } from './loyalty-rewards.controller';
 import { loyaltyPromotionsController } from './loyalty-promotions.controller';
+import { loyaltyAdminController } from './loyalty-admin.controller';
 
 export const loyaltyRouter = Router();
 
@@ -59,3 +60,19 @@ loyaltyRouter.post('/loyalty/promotions', requirePermission('loyalty', 'create')
 loyaltyRouter.put('/loyalty/promotions/:id', requirePermission('loyalty', 'edit'), asyncHandler(loyaltyPromotionsController.update));
 loyaltyRouter.patch('/loyalty/promotions/:id/status', requirePermission('loyalty', 'edit'), asyncHandler(loyaltyPromotionsController.setStatus));
 loyaltyRouter.delete('/loyalty/promotions/:id', requirePermission('loyalty', 'delete'), asyncHandler(loyaltyPromotionsController.remove));
+
+// ── Configuración y administración avanzada (T7). Inicio/suspensión, reinicios y ajustes: SOLO vista previa ──
+const view = requirePermission('loyalty', 'view');
+const edit = requirePermission('loyalty', 'edit');
+loyaltyRouter.get('/loyalty/admin/config', view, asyncHandler(loyaltyAdminController.getConfig));
+loyaltyRouter.put('/loyalty/admin/config/general', edit, asyncHandler(loyaltyAdminController.updateGeneral));
+loyaltyRouter.put('/loyalty/admin/config/redemption', edit, asyncHandler(loyaltyAdminController.updateRedemption));
+loyaltyRouter.put('/loyalty/admin/config/expiration', edit, asyncHandler(loyaltyAdminController.updateExpiration));
+loyaltyRouter.put('/loyalty/admin/config/branches/:branchId', edit, asyncHandler(loyaltyAdminController.updateBranch));
+loyaltyRouter.get('/loyalty/admin/master-key', view, asyncHandler(loyaltyAdminController.masterKeyStatus));
+// Clave maestra: además del permiso, el servicio exige Super Admin.
+loyaltyRouter.put('/loyalty/admin/master-key', edit, asyncHandler(loyaltyAdminController.setMasterKey));
+loyaltyRouter.post('/loyalty/admin/master-key/verify', edit, asyncHandler(loyaltyAdminController.verifyMasterKey));
+loyaltyRouter.post('/loyalty/admin/reset-preview', view, asyncHandler(loyaltyAdminController.resetPreview));
+loyaltyRouter.post('/loyalty/admin/adjustment-preview', view, asyncHandler(loyaltyAdminController.adjustmentPreview));
+loyaltyRouter.get('/loyalty/admin/history', view, asyncHandler(loyaltyAdminController.history));

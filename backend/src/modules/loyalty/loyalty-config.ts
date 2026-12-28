@@ -39,7 +39,8 @@ export const loyaltyGlobalSchema = z.object({
     mode: z.enum(['NONE', 'FROM_ACCRUAL', 'INACTIVITY', 'FIXED_DATE', 'CALENDAR_YEAR_END']),
     validityMonths: intOrNull(1, 120),
     inactivityMonths: intOrNull(1, 120),
-    fixedDate: z.string().nullable(),
+    /** Fecha fija de vencimiento (AAAA-MM-DD) para el modo FIXED_DATE. */
+    fixedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
     warnDaysBefore: z.number().int().min(0).max(365),
   }),
   levels: z.object({
@@ -72,6 +73,12 @@ export const loyaltyBranchSchema = z.object({
     participatingProductIds: z.array(z.string()).max(2000),
     participatingServiceIds: z.array(z.string()).max(2000),
   }),
+  /** Restricciones de canje en la sucursal: tarifas, productos y servicios donde NO se podrán usar puntos. */
+  redemption: z.object({
+    excludedRateIds: z.array(z.string()).max(500),
+    excludedProductIds: z.array(z.string()).max(2000),
+    excludedServiceIds: z.array(z.string()).max(2000),
+  }),
   benefits: z.object({
     rewardsAvailable: z.boolean(),
     promotionsAvailable: z.boolean(),
@@ -97,6 +104,7 @@ export const DEFAULT_BRANCH_CONFIG: LoyaltyBranchConfig = {
     baseAmount: 'NET_PAID', excludeDiscountedAmount: false, excludePromotionAmount: false, excludeRedeemedAmount: false,
     participatingRateIds: [], participatingProductIds: [], participatingServiceIds: [],
   },
+  redemption: { excludedRateIds: [], excludedProductIds: [], excludedServiceIds: [] },
   benefits: { rewardsAvailable: false, promotionsAvailable: false },
 };
 

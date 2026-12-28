@@ -6,7 +6,6 @@ import { Routes } from '@angular/router';
  * Movimientos (T4): registro único y de solo lectura. Recompensas (T5): catálogo + historial de canjes.
  * Promociones (T6): motor centralizado (aún no se aplica en la operación). Configuración llega en T7.
  */
-const pending = () => import('./fidelizacion-pendiente.component').then((m) => m.FidelizacionPendienteComponent);
 
 const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'niveles' },
@@ -28,7 +27,7 @@ const routes: Routes = [
   },
   {
     path: 'configuracion',
-    loadComponent: pending,
+    loadComponent: () => import('./configuracion/configuracion.component').then((m) => m.ConfiguracionComponent),
     data: {
       title: 'Configuración de fidelización', icon: 'pi-cog', tanda: 'T7',
       description: 'Parámetros del programa organizados por secciones.',
