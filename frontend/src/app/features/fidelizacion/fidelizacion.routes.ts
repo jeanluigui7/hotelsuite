@@ -3,7 +3,8 @@ import { Routes } from '@angular/router';
 /**
  * Módulo «Clientes y Fidelización». Clientes vive en /clientes (compartido con recepción).
  * Niveles (T3): niveles globales del Club + pestaña con los tiers por sucursal de siempre.
- * Movimientos (T4): registro único y de solo lectura. Recompensas (T5): catálogo + historial de canjes. El resto se construye por tandas (T6–T7).
+ * Movimientos (T4): registro único y de solo lectura. Recompensas (T5): catálogo + historial de canjes.
+ * Promociones (T6): motor centralizado (aún no se aplica en la operación). Configuración llega en T7.
  */
 const pending = () => import('./fidelizacion-pendiente.component').then((m) => m.FidelizacionPendienteComponent);
 
@@ -23,17 +24,7 @@ const routes: Routes = [
   },
   {
     path: 'promociones',
-    loadComponent: pending,
-    data: {
-      title: 'Promociones y campañas', icon: 'pi-megaphone', tanda: 'T6',
-      description: 'Motor centralizado de promociones, independiente del sistema de puntos.',
-      items: [
-        'Canales: Landing Page, Recepción y Reservas por WhatsApp.',
-        'Condiciones combinables (todas o alguna) y beneficios configurables.',
-        'Restricciones de fechas, horarios, límites de uso, compatibilidad y prioridad.',
-        'Resumen de condiciones y beneficios antes de guardar.',
-      ],
-    },
+    loadComponent: () => import('./promociones/promociones.component').then((m) => m.PromocionesComponent),
   },
   {
     path: 'configuracion',

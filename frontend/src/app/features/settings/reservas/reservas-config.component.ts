@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { HttpClient, type HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { DecimalPipe } from '@angular/common';
 import { ButtonModule } from 'primeng/button';
 import { DialogModule } from 'primeng/dialog';
@@ -85,7 +86,7 @@ function mergeCfg(raw: Partial<ReservasConfig> | null | undefined): ReservasConf
 @Component({
   selector: 'app-reservas-config',
   standalone: true,
-  imports: [DecimalPipe, FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, MultiSelectModule, ToggleSwitchModule, TagModule],
+  imports: [DecimalPipe, FormsModule, RouterLink, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, MultiSelectModule, ToggleSwitchModule, TagModule],
   templateUrl: './reservas-config.component.html',
   styleUrls: ['./reservas-config.component.scss'],
 })
@@ -131,19 +132,14 @@ export class ReservasConfigComponent implements OnInit {
     { label: 'A4', value: 'A4' },
     { label: 'Ticket 80 mm', value: 'TICKET' },
   ];
-  readonly tipoPromoOpts = [
-    { label: 'Descuento fijo', value: 'FIJO' },
-    { label: 'Descuento porcentual', value: 'PORCENTAJE' },
-    { label: 'Tiempo adicional', value: 'TIEMPO' },
-  ];
   readonly ambitoOpts = [
     { label: 'Reserva', value: 'RESERVA' },
     { label: 'Estadía', value: 'ESTADIA' },
   ];
 
   // Editores
-  promoDialog = false;
-  promoForm: Promo = this.emptyPromo();
+  /** Las promociones se gestionan en el motor centralizado (Fidelización › Promociones y campañas, T6). */
+  readonly canSeePromotions = this.auth.can('loyalty', 'view');
   policyDialog = false;
   policyForm: Policy = this.emptyPolicy();
   policyPreview = false;
@@ -172,25 +168,11 @@ export class ReservasConfigComponent implements OnInit {
     });
   }
 
-  emptyPromo(): Promo {
-    return { id: uid(), nombre: '', tipo: 'PORCENTAJE', valor: 0, desde: '', hasta: '', tarifas: '', condicionPago: '', compatible: false };
-  }
   emptyPolicy(): Policy {
     return { id: uid(), nombre: '', version: 'v1', ambito: 'RESERVA', vigenciaDesde: '', vigenciaHasta: '', textoCliente: '', reglas: '' };
   }
 
-  // Promociones
-  openPromo(p?: Promo): void {
-    this.promoForm = p ? { ...p } : this.emptyPromo();
-    this.promoDialog = true;
-  }
-  savePromo(): void {
-    if (!this.promoForm.nombre.trim()) { this.messages.add({ severity: 'warn', summary: 'Falta nombre', detail: 'Indica el nombre de la promoción.' }); return; }
-    const i = this.cfg.promociones.findIndex((x) => x.id === this.promoForm.id);
-    if (i >= 0) this.cfg.promociones[i] = { ...this.promoForm };
-    else this.cfg.promociones = [...this.cfg.promociones, { ...this.promoForm }];
-    this.promoDialog = false;
-  }
+  // Promociones heredadas (lista anterior, sin uso operativo): solo se pueden quitar.
   removePromo(p: Promo): void {
     this.cfg.promociones = this.cfg.promociones.filter((x) => x.id !== p.id);
   }

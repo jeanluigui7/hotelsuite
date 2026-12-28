@@ -6,6 +6,7 @@ import { requirePermission, requireAnyPermission } from '../../middlewares/rbac.
 import { loyaltyController } from './loyalty.controller';
 import { loyaltyLevelsController } from './loyalty-levels.controller';
 import { loyaltyRewardsController } from './loyalty-rewards.controller';
+import { loyaltyPromotionsController } from './loyalty-promotions.controller';
 
 export const loyaltyRouter = Router();
 
@@ -47,3 +48,14 @@ loyaltyRouter.delete('/loyalty/rewards/:id', requirePermission('loyalty', 'delet
 loyaltyRouter.get('/loyalty/redemptions', requirePermission('loyalty', 'view'), asyncHandler(loyaltyRewardsController.listRedemptions));
 // Canjes en la ficha del cliente (mismos permisos de lectura que Clientes; misma fuente).
 loyaltyRouter.get('/guests/:id/loyalty-redemptions', anyRead, asyncHandler(loyaltyRewardsController.guestRedemptions));
+
+// ── Promociones y campañas (T6): motor centralizado; aún no se aplica en reservas, alquileres ni cobros ──
+loyaltyRouter.get('/loyalty/promotions', requirePermission('loyalty', 'view'), asyncHandler(loyaltyPromotionsController.list));
+loyaltyRouter.get('/loyalty/promotions/overview', requirePermission('loyalty', 'view'), asyncHandler(loyaltyPromotionsController.overview));
+// Simulador de solo lectura (POST por el cuerpo del escenario; no escribe nada).
+loyaltyRouter.post('/loyalty/promotions/simulate', requirePermission('loyalty', 'view'), asyncHandler(loyaltyPromotionsController.simulate));
+loyaltyRouter.get('/loyalty/promotions/:id', requirePermission('loyalty', 'view'), asyncHandler(loyaltyPromotionsController.getById));
+loyaltyRouter.post('/loyalty/promotions', requirePermission('loyalty', 'create'), asyncHandler(loyaltyPromotionsController.create));
+loyaltyRouter.put('/loyalty/promotions/:id', requirePermission('loyalty', 'edit'), asyncHandler(loyaltyPromotionsController.update));
+loyaltyRouter.patch('/loyalty/promotions/:id/status', requirePermission('loyalty', 'edit'), asyncHandler(loyaltyPromotionsController.setStatus));
+loyaltyRouter.delete('/loyalty/promotions/:id', requirePermission('loyalty', 'delete'), asyncHandler(loyaltyPromotionsController.remove));

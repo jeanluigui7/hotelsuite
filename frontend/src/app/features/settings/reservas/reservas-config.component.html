@@ -221,13 +221,18 @@
         }
 
         @case ('promociones') {
-          <div class="panel-head"><h3>Promociones</h3><p-button label="Agregar promoción" icon="pi pi-plus" size="small" (onClick)="openPromo()" /></div>
-          @if (cfg.promociones.length === 0) { <p class="muted small">Sin promociones. El tiempo adicional debe incluirse en el cálculo de ocupación (al conectar).</p> }
-          @for (p of cfg.promociones; track p.id) {
-            <div class="row-item">
-              <div><strong>{{ p.nombre }}</strong> <p-tag [value]="p.tipo === 'FIJO' ? 'Fijo' : p.tipo === 'PORCENTAJE' ? '%' : 'Tiempo'" severity="info" /><div class="muted small">{{ p.desde }} → {{ p.hasta }} @if (p.compatible) { · compatible con otras } @else { · no acumulable }</div></div>
-              <div class="cat-actions"><p-button icon="pi pi-pencil" [text]="true" size="small" (onClick)="openPromo(p)" /><p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" (onClick)="removePromo(p)" /></div>
-            </div>
+          <div class="panel-head"><h3>Promociones</h3>
+            @if (canSeePromotions) { <a class="p-button p-button-sm p-button-outlined" routerLink="/fidelizacion/promociones"><i class="pi pi-megaphone"></i>&nbsp;Ir a Promociones y campañas</a> }
+          </div>
+          <p class="muted small">Las promociones de reservas se crean y administran en un único lugar: <strong>Fidelización › Promociones y campañas</strong>, el motor compartido por Reservas, Recepción y Landing Page (canal «Reservas por WhatsApp» incluido). Así no hay dos listas que se contradigan.@if (!canSeePromotions) { Pide acceso a un administrador si necesitas gestionarlas. }</p>
+          @if (cfg.promociones.length) {
+            <p class="muted small">Lista anterior (sin uso en la operación). Puedes quitarlas y recrearlas en el motor centralizado; los cambios se guardan con «Guardar».</p>
+            @for (p of cfg.promociones; track p.id) {
+              <div class="row-item">
+                <div><strong>{{ p.nombre }}</strong> <p-tag value="Anterior" severity="secondary" /><div class="muted small">{{ p.desde }} → {{ p.hasta }}</div></div>
+                <div class="cat-actions"><p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" ariaLabel="Quitar" (onClick)="removePromo(p)" /></div>
+              </div>
+            }
           }
         }
 
@@ -257,24 +262,6 @@
     </div>
   </div>
 </section>
-
-<!-- Editor de promoción -->
-<p-dialog [(visible)]="promoDialog" [modal]="true" [style]="{ width: '680px' }" header="Promoción">
-  <div class="grid">
-    <div class="fld"><label>Nombre</label><input pInputText [(ngModel)]="promoForm.nombre" /></div>
-    <div class="fld"><label>Tipo de descuento</label><p-select [options]="tipoPromoOpts" optionLabel="label" optionValue="value" [(ngModel)]="promoForm.tipo" styleClass="w-full" /></div>
-    <div class="fld"><label>{{ promoForm.tipo === 'TIEMPO' ? 'Tiempo adicional (min)' : promoForm.tipo === 'FIJO' ? 'Monto (S/)' : 'Porcentaje (%)' }}</label><p-inputNumber [(ngModel)]="promoForm.valor" styleClass="w-full" /></div>
-    <div class="fld"><label>Desde</label><input type="date" [(ngModel)]="promoForm.desde" /></div>
-    <div class="fld"><label>Hasta</label><input type="date" [(ngModel)]="promoForm.hasta" /></div>
-    <div class="fld"><label>Tarifas aplicables</label><input pInputText [(ngModel)]="promoForm.tarifas" placeholder="Ej. Matrimonial, Suite" /></div>
-    <div class="fld"><label>Condición de pago</label><input pInputText [(ngModel)]="promoForm.condicionPago" /></div>
-  </div>
-  <label class="chk"><p-toggleswitch [(ngModel)]="promoForm.compatible" /> Compatible con otras promociones</label>
-  <ng-template pTemplate="footer">
-    <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="promoDialog = false" />
-    <p-button label="Guardar" icon="pi pi-check" (onClick)="savePromo()" />
-  </ng-template>
-</p-dialog>
 
 <!-- Editor de política -->
 <p-dialog [(visible)]="policyDialog" [modal]="true" [style]="{ width: '720px' }" header="Política">

@@ -256,7 +256,7 @@ const VALUE_META: Record<RewardType, { label: string; suffix: string; prefix: st
           <div><dt>Vinculado a</dt><dd>{{ link(d) || '—' }}</dd></div>
           <div><dt>Niveles</dt><dd>{{ d.tiers.length ? tierNames(d) : 'Todos' }}</dd></div>
           <div><dt>Vigencia</dt><dd>{{ validity(d) }}</dd></div>
-          <div><dt>Usos</dt><dd>{{ d.usageCount | number }} de {{ d.usageLimitTotal ? (d.usageLimitTotal | number) : 'sin límite' }}</dd></div>
+          <div><dt>Usos</dt><dd>{{ d.usageCount | number }}{{ d.usageLimitTotal ? ' de ' + (d.usageLimitTotal | number) : ' (sin límite)' }}</dd></div>
           <div><dt>Límite por cliente</dt><dd>{{ d.usageLimitPerGuest ?? 'Sin límite' }}</dd></div>
           <div class="s3"><dt>Compatibilidad</dt><dd>{{ compatText(d.compatibility) }}</dd></div>
           <div class="s3"><dt>Restricciones</dt><dd>{{ d.restrictions || 'Sin restricciones' }}</dd></div>

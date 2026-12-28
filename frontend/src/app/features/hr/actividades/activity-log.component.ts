@@ -37,6 +37,10 @@ const ACTIVITY_LABEL: Record<string, string> = {
   ATTENDANCE_IN: 'Marcación de entrada', ATTENDANCE_OUT: 'Marcación de salida',
   LOYALTY_LEVEL_CREATE: 'Nivel creado', LOYALTY_LEVEL_UPDATE: 'Nivel modificado', LOYALTY_LEVEL_STATUS: 'Estado de nivel',
   LOYALTY_LEVEL_DELETE: 'Nivel eliminado', LOYALTY_LEVEL_RULES: 'Reglas de nivel', LOYALTY_LEVEL_REFERENCE: 'Niveles de referencia',
+  LOYALTY_REWARD_CREATE: 'Recompensa creada', LOYALTY_REWARD_UPDATE: 'Recompensa modificada', LOYALTY_REWARD_STATUS: 'Estado de recompensa',
+  LOYALTY_REWARD_DELETE: 'Recompensa eliminada',
+  LOYALTY_PROMOTION_CREATE: 'Promoción creada', LOYALTY_PROMOTION_UPDATE: 'Promoción modificada', LOYALTY_PROMOTION_STATUS: 'Estado de promoción',
+  LOYALTY_PROMOTION_DELETE: 'Promoción eliminada',
 };
 const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde', NOCHE: 'Noche', FUERA_DE_TURNO: 'Fuera de turno' };
 const AREA_CLASS: Record<string, string> = {

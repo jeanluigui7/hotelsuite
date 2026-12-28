@@ -38,7 +38,8 @@ const parseCompat = (s: string | null): RewardCompatibility => {
   const d = { withPromotions: false, withTierDiscount: false, withOtherRewards: false };
   try { return { ...d, ...(s ? JSON.parse(s) as Partial<RewardCompatibility> : {}) }; } catch { return d; }
 };
-const dateOnly = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+/** Fecha local de Perú (UTC−5): validTo se guarda 23:59:59 Perú = 04:59 UTC del día siguiente. */
+const dateOnly = (d: Date | null) => (d ? new Date(d.getTime() - 5 * 3600_000).toISOString().slice(0, 10) : null);
 /** Fechas de vigencia: día completo en hora de Perú (UTC−5). */
 const startOfDay = (s: string) => new Date(`${s}T00:00:00-05:00`);
 const endOfDay = (s: string) => new Date(`${s}T23:59:59.999-05:00`);
