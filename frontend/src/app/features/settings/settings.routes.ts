@@ -33,8 +33,9 @@ const routes: Routes = [
   },
   {
     path: 'tiers',
-    // Reubicado en Clientes y Fidelización › Niveles de fidelización (se conserva el enlace antiguo).
-    redirectTo: '/fidelizacion/niveles',
+    // Tiers POR SUCURSAL (descuento del check-in) con el permiso de Configuraciones de siempre. También se
+    // muestran en Fidelización › Niveles › «Tiers por sucursal» para quien tenga el permiso de fidelización.
+    loadComponent: () => import('./tiers/client-tiers.component').then((m) => m.ClientTiersComponent),
   },
   {
     path: 'clientes',

@@ -2,7 +2,7 @@ import { Routes } from '@angular/router';
 
 /**
  * Módulo «Clientes y Fidelización». Clientes vive en /clientes (compartido con recepción).
- * Niveles reutiliza la pantalla existente de Tiers de Clientes (se amplía en la T3).
+ * Niveles (T3): niveles globales del Club + pestaña con los tiers por sucursal de siempre.
  * El resto de submenús se construye por tandas (T4–T7).
  */
 const pending = () => import('./fidelizacion-pendiente.component').then((m) => m.FidelizacionPendienteComponent);
@@ -11,7 +11,7 @@ const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'niveles' },
   {
     path: 'niveles',
-    loadComponent: () => import('../settings/tiers/client-tiers.component').then((m) => m.ClientTiersComponent),
+    loadComponent: () => import('./niveles/niveles.component').then((m) => m.NivelesComponent),
   },
   {
     path: 'movimientos',

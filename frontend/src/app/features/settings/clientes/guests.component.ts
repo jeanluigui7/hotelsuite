@@ -499,9 +499,10 @@ export class GuestsComponent implements OnInit {
     this.http.get<ApiResponse<Stats>>(`${this.apiUrl}/guests/stats`).subscribe((r) => this.stats.set(r.data ?? null));
   }
 
-  /** Niveles para el filtro (los niveles de fidelización se amplían en la T3). */
+  /** Niveles para el filtro «Nivel de fidelización». */
   private loadTiers(): void {
-    this.http.get<ApiResponse<{ id: string; name: string; status: string }[]>>(`${this.apiUrl}/client-tiers`, { params: { pageSize: '100' } }).subscribe({
+    // Niveles GLOBALES del Club RIZZOS (la cuenta de fidelización referencia estos niveles).
+    this.http.get<ApiResponse<{ id: string; name: string; status: string }[]>>(`${this.apiUrl}/loyalty/levels/options`).subscribe({
       next: (r) => this.tierOpts.set([{ label: 'Todos', value: '' }, ...(r.data ?? []).map((t) => ({ label: t.name + (t.status === 'active' ? '' : ' (inactivo)'), value: t.id }))]),
       error: () => {},
     });
