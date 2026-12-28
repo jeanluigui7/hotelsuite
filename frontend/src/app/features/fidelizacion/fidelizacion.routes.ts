@@ -3,7 +3,7 @@ import { Routes } from '@angular/router';
 /**
  * Módulo «Clientes y Fidelización». Clientes vive en /clientes (compartido con recepción).
  * Niveles (T3): niveles globales del Club + pestaña con los tiers por sucursal de siempre.
- * El resto de submenús se construye por tandas (T4–T7).
+ * Movimientos (T4): registro único y de solo lectura. El resto se construye por tandas (T5–T7).
  */
 const pending = () => import('./fidelizacion-pendiente.component').then((m) => m.FidelizacionPendienteComponent);
 
@@ -15,18 +15,7 @@ const routes: Routes = [
   },
   {
     path: 'movimientos',
-    loadComponent: pending,
-    data: {
-      title: 'Movimientos de puntos', icon: 'pi-history', tanda: 'T4',
-      description: 'Registro centralizado y auditable de todos los movimientos del programa de fidelización.',
-      items: [
-        'Acumulación, canje, bonificación, vencimiento, reversión, ajuste manual y reinicio administrativo.',
-        'Filtros por cliente, DNI, identificador, referencia, periodo, tipo, origen, estado y usuario.',
-        'Detalle con regla, multiplicador y nivel congelados al momento de la operación.',
-        'Sin edición ni borrado: las correcciones se hacen con movimientos compensatorios autorizados.',
-        'Exportación a Excel respetando filtros y permisos.',
-      ],
-    },
+    loadComponent: () => import('./movimientos/movimientos.component').then((m) => m.MovimientosComponent),
   },
   {
     path: 'recompensas',

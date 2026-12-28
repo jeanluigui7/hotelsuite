@@ -37,6 +37,7 @@ export const ORIGIN_TYPE_LABEL: Record<OriginType, string> = {
 
 export const MOVEMENT_STATUSES = ['CONFIRMED', 'REVERSED'] as const;
 export type MovementStatus = (typeof MOVEMENT_STATUSES)[number];
+export const MOVEMENT_STATUS_LABEL: Record<MovementStatus, string> = { CONFIRMED: 'Confirmado', REVERSED: 'Revertido' };
 
 /** Tipos que generan un LOTE de puntos (entradas con saldo restante y posible vencimiento). */
 export const LOT_TYPES: readonly MovementType[] = ['ACCUMULATION', 'BONUS', 'ADJUSTMENT'];

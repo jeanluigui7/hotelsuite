@@ -109,6 +109,28 @@ export const loyaltyRepository = {
       prisma.loyaltyMovement.count({ where }),
     ]);
   },
+  movementsSummary(where: Prisma.LoyaltyMovementWhereInput) {
+    return Promise.all([
+      prisma.loyaltyMovement.count({ where }),
+      prisma.loyaltyMovement.aggregate({ where: { AND: [where, { points: { gt: 0 } }] }, _sum: { points: true } }),
+      prisma.loyaltyMovement.aggregate({ where: { AND: [where, { points: { lt: 0 } }] }, _sum: { points: true } }),
+      prisma.loyaltyMovement.count({ where: { AND: [where, { status: 'REVERSED' }] } }),
+      prisma.loyaltyMovement.groupBy({ by: ['type'], where, _count: { _all: true }, _sum: { points: true } }),
+    ]);
+  },
+  /** Responsables distintos (usuarios con nombre congelado), sucursales de origen y si hay movimientos del sistema. */
+  async movementResponsibles(): Promise<[{ userId: string; userName: string | null }[], string[], boolean]> {
+    const [users, branches, sys] = await Promise.all([
+      prisma.loyaltyMovement.findMany({ where: { userId: { not: null } }, distinct: ['userId'], select: { userId: true, userName: true }, orderBy: { userName: 'asc' } }),
+      prisma.loyaltyMovement.findMany({ where: { branchId: { not: null } }, distinct: ['branchId'], select: { branchId: true } }),
+      prisma.loyaltyMovement.count({ where: { isSystem: true } }),
+    ]);
+    return [
+      users.filter((u): u is { userId: string; userName: string | null } => !!u.userId),
+      branches.map((b) => b.branchId).filter((x): x is string => !!x),
+      sys > 0,
+    ];
+  },
   movementDetail(id: string) {
     return prisma.loyaltyMovement.findUnique({
       where: { id },

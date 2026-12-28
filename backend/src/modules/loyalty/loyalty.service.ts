@@ -7,13 +7,46 @@ import {
   DEFAULT_BRANCH_CONFIG, DEFAULT_GLOBAL_CONFIG, loyaltyBranchSchema, loyaltyGlobalSchema, mergeSections, programActive,
   type LoyaltyBranchConfig, type LoyaltyGlobalConfig,
 } from './loyalty-config';
-import { MOVEMENT_TYPE_LABEL, ORIGIN_TYPE_LABEL, type MovementType, type OriginType } from './loyalty.constants';
-import type { ListMovementsQuery } from './loyalty.schema';
+import {
+  MOVEMENT_STATUSES, MOVEMENT_STATUS_LABEL, MOVEMENT_TYPES, MOVEMENT_TYPE_LABEL, ORIGIN_TYPES, ORIGIN_TYPE_LABEL,
+  type MovementStatus, type MovementType, type OriginType,
+} from './loyalty.constants';
+import type { ListMovementsQuery, MovementFilters } from './loyalty.schema';
 
 const parseJson = (s: string | null): unknown => { if (!s) return null; try { return JSON.parse(s); } catch { return null; } };
 const fullName = (g: { firstName: string; lastName: string | null } | null | undefined): string => (g ? `${g.firstName} ${g.lastName ?? ''}`.trim() : '—');
 
 type MovementRow = Awaited<ReturnType<typeof loyaltyRepository.listMovements>>[0][number];
+
+/** Responsable «Sistema» en el filtro de usuario (movimientos automáticos: vencimientos, procesos). */
+export const SYSTEM_USER = 'SYSTEM';
+const EXPORT_LIMIT = 10_000;
+
+/** Filtros del historial (MISMA construcción para listado, indicadores y exportación). */
+function buildMovementWhere(q: MovementFilters): Prisma.LoyaltyMovementWhereInput {
+  const where: Prisma.LoyaltyMovementWhereInput = {};
+  const and: Prisma.LoyaltyMovementWhereInput[] = [];
+  if (q.guestId) where.guestId = q.guestId;
+  if (q.type) where.type = q.type;
+  if (q.originType) where.originType = q.originType;
+  if (q.status) where.status = q.status;
+  if (q.originBranchId) where.branchId = q.originBranchId;
+  if (q.userId === SYSTEM_USER) where.isSystem = true;
+  else if (q.userId) where.userId = q.userId;
+  if (q.from || q.to) where.createdAt = { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(q.to) } : {}) };
+  if (q.search) {
+    const s = q.search.trim();
+    // Nombre completo: cada palabra debe aparecer en el nombre o el apellido («maria perez»).
+    const tokens = s.split(/\s+/).filter(Boolean).slice(0, 5);
+    and.push({ OR: [
+      { code: { contains: s } }, { originRef: { contains: s } }, { originId: { contains: s } },
+      { account: { guest: { documentNumber: { contains: s } } } },
+      { account: { guest: { AND: tokens.map((t) => ({ OR: [{ firstName: { contains: t } }, { lastName: { contains: t } }] })) } } },
+    ] });
+  }
+  if (and.length) where.AND = and;
+  return where;
+}
 
 function serializeMovement(m: MovementRow, branchMap: Map<string, string>) {
   const g = m.account?.guest;
@@ -28,7 +61,7 @@ function serializeMovement(m: MovementRow, branchMap: Map<string, string>) {
     redeemableBefore: m.redeemableBefore, redeemableAfter: m.redeemableAfter,
     categoryBefore: m.categoryBefore, categoryAfter: m.categoryAfter,
     expiresAt: m.expiresAt, remainingPoints: m.remainingPoints,
-    status: m.status, responsible: m.isSystem ? 'Sistema' : (m.userName ?? '—'), isSystem: m.isSystem,
+    status: m.status, statusLabel: MOVEMENT_STATUS_LABEL[m.status as MovementStatus] ?? m.status, responsible: m.isSystem ? 'Sistema' : (m.userName ?? '—'), isSystem: m.isSystem,
   };
 }
 
@@ -48,23 +81,7 @@ export const loyaltyService = {
 
   // ── Movimientos: listado único (ficha del cliente y submenú consultan esta misma función) ──
   async listMovements(q: ListMovementsQuery) {
-    const where: Prisma.LoyaltyMovementWhereInput = {};
-    const and: Prisma.LoyaltyMovementWhereInput[] = [];
-    if (q.guestId) where.guestId = q.guestId;
-    if (q.type) where.type = q.type;
-    if (q.originType) where.originType = q.originType;
-    if (q.status) where.status = q.status;
-    if (q.originBranchId) where.branchId = q.originBranchId;
-    if (q.userId) where.userId = q.userId;
-    if (q.from || q.to) where.createdAt = { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(q.to) } : {}) };
-    if (q.search) {
-      const s = q.search;
-      and.push({ OR: [
-        { code: { contains: s } }, { originRef: { contains: s } }, { originId: { contains: s } },
-        { account: { guest: { OR: [{ documentNumber: { contains: s } }, { firstName: { contains: s } }, { lastName: { contains: s } }] } } },
-      ] });
-    }
-    if (and.length) where.AND = and;
+    const where = buildMovementWhere(q);
     const sortable = ['createdAt', 'points', 'code', 'type'] as const;
     const field = (sortable as readonly string[]).includes(q.sortBy ?? '') ? (q.sortBy as string) : 'createdAt';
     const orderBy = { [field]: q.sortBy ? q.sortDir : 'desc' } as Prisma.LoyaltyMovementOrderByWithRelationInput;
@@ -72,6 +89,44 @@ export const loyaltyService = {
     const branches = await loyaltyRepository.branchNames([...new Set(rows.map((r) => r.branchId).filter((x): x is string => !!x))]);
     const branchMap = new Map(branches.map((b) => [b.id, b.name]));
     return { items: rows.map((r) => serializeMovement(r, branchMap)), meta: pageMeta(q, total) };
+  },
+
+  /** Indicadores del listado con los MISMOS filtros (entradas, salidas, revertidos, por tipo). */
+  async movementsSummary(q: MovementFilters) {
+    const where = buildMovementWhere(q);
+    const [total, pin, pout, reversed, byType] = await loyaltyRepository.movementsSummary(where);
+    return {
+      total,
+      pointsIn: pin._sum.points ?? 0,
+      pointsOut: Math.abs(pout._sum.points ?? 0),
+      reversed,
+      byType: byType.map((t) => ({ type: t.type, label: MOVEMENT_TYPE_LABEL[t.type as MovementType] ?? t.type, count: t._count._all, points: t._sum.points ?? 0 })),
+    };
+  },
+
+  /** Catálogos para los filtros: tipos, orígenes, estados, responsables y sucursales de origen. */
+  async movementFilterOptions() {
+    const [users, branchIds, hasSystem] = await loyaltyRepository.movementResponsibles();
+    const branches = await loyaltyRepository.branchNames(branchIds);
+    return {
+      types: MOVEMENT_TYPES.map((v) => ({ value: v, label: MOVEMENT_TYPE_LABEL[v] })),
+      origins: ORIGIN_TYPES.map((v) => ({ value: v, label: ORIGIN_TYPE_LABEL[v] })),
+      statuses: MOVEMENT_STATUSES.map((v) => ({ value: v, label: MOVEMENT_STATUS_LABEL[v] })),
+      users: [
+        ...(hasSystem ? [{ value: SYSTEM_USER, label: 'Sistema' }] : []),
+        ...users.map((u) => ({ value: u.userId, label: u.userName ?? 'Usuario' })),
+      ],
+      branches: branches.map((b) => ({ value: b.id, label: b.name })),
+    };
+  },
+
+  /** Exportación (Excel/CSV) con los MISMOS filtros; tope de seguridad de filas. */
+  async exportMovements(q: MovementFilters) {
+    const where = buildMovementWhere(q);
+    const [rows, total] = await loyaltyRepository.listMovements(where, 0, EXPORT_LIMIT, { createdAt: 'desc' });
+    const branches = await loyaltyRepository.branchNames([...new Set(rows.map((r) => r.branchId).filter((x): x is string => !!x))]);
+    const branchMap = new Map(branches.map((b) => [b.id, b.name]));
+    return { items: rows.map((r) => serializeMovement(r, branchMap)), total, truncated: total > rows.length };
   },
 
   /** Detalle completo del movimiento (regla congelada, lotes consumidos, reversión). */

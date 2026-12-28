@@ -23,6 +23,21 @@ export const loyaltyController = {
     res.status(200).json(ok(items, meta));
   },
 
+  async movementsSummary(req: Request, res: Response): Promise<void> {
+    const q = listMovementsQuerySchema.parse(req.query);
+    res.status(200).json(ok(await loyaltyService.movementsSummary(q)));
+  },
+
+  async movementFilterOptions(_req: Request, res: Response): Promise<void> {
+    res.status(200).json(ok(await loyaltyService.movementFilterOptions()));
+  },
+
+  async exportMovements(req: Request, res: Response): Promise<void> {
+    const q = listMovementsQuerySchema.parse(req.query);
+    const { items, total, truncated } = await loyaltyService.exportMovements(q);
+    res.status(200).json(ok(items, { total, truncated }));
+  },
+
   async movementDetail(req: Request, res: Response): Promise<void> {
     res.status(200).json(ok(await loyaltyService.movementDetail(req.params.id)));
   },

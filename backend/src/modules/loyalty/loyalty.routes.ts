@@ -13,6 +13,10 @@ loyaltyRouter.use(authenticate(), tenant());
 // Clientes y Fidelización (T2: solo LECTURA; no hay endpoints que generen, canjeen ni reinicien puntos).
 loyaltyRouter.get('/loyalty/config', requireAnyPermission(['loyalty', 'view'], ['settings', 'view'], ['operations', 'view']), asyncHandler(loyaltyController.config));
 loyaltyRouter.get('/loyalty/movements', requirePermission('loyalty', 'view'), asyncHandler(loyaltyController.listMovements));
+// T4: indicadores, catálogos de filtros y exportación (rutas fijas ANTES de /:id). Solo lectura.
+loyaltyRouter.get('/loyalty/movements/summary', requirePermission('loyalty', 'view'), asyncHandler(loyaltyController.movementsSummary));
+loyaltyRouter.get('/loyalty/movements/filters', requirePermission('loyalty', 'view'), asyncHandler(loyaltyController.movementFilterOptions));
+loyaltyRouter.get('/loyalty/movements/export', requirePermission('loyalty', 'view'), asyncHandler(loyaltyController.exportMovements));
 loyaltyRouter.get('/loyalty/movements/:id', requireAnyPermission(['loyalty', 'view'], ['settings', 'view'], ['operations', 'view']), asyncHandler(loyaltyController.movementDetail));
 // Historial de puntos en la ficha del cliente (mismos permisos de lectura que Clientes; misma fuente).
 loyaltyRouter.get('/guests/:id/loyalty-movements', requireAnyPermission(['loyalty', 'view'], ['settings', 'view'], ['operations', 'view']), asyncHandler(loyaltyController.guestMovements));
