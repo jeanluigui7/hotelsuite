@@ -6,7 +6,7 @@ import { recordActivity } from '../../activity-log/activity.emitter';
 import { waMessagingService } from '../wa-messaging.service';
 import { waEventsConfig, type EventsConfigDto } from './wa-events.config';
 import { waEvents } from './wa-events.service';
-import { EVENT_CATALOG, WELCOME_OPTIONS, eventDef, renderEventTemplate, unknownVariables, type EventKey } from './wa-events.catalog';
+import { EVENT_CATALOG, WELCOME_OPTIONS, eventDef, renderEventTemplate, stripLoyaltyLines, unknownVariables, type EventKey } from './wa-events.catalog';
 
 export const previewSchema = z.object({
   key: z.string().min(1),
@@ -32,6 +32,8 @@ export const waEventsAdminService = {
         variables: e.variables,
         defaultTemplate: e.template,
         minutesBefore: e.minutesBefore ?? null,
+        category: e.category ?? 'STAY',
+        comingSoon: !!e.comingSoon,
       })),
       welcomeOptions: Object.entries(WELCOME_OPTIONS).map(([key, v]) => ({ key, label: v.label, default: v.default })),
     };
@@ -56,11 +58,14 @@ export const waEventsAdminService = {
     const branchId = requireActiveBranch(scope);
     const def = eventDef(dto.key);
     if (!def) throw new ValidationError('Evento desconocido.');
+    if (def.comingSoon) throw new ValidationError('Los eventos de Fidelización aún no están conectados: no se envían pruebas.');
     const bad = unknownVariables(def, dto.template);
     if (bad.length) throw new ValidationError(`Variables no válidas para este evento: ${bad.map((b) => `{${b}}`).join(', ')}.`);
     const cfg = await waEventsConfig.get(branchId);
     const instanceId = def.audience === 'INTERNAL' ? (cfg.internal[def.key]?.instanceId ?? cfg.defaultInstanceId) : cfg.defaultInstanceId;
-    const body = `🧪 *PRUEBA* (datos de ejemplo)\n\n${waEvents.preview(def.key as EventKey, dto.template, dto.options ?? {}) || renderEventTemplate(dto.template, def.sample)}`;
+    // La prueba refleja lo que se enviaría hoy: sin las líneas de fidelización (aún no conectada).
+    const template = stripLoyaltyLines(dto.template);
+    const body = `🧪 *PRUEBA* (datos de ejemplo)\n\n${waEvents.preview(def.key as EventKey, template, dto.options ?? {}) || renderEventTemplate(template, def.sample)}`;
     const msg = await waMessagingService.enqueue(
       {
         branchId,

@@ -30,6 +30,9 @@ const VAR_LABEL: Record<string, string> = {
   previous_room: 'Hab. anterior', change_amount: 'Monto vuelto', date: 'Fecha y hora', reservation_code: 'Código reserva',
   paid_amount: 'Pagado', balance_amount: 'Saldo', source: 'Área', items_list: 'Lista de ítems', notes: 'Observaciones',
   area: 'Área', reason: 'Motivo', fault: 'Falla', category: 'Categoría', severity: 'Gravedad', observation: 'Observación', status: 'Estado',
+  loyalty_points_earned: '⭐ Puntos ganados', loyalty_balance: '⭐ Saldo disponible', loyalty_points_redeemed: '⭐ Puntos canjeados',
+  loyalty_tier: '⭐ Nivel', loyalty_equivalence: '⭐ Equivalencia S/', loyalty_expiration_date: '⭐ Fecha de vencimiento',
+  loyalty_expiring_points: '⭐ Puntos por vencer', loyalty_info: '⭐ Bloque Club RIZZOS',
 };
 
 /** Configuración editable de un evento (huésped o interno). */
@@ -55,6 +58,7 @@ export interface EventModel {
           <span class="t">{{ model().title }}</span>
           <span class="d">{{ def().description }}</span>
         </button>
+        @if (def().comingSoon) { <span class="soon">Próximamente</span> }
         <p-tag [value]="model().enabled ? 'Activo' : 'Apagado'" [severity]="model().enabled ? 'success' : 'secondary'" />
         @if (audience() === 'INTERNAL') {
           <span class="count" [class.warn]="model().enabled && !totalRecipients()" title="Destinatarios (administrador / dueño + adicionales)"><i class="pi pi-users"></i> {{ totalRecipients() }}</span>
@@ -113,6 +117,9 @@ export interface EventModel {
             </div>
             <textarea #ta pTextarea rows="14" [(ngModel)]="model().template" [disabled]="!canEdit()" (ngModelChange)="changed(true)"></textarea>
             <small class="tiny">Formato de WhatsApp: <code>*negrita*</code> · <code>_cursiva_</code> · <code>~tachado~</code>. Las líneas con una variable vacía se omiten solas.</small>
+            @if (usesLoyalty() && !def().comingSoon) {
+              <p class="note"><i class="pi pi-star"></i> Las líneas con datos del Club RIZZOS (⭐) solo se ven en la vista previa: no se envían mientras la fidelización no esté conectada.</p>
+            }
             @if (unknown().length) {
               <p class="warn"><i class="pi pi-exclamation-triangle"></i> Variables no válidas para este evento: {{ unknownText() }}. No se podrá guardar.</p>
             }
@@ -126,7 +133,9 @@ export interface EventModel {
             <div class="phone">
               <div class="bubble" [innerHTML]="previewHtml()"></div>
             </div>
-            @if (canEdit()) {
+            @if (def().comingSoon) {
+              <p class="note"><i class="pi pi-lock"></i> Evento preparado sin disparador: no se envía aunque esté activo y no admite mensajes de prueba.</p>
+            } @else if (canEdit()) {
               <div class="test">
                 <label>Enviar prueba a</label>
                 <div class="test-row">
@@ -190,6 +199,8 @@ export interface EventModel {
       .test-row { display: flex; gap: 0.4rem; }
       .test-row .cc { flex: 0 0 4.2rem; }
       .test-row input:not(.cc) { flex: 1; min-width: 0; }
+      .soon { font-size: 0.66rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 999px; background: rgba(148, 163, 184, 0.2); color: var(--p-text-muted-color, #8aa0ba); white-space: nowrap; }
+      .note { margin: 0; font-size: 0.8rem; color: var(--p-text-muted-color, #8aa0ba); display: flex; gap: 0.4rem; align-items: flex-start; padding: 0.45rem 0.6rem; border-radius: 8px; background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.25); }
       .result { margin: 0; font-size: 0.82rem; color: #86efac; display: flex; gap: 0.4rem; align-items: flex-start; }
       .result.fail { color: #fca5a5; }
       .result.pend { color: #fcd34d; }
@@ -255,6 +266,11 @@ export class WaEventEditorComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.sub?.unsubscribe();
+  }
+
+  /** La plantilla usa variables de fidelización (no se envían todavía). */
+  usesLoyalty(): boolean {
+    return this.model().template.includes('{loyalty_');
   }
 
   varLabel(v: string): string {

@@ -15,11 +15,13 @@ import type { ApiResponse } from '../../../core/models/api-response.model';
 import { AuthService } from '../../../core/auth/auth.service';
 import { PrintingService } from '../../../core/printing/printing.service';
 import { PrintBridgePanelComponent } from './print-bridge-panel.component';
-import { buildComandaTicket, sampleComandaData, SAMPLE_IDENTITY, identityFromBranch, type ComandaKind, type ComandaIdentity } from './comanda-ticket';
+import { buildComandaTicket, sampleComandaData, SAMPLE_IDENTITY, SAMPLE_LOYALTY_DATA, identityFromBranch, type ComandaKind, type ComandaIdentity, type ComandaLoyaltyFields } from './comanda-ticket';
 
 type Tab = 'comandas' | 'comprobantes' | 'operaciones' | 'impresion' | 'automatizaciones';
 type Channel = 'PRINT' | 'WHATSAPP' | 'NONE';
 interface Rule { enabled: boolean; channel: Channel; }
+type LoyaltyTpl = 'checkin' | 'renovacion' | 'tiempoExtra';
+interface LoyaltyBlock { enabled: boolean; fields: ComandaLoyaltyFields; }
 interface TicketsConfig {
   // visual/messages se conservan en backend por compatibilidad, pero ya no se editan aquí:
   // la visualización y los textos pertenecerán a cada documento cuando se hagan configurables.
@@ -27,6 +29,8 @@ interface TicketsConfig {
   messages: Record<string, string>;
   print: { paper: '58' | '80'; copies: number; autocut: boolean; defaultPrinter: string };
   automations: { checkin: Rule; pendingChange: Rule; cashClose: Rule; productTransfer: Rule; cleaningClose: Rule };
+  /** Bloque opcional «Fidelización» por plantilla de comanda (preparado: la impresión real aún no lo usa). */
+  loyalty: Record<LoyaltyTpl, LoyaltyBlock>;
 }
 
 /** Un documento dentro de una familia. Estructura data-driven: agregar uno nuevo es sumar un objeto. */
@@ -74,6 +78,19 @@ interface Family { id: Tab; title: string; intro: string; docs: DocDef[]; }
                     @for (f of d.fields; track f) { <span class="chip">{{ f }}</span> }
                   </div>
                   @if (d.note) { <p class="doc-note"><i class="pi pi-info-circle"></i> {{ d.note }}</p> }
+                  @if (fam.id === 'comandas' && isLoyaltyTpl(d.key)) {
+                    @let lb = loyaltyOf(c, d.key);
+                    <div class="loy" [class.on]="lb.enabled">
+                      <label class="chk loy-main"><input type="checkbox" [(ngModel)]="lb.enabled" [disabled]="!canEdit" /> <i class="pi pi-star"></i> <b>Bloque Fidelización</b> <span class="soon">preparado</span></label>
+                      @if (lb.enabled) {
+                        <div class="loy-fields">
+                          @for (f of loyaltyFieldDefs; track f.key) {
+                            <label class="chk"><input type="checkbox" [(ngModel)]="lb.fields[f.key]" [disabled]="!canEdit" /> {{ f.label }}</label>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
                   <div class="doc-actions">
                     @if (d.preview) {
                       <p-button label="Ver formato" icon="pi pi-eye" size="small" [outlined]="true" (onClick)="openPreview(d)" />
@@ -84,6 +101,10 @@ interface Family { id: Tab; title: string; intro: string; docs: DocDef[]; }
                 </article>
               }
             </div>
+            @if (fam.id === 'comandas') {
+              <p class="loy-note"><i class="pi pi-star"></i> El bloque Fidelización queda listo por plantilla y se ve en «Ver formato» con datos de muestra. No cambia la impresión actual: se incluirá cuando se active el Club RIZZOS.</p>
+              @if (canEdit) { <div class="actions"><p-button label="Guardar bloque Fidelización" icon="pi pi-check" [outlined]="true" [loading]="saving()" (onClick)="save('loyalty', { loyalty: c.loyalty })" /></div> }
+            }
             <p class="fam-foot"><i class="pi pi-plus-circle"></i> Esta familia es extensible: se podrán incorporar nuevos documentos {{ fam.id === 'comandas' ? 'informativos' : fam.id === 'comprobantes' ? 'de venta' : 'internos' }} más adelante.</p>
           }
         }
@@ -170,6 +191,13 @@ interface Family { id: Tab; title: string; intro: string; docs: DocDef[]; }
       .doc-note { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 0.4rem 0.6rem; margin: 0; }
       .doc-actions { display: flex; align-items: center; gap: 0.6rem; border-top: 1px dashed var(--p-content-border-color, #e2e8f0); padding-top: 0.6rem; margin-top: auto; }
       .soon { font-size: 0.75rem; color: var(--p-text-muted-color, #94a3b8); font-style: italic; }
+      .loy { border: 1px dashed rgba(250, 204, 21, 0.4); border-radius: 10px; padding: 0.5rem 0.65rem; display: flex; flex-direction: column; gap: 0.45rem; }
+      .loy.on { background: rgba(250, 204, 21, 0.06); }
+      .loy-main .pi-star { color: #eab308; }
+      .loy-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem 0.8rem; }
+      .loy-fields .chk { font-size: 0.8rem; }
+      .loy-note { display: flex; align-items: flex-start; gap: 0.45rem; font-size: 0.82rem; color: var(--p-text-muted-color, #64748b); margin: 1rem 0 0; }
+      .loy-note .pi-star { color: #eab308; margin-top: 0.1rem; }
       .fam-foot { display: flex; align-items: center; gap: 0.45rem; font-size: 0.82rem; color: var(--p-text-muted-color, #64748b); margin: 1rem 0 0; }
 
       .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
@@ -214,6 +242,7 @@ export class TicketsConfigComponent implements OnInit {
     visual: {}, messages: {},
     print: { paper: '80', copies: 1, autocut: true, defaultPrinter: '' },
     automations: { checkin: r(), pendingChange: r(), cashClose: r(), productTransfer: r(), cleaningClose: r() },
+    loyalty: { checkin: lb(), renovacion: lb(), tiempoExtra: lb() },
   });
   readonly printers = signal<string[]>([]);
 
@@ -284,6 +313,13 @@ export class TicketsConfigComponent implements OnInit {
     { key: 'productTransfer', icon: 'pi-arrow-right-arrow-left', label: 'Transferencia de productos', desc: 'Constancia al entregar/confirmar una solicitud de almacén.' },
     { key: 'cleaningClose', icon: 'pi-sparkles', label: 'Cierre de turno de limpieza', desc: 'Resumen al finalizar el turno de limpieza.' },
   ];
+  readonly loyaltyFieldDefs: { key: keyof ComandaLoyaltyFields; label: string }[] = [
+    { key: 'tier', label: 'Nivel del cliente' }, { key: 'previousBalance', label: 'Saldo anterior' },
+    { key: 'earned', label: 'Puntos ganados' }, { key: 'used', label: 'Puntos utilizados' },
+    { key: 'balance', label: 'Saldo disponible' }, { key: 'equivalence', label: 'Equivalencia en soles' },
+  ];
+  loyaltyOf(c: TicketsConfig, key: string): LoyaltyBlock { return c.loyalty[key as LoyaltyTpl]; }
+  isLoyaltyTpl(key: string): key is LoyaltyTpl { return key === 'checkin' || key === 'renovacion' || key === 'tiempoExtra'; }
   readonly paperOpts = [{ label: '80 mm', value: '80' }, { label: '58 mm', value: '58' }];
   readonly channelOpts = [{ label: 'Imprimir (QZ)', value: 'PRINT' }, { label: 'WhatsApp', value: 'WHATSAPP' }, { label: 'Ninguno', value: 'NONE' }];
 
@@ -293,7 +329,9 @@ export class TicketsConfigComponent implements OnInit {
   openPreview(d: DocDef): void {
     if (!d.preview) return;
     const kind = d.preview as ComandaKind;
-    const html = buildComandaTicket(kind, this.identity(), sampleComandaData(kind));
+    const block = this.isLoyaltyTpl(d.key) ? this.config().loyalty?.[d.key] : null;
+    const loyalty = block?.enabled ? { fields: block.fields, data: SAMPLE_LOYALTY_DATA } : null;
+    const html = buildComandaTicket(kind, this.identity(), sampleComandaData(kind), loyalty);
     const url = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
     this.previewUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(url));
     this.previewTitle.set('Formato: ' + d.label);
@@ -302,7 +340,7 @@ export class TicketsConfigComponent implements OnInit {
 
   ngOnInit(): void {
     this.http.get<ApiResponse<TicketsConfig>>(`${this.api}/tickets-config`).subscribe({
-      next: (r) => { if (r.data) this.config.set(r.data); this.loading.set(false); },
+      next: (r) => { if (r.data) this.config.set({ ...r.data, loyalty: r.data.loyalty ?? this.config().loyalty }); this.loading.set(false); },
       error: () => this.loading.set(false),
     });
     // Identidad real (logo, dirección, teléfonos) desde Configuración → Hotel, para la vista previa.
@@ -338,3 +376,6 @@ export class TicketsConfigComponent implements OnInit {
 }
 
 function r(): Rule { return { enabled: false, channel: 'NONE' }; }
+function lb(): LoyaltyBlock {
+  return { enabled: false, fields: { tier: true, previousBalance: false, earned: true, used: true, balance: true, equivalence: true } };
+}

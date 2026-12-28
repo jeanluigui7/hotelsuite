@@ -28,7 +28,21 @@ export type InternalEventKey =
   | 'ROOM_CHANGE_NOTICE'
   | 'CHANGE_PENDING_NOTICE';
 
-export type EventKey = GuestEventKey | InternalEventKey;
+/** Fidelización (Club RIZZOS): eventos preparados, SIN disparador conectado (comingSoon). */
+export type LoyaltyEventKey =
+  | 'LOYALTY_WELCOME'
+  | 'LOYALTY_POINTS_RENTAL'
+  | 'LOYALTY_POINTS_RENEWAL'
+  | 'LOYALTY_POINTS_PRODUCTS'
+  | 'LOYALTY_REDEMPTION'
+  | 'LOYALTY_TIER_UP'
+  | 'LOYALTY_EXPIRING'
+  | 'LOYALTY_EXPIRED';
+
+export type EventKey = GuestEventKey | InternalEventKey | LoyaltyEventKey;
+
+/** Categoría visual dentro de los mensajes al huésped. */
+export type EventCategory = 'STAY' | 'LOYALTY';
 
 /** Bloques opcionales que el usuario activa/desactiva (solo la bienvenida). */
 export const WELCOME_OPTIONS = {
@@ -56,7 +70,28 @@ export interface EventDef {
   minutesBefore?: number;
   /** El evento aún no tiene disparador conectado (se muestra como "próximamente"). */
   comingSoon?: boolean;
+  /** Agrupación en la pantalla (por defecto STAY). */
+  category?: EventCategory;
 }
+
+// ── Variables de fidelización ──
+// Se pueden insertar también en las plantillas de estadía. Mientras el programa no esté conectado,
+// las líneas que las usan se omiten al enviar (ver stripLoyaltyLines) y solo aparecen en la vista previa.
+export const LOYALTY_VAR_PREFIX = 'loyalty_';
+const LOYALTY_VARS = [
+  'loyalty_points_earned', 'loyalty_balance', 'loyalty_points_redeemed', 'loyalty_tier',
+  'loyalty_equivalence', 'loyalty_expiration_date', 'loyalty_expiring_points', 'loyalty_info',
+] as const;
+const LOYALTY_SAMPLE: Record<string, string> = {
+  loyalty_points_earned: '120',
+  loyalty_balance: '1,450',
+  loyalty_points_redeemed: '500',
+  loyalty_tier: 'Plata',
+  loyalty_equivalence: 'S/ 14.50',
+  loyalty_expiration_date: '31/12/2027',
+  loyalty_expiring_points: '300',
+  loyalty_info: '⭐ *Club RIZZOS*\nNivel: Plata · Saldo: 1,450 puntos (S/ 14.50)',
+};
 
 // ── Variables compartidas ──
 const STAY_VARS = [
@@ -65,6 +100,7 @@ const STAY_VARS = [
   'checkout_date', 'checkout_readable', 'total_price', 'amount_info', 'payment_method', 'payment_info',
   'payments_detail', 'wifi_info', 'wifi_code', 'wifi_ssid', 'pending_change_info', 'pending_change_amount',
   'room_service_info', 'staff_name', 'discount_info', 'folio_code',
+  ...LOYALTY_VARS,
 ] as const;
 
 const STAY_SAMPLE: Record<string, string> = {
@@ -96,7 +132,18 @@ const STAY_SAMPLE: Record<string, string> = {
   staff_name: 'María López',
   discount_info: '',
   folio_code: 'FE-00042',
+  ...LOYALTY_SAMPLE,
 };
+
+const LOYALTY_BASE_VARS = ['hotel_name', 'guest_name', 'guest_first_name', 'date', ...LOYALTY_VARS] as const;
+const LOYALTY_BASE_SAMPLE: Record<string, string> = {
+  hotel_name: 'RIZZOS HOSPEDAJE', guest_name: 'Juan Pérez García', guest_first_name: 'Juan', date: '17/12/2026 10:15 p. m.', ...LOYALTY_SAMPLE,
+};
+const LOYALTY_DESC = ' Preparado: sin disparador conectado, no se envía aunque esté activo.';
+const loyaltyEvent = (key: LoyaltyEventKey, title: string, description: string, template: string): EventDef => ({
+  key, audience: 'GUEST', category: 'LOYALTY', comingSoon: true, title, description: description + LOYALTY_DESC,
+  variables: LOYALTY_BASE_VARS, template, sample: LOYALTY_BASE_SAMPLE,
+});
 
 export const EVENT_CATALOG: readonly EventDef[] = [
   // ───────────── Mensajes al huésped ─────────────
@@ -226,6 +273,48 @@ Tu reserva *{reservation_code}* en *{hotel_name}* está *CONFIRMADA*.
 Te esperamos. 😊`,
     sample: { hotel_name: 'RIZZOS HOSPEDAJE', guest_name: 'Ana Torres', guest_first_name: 'Ana', reservation_code: 'R-0042', checkin_date: '24/12/2026 3:00 p. m.', checkout_date: '25/12/2026 12:00 p. m.', room_type: 'Doble', guest_count: '2', total_price: '150.00', paid_amount: '50.00', balance_amount: '100.00' },
   },
+
+  // ───────────── Fidelización (Club RIZZOS) — preparados, sin disparador ─────────────
+  loyaltyEvent('LOYALTY_WELCOME', 'Bienvenida al programa', 'Al inscribir al cliente en el Club RIZZOS.', `¡Hola, {guest_first_name}! ⭐
+
+Ya eres parte del *Club RIZZOS* de *{hotel_name}*.
+Nivel: *{loyalty_tier}*
+Saldo: {loyalty_balance} puntos
+
+Acumula puntos en cada visita y canjéalos por beneficios. 😊`),
+  loyaltyEvent('LOYALTY_POINTS_RENTAL', 'Puntos ganados por alquiler', 'Al acumular puntos por un alquiler.', `¡Hola, {guest_first_name}! ⭐
+
+Ganaste *{loyalty_points_earned} puntos* por tu estadía.
+Saldo disponible: *{loyalty_balance} puntos* ({loyalty_equivalence})
+Nivel: {loyalty_tier}`),
+  loyaltyEvent('LOYALTY_POINTS_RENEWAL', 'Puntos ganados por renovación', 'Al acumular puntos por una renovación.', `¡Hola, {guest_first_name}! 🔄⭐
+
+Tu renovación te dio *{loyalty_points_earned} puntos*.
+Saldo disponible: *{loyalty_balance} puntos* ({loyalty_equivalence})`),
+  loyaltyEvent('LOYALTY_POINTS_PRODUCTS', 'Puntos ganados por productos', 'Al acumular puntos por compras de productos.', `¡Hola, {guest_first_name}! 🛍️⭐
+
+Sumaste *{loyalty_points_earned} puntos* por tu compra.
+Saldo disponible: *{loyalty_balance} puntos*`),
+  loyaltyEvent('LOYALTY_REDEMPTION', 'Confirmación de canje', 'Al registrar un canje de puntos.', `¡Hola, {guest_first_name}! 🎁
+
+Canjeaste *{loyalty_points_redeemed} puntos*.
+Saldo disponible: *{loyalty_balance} puntos* ({loyalty_equivalence})
+
+¡Gracias por ser parte del Club RIZZOS!`),
+  loyaltyEvent('LOYALTY_TIER_UP', 'Ascenso de nivel', 'Cuando el cliente sube de nivel.', `¡Felicitaciones, {guest_first_name}! 🏆
+
+Subiste al nivel *{loyalty_tier}* del Club RIZZOS.
+Disfruta tus nuevos beneficios en *{hotel_name}*.`),
+  loyaltyEvent('LOYALTY_EXPIRING', 'Puntos próximos a vencer', 'Antes de que venzan puntos del cliente.', `¡Hola, {guest_first_name}! ⏳
+
+Tienes *{loyalty_expiring_points} puntos* que vencen el *{loyalty_expiration_date}*.
+Saldo disponible: {loyalty_balance} puntos ({loyalty_equivalence})
+
+¡Úsalos en tu próxima visita!`),
+  loyaltyEvent('LOYALTY_EXPIRED', 'Puntos vencidos', 'Cuando vencen puntos del cliente.', `Hola, {guest_first_name}.
+
+Venció un lote de *{loyalty_expiring_points} puntos* del Club RIZZOS.
+Saldo disponible: {loyalty_balance} puntos`),
 
   // ───────────── Notificaciones internas ─────────────
   {
@@ -373,6 +462,14 @@ export const EVENT_BY_KEY: ReadonlyMap<string, EventDef> = new Map(EVENT_CATALOG
 
 export function eventDef(key: string): EventDef | null {
   return EVENT_BY_KEY.get(key) ?? null;
+}
+
+/**
+ * Quita de la plantilla las líneas que usan variables de fidelización. Se aplica al ENVIAR (real o
+ * prueba) mientras la fidelización no esté conectada: así nunca sale «Saldo:  puntos» vacío.
+ */
+export function stripLoyaltyLines(template: string): string {
+  return template.replace(/\r\n/g, '\n').split('\n').filter((l) => !l.includes('{' + LOYALTY_VAR_PREFIX)).join('\n');
 }
 
 /** Variables usadas por una plantilla. */

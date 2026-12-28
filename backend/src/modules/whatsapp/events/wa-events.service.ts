@@ -16,7 +16,7 @@ import { waRepository } from '../wa.repository';
 import { normalizePhone } from '../wa-phone';
 import { internalRecipients, waEventsConfig, type EventsConfig } from './wa-events.config';
 import { waEventsRepository as repo } from './wa-events.repository';
-import { eventDef, renderEventTemplate, type EventKey, type GuestEventKey, type InternalEventKey, type WelcomeOption } from './wa-events.catalog';
+import { eventDef, renderEventTemplate, stripLoyaltyLines, type EventKey, type GuestEventKey, type InternalEventKey, type WelcomeOption } from './wa-events.catalog';
 import { dateTimeText, durationText, money, readableDateTime } from './wa-format';
 
 /** Espera antes de armar los mensajes del check-in (el cobro y el vuelto llegan en un 2º paso). */
@@ -342,7 +342,7 @@ export const waEvents = {
   // ───────── Internos ─────────
 
   guestEnabled(cfg: EventsConfig, key: GuestEventKey): boolean {
-    return cfg.autoSend && !!cfg.guest[key]?.enabled;
+    return cfg.autoSend && !!cfg.guest[key]?.enabled && !eventDef(key)?.comingSoon;
   },
 
   async emitStay(key: EventKey, i: StayEmit): Promise<void> {
@@ -425,9 +425,12 @@ export const waEvents = {
     const cfg = await waEventsConfig.get(msg.branchId);
     let template: string;
     let options: Partial<Record<WelcomeOption, boolean>> = {};
+    // Fidelización: eventos preparados sin disparador; nunca se envían aunque estén activos.
+    if (def.comingSoon) return { cancel: 'Evento de fidelización aún no conectado: no se envía.' };
     if (def.audience === 'GUEST') {
       if (!this.guestEnabled(cfg, key as GuestEventKey)) return { cancel: 'El mensaje automático se desactivó antes del envío.' };
-      template = cfg.guest[key].template;
+      // Las líneas con variables de fidelización se omiten hasta que el programa esté conectado.
+      template = stripLoyaltyLines(cfg.guest[key].template);
       options = cfg.guest[key].options ?? {};
     } else {
       const ev = cfg.internal[key];

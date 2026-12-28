@@ -61,6 +61,10 @@ export interface EventCatalogItem {
   variables: string[];
   defaultTemplate: string;
   minutesBefore: number | null;
+  /** STAY = estadía · LOYALTY = Fidelización (Club RIZZOS). */
+  category?: 'STAY' | 'LOYALTY';
+  /** Sin disparador conectado: no se envía ni admite prueba. */
+  comingSoon?: boolean;
 }
 export interface Recipient { phone: string; label: string }
 export interface GuestEventConfig {

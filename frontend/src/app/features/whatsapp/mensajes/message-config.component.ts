@@ -79,6 +79,25 @@ import {
             />
           }
         </div>
+
+        @if (loyaltyEvents().length) {
+          <section class="loy">
+            <button type="button" class="loy-head" (click)="loyaltyOpen.set(!loyaltyOpen())" [attr.aria-expanded]="loyaltyOpen()">
+              <i class="pi pi-star"></i>
+              <span class="lt"><strong>Fidelización</strong><small>Club RIZZOS · {{ loyaltyEvents().length }} eventos · {{ loyaltyActive() }} activo(s)</small></span>
+              <span class="soon">Próximamente</span>
+              <i class="pi" [class.pi-chevron-down]="!loyaltyOpen()" [class.pi-chevron-up]="loyaltyOpen()"></i>
+            </button>
+            @if (loyaltyOpen()) {
+              <p class="muted sub">Eventos preparados para cuando se conecte la fidelización. Puedes dejarlos activos o apagados y ajustar su texto, pero <b>no se envían</b> (ni pruebas) hasta autorizar la puesta en marcha. Las variables ⭐ también se pueden insertar en los mensajes de estadía de arriba.</p>
+              <div class="events">
+                @for (d of loyaltyEvents(); track d.key) {
+                  <app-wa-event-editor [def]="d" [model]="c.guest[d.key]" audience="GUEST" [canEdit]="canEdit" (edited)="markDirty()" />
+                }
+              </div>
+            }
+          </section>
+        }
       }
       }
     </section>
@@ -110,6 +129,12 @@ import {
       .hint a { color: #60a5fa; }
       .warn { margin: 0.6rem 0 0; font-size: 0.85rem; color: #fbbf24; display: flex; gap: 0.4rem; align-items: center; }
       .events { display: flex; flex-direction: column; gap: 0.65rem; }
+      .loy { margin-top: 1.5rem; border: 1px dashed rgba(250, 204, 21, 0.35); border-radius: 12px; padding: 0.4rem 0.9rem 0.9rem; }
+      .loy-head { width: 100%; display: flex; align-items: center; gap: 0.7rem; background: none; border: 0; color: inherit; cursor: pointer; padding: 0.55rem 0; text-align: left; }
+      .loy-head > .pi-star { color: #facc15; font-size: 1.1rem; }
+      .loy-head:focus-visible { outline: 2px solid #25d366; outline-offset: 2px; border-radius: 8px; }
+      .lt { flex: 1; display: flex; flex-direction: column; gap: 0.1rem; }
+      .lt small { font-size: 0.78rem; color: var(--p-text-muted-color, #8aa0ba); }
       @media (max-width: 640px) { .wrap { padding: 1rem; } }
     `,
   ],
@@ -127,7 +152,13 @@ export class MessageConfigComponent implements OnInit {
   readonly catalog = signal<EventCatalogItem[]>([]);
   readonly welcomeOptions = signal<{ key: string; label: string }[]>([]);
   readonly instances = signal<WhatsAppInstance[]>([]);
-  readonly events = computed(() => this.catalog().filter((e) => e.audience === 'GUEST'));
+  readonly events = computed(() => this.catalog().filter((e) => e.audience === 'GUEST' && e.category !== 'LOYALTY'));
+  readonly loyaltyEvents = computed(() => this.catalog().filter((e) => e.audience === 'GUEST' && e.category === 'LOYALTY'));
+  readonly loyaltyOpen = signal(false);
+  loyaltyActive(): number {
+    const c = this.cfg();
+    return c ? this.loyaltyEvents().filter((e) => c.guest[e.key]?.enabled).length : 0;
+  }
   readonly instanceOptions = computed(() => [
     { label: 'Automática (conectada más reciente)', value: null as string | null },
     ...this.instances().map((i) => ({ label: `${i.name}${i.status === 'CONNECTED' ? '' : ' (no conectada)'}`, value: i.id as string | null })),

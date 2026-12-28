@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { RequestScope } from '../../shared/context';
 import { requireActiveBranch } from '../../shared/scope';
-import { prisma } from '../../config/prisma';
+import { ticketsConfigRepository } from './tickets-config.repository';
 
 /**
  * Configuración de Tickets por sucursal (Configuración → Tickets). Se guarda en la tabla
@@ -12,12 +12,15 @@ import { prisma } from '../../config/prisma';
  *  - tickets.messages      : textos adicionales (bienvenida, pie, legal, etc.).
  *  - tickets.print         : configuración de impresión física (QZ Tray).
  *  - tickets.automations   : reglas de cuándo se imprime o se usa otro canal.
+ *  - tickets.loyalty       : bloque opcional «Fidelización» por plantilla de comanda (preparado:
+ *                            ninguna impresión real lo usa todavía).
  */
 const KEYS = {
   visual: 'tickets.visual',
   messages: 'tickets.messages',
   print: 'tickets.print',
   automations: 'tickets.automations',
+  loyalty: 'tickets.loyalty',
 };
 
 // ── Esquemas de cada sección ──
@@ -42,15 +45,26 @@ const automationsSchema = z.object({
   productTransfer: ruleSchema, cleaningClose: ruleSchema,
 });
 
+/** Bloque Fidelización de una plantilla de comanda: interruptor del bloque + datos a mostrar. */
+const loyaltyFieldsSchema = z.object({
+  tier: z.boolean(), previousBalance: z.boolean(), earned: z.boolean(), used: z.boolean(), balance: z.boolean(), equivalence: z.boolean(),
+});
+const loyaltyTemplateSchema = z.object({ enabled: z.boolean(), fields: loyaltyFieldsSchema.partial().optional() });
+export const LOYALTY_TEMPLATES = ['checkin', 'renovacion', 'tiempoExtra'] as const;
+const loyaltySchema = z.object({ checkin: loyaltyTemplateSchema, renovacion: loyaltyTemplateSchema, tiempoExtra: loyaltyTemplateSchema });
+
 export const updateTicketsConfigSchema = z.object({
   visual: visualSchema.partial().optional(),
   messages: messagesSchema.partial().optional(),
   print: printSchema.partial().optional(),
   automations: automationsSchema.partial().optional(),
+  loyalty: loyaltySchema.partial().optional(),
 });
 export type UpdateTicketsConfigDto = z.infer<typeof updateTicketsConfigSchema>;
 
 // ── Defaults (sucursal sin config) ──
+const LOYALTY_FIELDS_DEFAULT = { tier: true, previousBalance: false, earned: true, used: true, balance: true, equivalence: true };
+const loyaltyTemplateDefault = () => ({ enabled: false, fields: { ...LOYALTY_FIELDS_DEFAULT } });
 const DEFAULTS = {
   visual: {
     logo: true, tradeName: true, legalName: false, ruc: true, address: true, phone: true,
@@ -66,21 +80,25 @@ const DEFAULTS = {
     productTransfer: { enabled: false, channel: 'NONE' as const },
     cleaningClose: { enabled: false, channel: 'NONE' as const },
   },
+  loyalty: { checkin: loyaltyTemplateDefault(), renovacion: loyaltyTemplateDefault(), tiempoExtra: loyaltyTemplateDefault() },
 };
 
-async function read(branchId: string, key: string): Promise<unknown | null> {
-  const s = await prisma.setting.findUnique({ where: { branchId_key: { branchId, key } } });
-  if (!s?.value) return null;
-  try { return JSON.parse(s.value); } catch { return null; }
-}
-async function write(branchId: string, key: string, value: unknown): Promise<void> {
-  const v = JSON.stringify(value);
-  await prisma.setting.upsert({ where: { branchId_key: { branchId, key } }, update: { value: v }, create: { branchId, key, value: v } });
-}
+const read = ticketsConfigRepository.read;
+const write = ticketsConfigRepository.write;
 /** Mezcla los defaults con lo guardado (para tolerar claves nuevas). */
 function merge<T>(def: T, saved: unknown): T {
   if (!saved || typeof saved !== 'object') return def;
   return { ...def, ...(saved as object) } as T;
+}
+type LoyaltyBlocks = typeof DEFAULTS.loyalty;
+function mergeLoyalty(saved: unknown): LoyaltyBlocks {
+  const s = (saved && typeof saved === 'object' ? saved : {}) as Record<string, { enabled?: unknown; fields?: unknown }>;
+  const out = {} as LoyaltyBlocks;
+  for (const k of LOYALTY_TEMPLATES) {
+    const v = s[k] ?? {};
+    out[k] = { enabled: v.enabled === true, fields: merge(LOYALTY_FIELDS_DEFAULT, v.fields) };
+  }
+  return out;
 }
 function mergeAutomations(saved: unknown): typeof DEFAULTS.automations {
   const s = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
@@ -94,14 +112,16 @@ function mergeAutomations(saved: unknown): typeof DEFAULTS.automations {
 export const ticketsConfigService = {
   async get(scope: RequestScope) {
     const branchId = requireActiveBranch(scope);
-    const [visual, messages, print, automations] = await Promise.all([
+    const [visual, messages, print, automations, loyalty] = await Promise.all([
       read(branchId, KEYS.visual), read(branchId, KEYS.messages), read(branchId, KEYS.print), read(branchId, KEYS.automations),
+      read(branchId, KEYS.loyalty),
     ]);
     return {
       visual: merge(DEFAULTS.visual, visual),
       messages: merge(DEFAULTS.messages, messages),
       print: merge(DEFAULTS.print, print),
       automations: mergeAutomations(automations),
+      loyalty: mergeLoyalty(loyalty),
     };
   },
 
@@ -117,6 +137,14 @@ export const ticketsConfigService = {
         (merged as Record<string, unknown>)[k] = { ...(merged as Record<string, unknown>)[k] as object, ...(v as object) };
       }
       await write(branchId, KEYS.automations, merged);
+    }
+    if (dto.loyalty) {
+      const merged = { ...current.loyalty };
+      for (const k of LOYALTY_TEMPLATES) {
+        const v = dto.loyalty[k];
+        if (v) merged[k] = { enabled: v.enabled, fields: { ...merged[k].fields, ...(v.fields ?? {}) } };
+      }
+      await write(branchId, KEYS.loyalty, merged);
     }
     return this.get(scope);
   },

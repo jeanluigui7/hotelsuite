@@ -100,6 +100,15 @@ const HISTORY_LABEL: Record<string, string> = {
               </div>
               @if (canEdit) { <div class="actions"><p-button label="Guardar general" icon="pi pi-check" [loading]="busy()" (onClick)="saveGeneral()" /></div> }
             </div>
+            <div class="panel">
+              <h3><i class="pi pi-link"></i> Integraciones preparadas <span class="st">Apagadas</span></h3>
+              <p class="muted sm">Cada módulo conserva su propio configurador. Están listas para conectarse, pero no envían, imprimen ni publican nada de fidelización.</p>
+              <ul class="integ">
+                <li><i class="pi pi-whatsapp"></i><div><a routerLink="/whatsapp/mensajes" class="lnk">WhatsApp › Configuración de Mensajes</a><small>Categoría «Fidelización» con 8 eventos y variables de puntos, saldo, nivel, equivalencia y vencimiento. Sin envíos ni pruebas.</small></div></li>
+                <li><i class="pi pi-receipt"></i><div><a routerLink="/settings/tickets" class="lnk">Configuración › Tickets › Comandas</a><small>Bloque opcional «Fidelización» por plantilla (nivel, saldos, puntos y equivalencia). Solo vista previa; no cambia la impresión.</small></div></li>
+                <li><i class="pi pi-globe"></i><div><a routerLink="/settings/landing" class="lnk">Configuración › Landing Page</a><small>Secciones del Club RIZZOS (programa, niveles, promociones, recompensas y consulta de puntos). Sin publicar.</small></div></li>
+              </ul>
+            </div>
           }
 
           @case ('acumulacion') {
@@ -390,6 +399,10 @@ const HISTORY_LABEL: Record<string, string> = {
     .tbl th { text-align: left; font-size: 0.74rem; font-weight: 600; color: var(--p-text-muted-color, #94a3b8); padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--p-content-border-color, #334155); white-space: nowrap; }
     .tbl th.r { text-align: right; } .tbl td { padding: 0.45rem 0.5rem; border-bottom: 1px solid rgba(148,163,184,0.12); vertical-align: top; }
     .chg { display: block; }
+    .integ { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+    .integ li { display: flex; gap: 0.6rem; align-items: flex-start; }
+    .integ li > .pi { font-size: 1.05rem; margin-top: 0.15rem; color: var(--p-text-muted-color, #94a3b8); }
+    .integ small { display: block; font-size: 0.8rem; color: var(--p-text-muted-color, #94a3b8); }
     .lnk { color: var(--p-primary-color, #10b981); font-weight: 600; }
     .col { display: flex; flex-direction: column; gap: 0.75rem; }
     .empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.4rem; padding: 2rem 1rem; color: var(--p-text-muted-color, #94a3b8); }

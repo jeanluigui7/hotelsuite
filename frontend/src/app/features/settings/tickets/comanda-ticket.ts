@@ -35,6 +35,19 @@ export interface ComandaData {
   renewalNote?: string; // mensaje específico de renovación
 }
 
+/** Datos del bloque opcional «Fidelización» (Club RIZZOS). */
+export interface ComandaLoyaltyFields {
+  tier: boolean; previousBalance: boolean; earned: boolean; used: boolean; balance: boolean; equivalence: boolean;
+}
+export interface ComandaLoyaltyData {
+  tier: string; previousBalance: number; earned: number; used: number; balance: number; equivalence: string;
+}
+/**
+ * Bloque Fidelización. PREPARADO: hoy solo lo usa la vista previa de Configuración → Tickets.
+ * La impresión real (check-in) no lo pasa, así que su salida no cambia.
+ */
+export interface ComandaLoyalty { fields: ComandaLoyaltyFields; data: ComandaLoyaltyData }
+
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function esc(v: unknown): string {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
@@ -124,8 +137,33 @@ function wifiBlock(d: ComandaData, gratis = true): string {
     ${d.wifiValidity ? `<div class="row muted small" style="margin-top:4px">${esc(d.wifiValidity)}</div>` : ''}`;
 }
 
-/** Construye el HTML de una comanda según su tipo. */
-export function buildComandaTicket(kind: ComandaKind, id: ComandaIdentity, d: ComandaData): string {
+const pts = (n: number): string => n.toLocaleString('en-US');
+
+function loyaltyBlock(l: ComandaLoyalty | null | undefined): string {
+  if (!l) return '';
+  const f = l.fields;
+  const rows = [
+    f.tier ? `<div class="row">Nivel: <span class="bold">${esc(l.data.tier)}</span></div>` : '',
+    f.previousBalance ? `<div class="row">Saldo anterior: ${pts(l.data.previousBalance)} pts</div>` : '',
+    f.earned ? `<div class="row">Puntos ganados: <span class="bold">+${pts(l.data.earned)}</span></div>` : '',
+    f.used ? `<div class="row">Puntos utilizados: -${pts(l.data.used)}</div>` : '',
+    f.balance ? `<div class="row bold">Saldo disponible: ${pts(l.data.balance)} pts</div>` : '',
+    f.equivalence ? `<div class="row muted small">Equivale a ${esc(l.data.equivalence)}</div>` : '',
+  ].filter(Boolean);
+  if (!rows.length) return '';
+  return `<hr class="sep"><div class="big">CLUB RIZZOS</div>${rows.join('')}`;
+}
+
+/** Datos de muestra del bloque Fidelización (vista previa). */
+export const SAMPLE_LOYALTY_DATA: ComandaLoyaltyData = {
+  tier: 'PLATA', previousBalance: 1330, earned: 120, used: 0, balance: 1450, equivalence: 'S/ 14.50',
+};
+
+/**
+ * Construye el HTML de una comanda según su tipo. `loyalty` es opcional (bloque Fidelización):
+ * sin él, la comanda sale exactamente igual que antes.
+ */
+export function buildComandaTicket(kind: ComandaKind, id: ComandaIdentity, d: ComandaData, loyalty?: ComandaLoyalty | null): string {
   // Voucher Wi-Fi: comanda reducida = marca + WIFI GRATIS (Red/Código/Tiempo) + identidad del pie.
   if (kind === 'VOUCHER_WIFI') {
     return frame(`
@@ -153,6 +191,7 @@ export function buildComandaTicket(kind: ComandaKind, id: ComandaIdentity, d: Co
       ${d.renewalNote ? `<div class="center small bold" style="margin-top:4px">${esc(d.renewalNote)}</div>` : ''}
       <hr class="sep">
       ${wifiBlock(d, true)}
+      ${loyaltyBlock(loyalty)}
       <hr class="sep">
       ${footer(id)}`);
   }
@@ -169,7 +208,7 @@ export function buildComandaTicket(kind: ComandaKind, id: ComandaIdentity, d: Co
     <hr class="sep">
     ${wifiBlock(d, true)}`;
 
-  return frame(`${head}${showServices ? servicesBlock() : ''}<hr class="sep">${footer(id)}`);
+  return frame(`${head}${showServices ? servicesBlock() : ''}${loyaltyBlock(loyalty)}<hr class="sep">${footer(id)}`);
 }
 
 /** Datos de muestra fieles a la imagen de referencia (para la vista previa). */
