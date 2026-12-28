@@ -3,7 +3,7 @@ import { Routes } from '@angular/router';
 /**
  * Módulo «Clientes y Fidelización». Clientes vive en /clientes (compartido con recepción).
  * Niveles (T3): niveles globales del Club + pestaña con los tiers por sucursal de siempre.
- * Movimientos (T4): registro único y de solo lectura. El resto se construye por tandas (T5–T7).
+ * Movimientos (T4): registro único y de solo lectura. Recompensas (T5): catálogo + historial de canjes. El resto se construye por tandas (T6–T7).
  */
 const pending = () => import('./fidelizacion-pendiente.component').then((m) => m.FidelizacionPendienteComponent);
 
@@ -19,16 +19,7 @@ const routes: Routes = [
   },
   {
     path: 'recompensas',
-    loadComponent: pending,
-    data: {
-      title: 'Recompensas y canjes', icon: 'pi-gift', tanda: 'T5',
-      description: 'Catálogo configurable de recompensas y el historial de canjes.',
-      items: [
-        'Conversión a soles, descuentos fijos/porcentuales, productos y estadías de cortesía, tiempo adicional y otros.',
-        'Puntos necesarios, niveles participantes, vigencia, límites de uso, restricciones y compatibilidad.',
-        'Historial de canjes relacionado con los movimientos de puntos.',
-      ],
-    },
+    loadComponent: () => import('./recompensas/recompensas.component').then((m) => m.RecompensasComponent),
   },
   {
     path: 'promociones',

@@ -57,6 +57,11 @@ interface Profile {
     equivalenceSoles: number | null; pointsPerSol: number | null;
   };
 }
+/** Canje del cliente (unido a su movimiento de puntos). */
+interface RedemptionRow {
+  id: string; createdAt: string; rewardName: string; rewardTypeLabel: string; pointsUsed: number; valueGranted: number | null;
+  movementCode: string; responsible: string; statusLabel: string;
+}
 /** Fila del historial de puntos: misma fuente que Fidelización › Movimientos de puntos. */
 interface LoyaltyMovementRow {
   id: string; code: string; createdAt: string; typeLabel: string; originLabel: string; originRef: string | null;
@@ -263,7 +268,27 @@ const EMPTY: Form = { documentType: 'DNI', documentNumber: '', firstName: '', la
             }
           }
           @case ('canjes') {
-            <div class="empty"><i class="pi pi-gift"></i><strong>Sin canjes</strong><span>Las recompensas y beneficios utilizados por el cliente aparecerán aquí.</span></div>
+            @if (redLoading()) { <div class="empty"><i class="pi pi-spin pi-spinner"></i><span>Cargando canjes…</span></div> }
+            @else if (reds().length === 0) {
+              <div class="empty"><i class="pi pi-gift"></i><strong>Sin canjes</strong><span>Las recompensas y beneficios utilizados por el cliente aparecerán aquí, cada uno unido a su movimiento de puntos.</span></div>
+            } @else {
+              <div class="tscroll">
+                <table class="mini">
+                  <thead><tr><th>Fecha</th><th>Recompensa</th><th class="r">Puntos</th><th class="r">Valor</th><th>Movimiento</th><th>Responsable</th><th>Estado</th></tr></thead>
+                  <tbody>
+                    @for (c of reds(); track c.id) {
+                      <tr>
+                        <td class="nw">{{ c.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+                        <td>{{ c.rewardName }} <span class="muted sm">{{ c.rewardTypeLabel }}</span></td>
+                        <td class="r nw rd">−{{ c.pointsUsed | number }}</td>
+                        <td class="r nw">{{ c.valueGranted === null ? '—' : ('S/ ' + (c.valueGranted | number: '1.2-2')) }}</td>
+                        <td class="nw">{{ c.movementCode }}</td><td class="nw">{{ c.responsible }}</td><td>{{ c.statusLabel }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
           }
         }
       }
@@ -435,6 +460,9 @@ export class GuestsComponent implements OnInit {
   readonly movTotal = signal(0);
   readonly movLoading = signal(false);
   private movsFor: string | null = null;
+  readonly reds = signal<RedemptionRow[]>([]);
+  readonly redLoading = signal(false);
+  private redsFor: string | null = null;
   readonly detailHeader = signal('Detalle del cliente');
   readonly dtab = signal<DetailTab>('general');
   readonly banTarget = signal<GuestRow | null>(null);
@@ -553,6 +581,8 @@ export class GuestsComponent implements OnInit {
     this.movs.set([]);
     this.movTotal.set(0);
     this.movsFor = null;
+    this.reds.set([]);
+    this.redsFor = null;
     this.detailHeader.set(this.fullName(r));
     this.detailVisible = true;
     this.detailLoading.set(true);
@@ -565,12 +595,22 @@ export class GuestsComponent implements OnInit {
   selectTab(t: DetailTab): void {
     this.dtab.set(t);
     const id = this.profile()?.guest.id;
+    if (t === 'canjes' && id && this.redsFor !== id) this.loadRedemptions(id);
     if (t !== 'historial' || !id || this.movsFor === id) return;
     this.movsFor = id;
     this.movLoading.set(true);
     this.http.get<ApiResponse<LoyaltyMovementRow[]>>(`${this.apiUrl}/guests/${id}/loyalty-movements`, { params: { pageSize: 50 } }).subscribe({
       next: (res) => { this.movs.set(res.data ?? []); this.movTotal.set(res.meta?.total ?? (res.data?.length ?? 0)); this.movLoading.set(false); },
       error: () => { this.movLoading.set(false); this.movsFor = null; this.toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo cargar el historial de puntos.' }); },
+    });
+  }
+  /** Canjes del cliente: misma fuente que Fidelización › Recompensas › Historial de canjes. */
+  private loadRedemptions(id: string): void {
+    this.redsFor = id;
+    this.redLoading.set(true);
+    this.http.get<ApiResponse<RedemptionRow[]>>(`${this.apiUrl}/guests/${id}/loyalty-redemptions`, { params: { pageSize: 50 } }).subscribe({
+      next: (res) => { this.reds.set(res.data ?? []); this.redLoading.set(false); },
+      error: () => { this.redLoading.set(false); this.redsFor = null; this.toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudieron cargar los canjes.' }); },
     });
   }
   editFromDetail(): void {

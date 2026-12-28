@@ -1,4 +1,5 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { DatePipe, DecimalPipe } from '@angular/common';
@@ -247,6 +248,7 @@ const RULE_LABEL: Record<string, string> = {
 export class MovimientosComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly toast = inject(MessageService);
+  private readonly route = inject(ActivatedRoute);
   private readonly api = `${environment.apiUrl}/loyalty/movements`;
 
   readonly items = signal<Movement[]>([]);
@@ -266,6 +268,9 @@ export class MovimientosComponent implements OnInit {
   detailVisible = false;
 
   ngOnInit(): void {
+    // Enlace desde otras pantallas (p. ej. historial de canjes): ?search=PM-…
+    const q = this.route.snapshot.queryParamMap.get('search');
+    if (q) this.search = q;
     this.http.get<ApiResponse<FilterOptions>>(`${this.api}/filters`).subscribe({
       next: (r) => {
         const o = r.data;

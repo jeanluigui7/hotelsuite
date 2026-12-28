@@ -5,6 +5,7 @@ import { tenant } from '../../middlewares/tenant.middleware';
 import { requirePermission, requireAnyPermission } from '../../middlewares/rbac.middleware';
 import { loyaltyController } from './loyalty.controller';
 import { loyaltyLevelsController } from './loyalty-levels.controller';
+import { loyaltyRewardsController } from './loyalty-rewards.controller';
 
 export const loyaltyRouter = Router();
 
@@ -33,3 +34,16 @@ loyaltyRouter.post('/loyalty/levels', requirePermission('loyalty', 'create'), as
 loyaltyRouter.put('/loyalty/levels/:id', requirePermission('loyalty', 'edit'), asyncHandler(loyaltyLevelsController.update));
 loyaltyRouter.patch('/loyalty/levels/:id/status', requirePermission('loyalty', 'edit'), asyncHandler(loyaltyLevelsController.setStatus));
 loyaltyRouter.delete('/loyalty/levels/:id', requirePermission('loyalty', 'delete'), asyncHandler(loyaltyLevelsController.remove));
+
+// ── Recompensas y canjes (T5): catálogo configurable. NO hay endpoint de canje (no se ejecutan canjes reales). ──
+loyaltyRouter.get('/loyalty/rewards', requirePermission('loyalty', 'view'), asyncHandler(loyaltyRewardsController.list));
+loyaltyRouter.get('/loyalty/rewards/overview', requirePermission('loyalty', 'view'), asyncHandler(loyaltyRewardsController.overview));
+loyaltyRouter.get('/loyalty/rewards/catalogs', requirePermission('loyalty', 'view'), asyncHandler(loyaltyRewardsController.catalogs));
+loyaltyRouter.get('/loyalty/rewards/:id', requirePermission('loyalty', 'view'), asyncHandler(loyaltyRewardsController.getById));
+loyaltyRouter.post('/loyalty/rewards', requirePermission('loyalty', 'create'), asyncHandler(loyaltyRewardsController.create));
+loyaltyRouter.put('/loyalty/rewards/:id', requirePermission('loyalty', 'edit'), asyncHandler(loyaltyRewardsController.update));
+loyaltyRouter.patch('/loyalty/rewards/:id/status', requirePermission('loyalty', 'edit'), asyncHandler(loyaltyRewardsController.setStatus));
+loyaltyRouter.delete('/loyalty/rewards/:id', requirePermission('loyalty', 'delete'), asyncHandler(loyaltyRewardsController.remove));
+loyaltyRouter.get('/loyalty/redemptions', requirePermission('loyalty', 'view'), asyncHandler(loyaltyRewardsController.listRedemptions));
+// Canjes en la ficha del cliente (mismos permisos de lectura que Clientes; misma fuente).
+loyaltyRouter.get('/guests/:id/loyalty-redemptions', anyRead, asyncHandler(loyaltyRewardsController.guestRedemptions));
