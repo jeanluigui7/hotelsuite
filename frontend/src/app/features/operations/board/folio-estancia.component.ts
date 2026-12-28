@@ -33,7 +33,7 @@ interface Folio {
     enabled: boolean;
     status: 'NO_APLICA' | 'SIN_REVISAR' | 'REVISADO' | 'CONSUMO_REGISTRADO' | 'PAGADO';
     reviewId?: string; reviewedBy?: string | null; reviewedAt?: string; repositionPending?: boolean;
-    repositionReviewId?: string | null; repositionPendingLines?: { name: string; qty: number }[];
+    repositionReviewId?: string | null; repositionRoomId?: string | null; repositionPendingLines?: { name: string; qty: number }[];
     lines?: { name: string; quantity: number; amount: number }[]; consumido?: number; pagado?: number; pendiente?: number;
   };
 }
@@ -307,7 +307,7 @@ interface HistDay { key: string; label: string; renovaciones: { charge: number }
     <app-frigobar-inspection [(visible)]="reviewVisible" [stayId]="stayId" [roomNumber]="data()?.room?.number || ''" origin="RECEPCION" (confirmed)="onReviewDone()" />
 
     <!-- Reposición parcial de frigobar (Recepción/Limpieza; movimiento = ajuste Transferencia interna) -->
-    <app-frigobar-reposition [(visible)]="repoVisible" [reviewId]="repoReviewId" [roomNumber]="data()?.room?.number || ''" contextLabel="Folio" (confirmed)="onRepoDone()" />
+    <app-frigobar-reposition [(visible)]="repoVisible" [reviewId]="repoReviewId" [roomId]="repoRoomId" [roomNumber]="data()?.room?.number || ''" contextLabel="Folio" (confirmed)="onRepoDone()" />
 
     <!-- Cobrar frigobar (reusa el cobro de la estancia) -->
     <p-dialog [(visible)]="cobroVisible" [modal]="true" header="Cobrar Frigobar" [style]="{ width: '30rem', maxWidth: '95vw' }" styleClass="fl-dialog2">
@@ -554,6 +554,7 @@ export class FolioEstanciaComponent implements OnDestroy {
   reviewVisible = false;
   repoVisible = false;
   repoReviewId: string | null = null;
+  repoRoomId: string | null = null;
   cobroVisible = false;
   cobroAmount = 0;
   // Cobro MIXTO: una o varias líneas de pago.
@@ -583,8 +584,10 @@ export class FolioEstanciaComponent implements OnDestroy {
   }
   /** Abre el modal de reposición (parcial, desde Recepción/Limpieza) para la revisión pendiente. */
   reponer(reviewId?: string): void {
-    if (!reviewId) return;
-    this.repoReviewId = reviewId;
+    // Faltante = Dotación Base − stock actual de la habitación: se repone por habitación (puede no haber revisión).
+    this.repoRoomId = this.data()?.frigobar?.repositionRoomId ?? null;
+    if (!reviewId && !this.repoRoomId) return;
+    this.repoReviewId = reviewId ?? null;
     this.repoVisible = true;
   }
   onRepoDone(): void { this.load(); this.changed.emit(); }

@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, type HttpErrorResponse } from '@angular/common/http';
@@ -18,6 +18,10 @@ import { InventoryApiService } from '../../inventory/services/inventory-api.serv
 import type { Product, Warehouse } from '../../inventory/services/inventory.models';
 import { BuscadorArticuloComponent } from '../../../shared/search/buscador-articulo.component';
 import { type BuscadorItem, matchesQuery } from '../../../shared/search/articulo-search';
+import { ProductPickerComponent, type ProductPickerLine } from '../../../shared/product-picker/product-picker.component';
+
+/** Pending-requests badge: polling period (no realtime channel in the system). */
+const PENDING_POLL_MS = 20_000;
 
 interface Req { id: string; status: string; createdAt: string; requestedBy?: string | null; items: { productId: string; name: string; code?: string | null; quantity: number }[]; }
 interface SendLine { requestId: string; productId: string; name: string; code: string; solicitado: number; stock: number; requestedBy: string | null; createdAt: string; enviar: number; selected: boolean; }
@@ -41,7 +45,7 @@ const IGV_TYPES = [
 @Component({
   selector: 'app-almacen-productos',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, SelectModule, InputNumberModule, InputTextModule, BarcodeScannerComponent, BuscadorArticuloComponent],
+  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, SelectModule, InputNumberModule, InputTextModule, BarcodeScannerComponent, BuscadorArticuloComponent, ProductPickerComponent],
   template: `
     <section class="ap">
       <header class="top">
@@ -55,7 +59,10 @@ const IGV_TYPES = [
         <button class="sortb" [class.on]="sortBy === 'sku'" (click)="sortBy = 'sku'"><i class="pi pi-arrow-up"></i> Código</button>
         <button class="sortb" [class.on]="sortBy === 'name'" (click)="sortBy = 'name'"><i class="pi pi-sort-alt"></i> Nombre</button>
         <span class="spacer"></span>
-        <button class="act green" (click)="openEnviar()"><i class="pi pi-arrows-h"></i> Enviar Productos</button>
+        <button class="act green" (click)="openEnviar()" [attr.aria-label]="pendingCount() ? 'Enviar Productos (' + pendingCount() + ' pendientes)' : 'Enviar Productos'">
+          <i class="pi pi-arrows-h"></i> Enviar Productos
+          @if (pendingCount() > 0) { <span class="pend-badge" [title]="pendingCount() + ' producto(s) solicitado(s) por Recepción pendientes de envío'">{{ pendingCount() > 99 ? '99+' : pendingCount() }}</span> }
+        </button>
         <button class="act green" (click)="openNew()"><i class="pi pi-plus"></i> Nuevo Artículo</button>
       </div>
 
@@ -66,7 +73,7 @@ const IGV_TYPES = [
       </div>
 
       <div class="ops">
-        <button class="op in" (click)="openMov('IN')" [disabled]="selected().size === 0"><i class="pi pi-plus"></i> Ingresar</button>
+        <button class="op in" (click)="openMov('IN')"><i class="pi pi-plus"></i> Ingresar</button>
         <button class="op out" (click)="openMov('OUT')" [disabled]="selected().size === 0"><i class="pi pi-trash"></i> Dar de Baja</button>
         <button class="op" (click)="goTransfer()"><i class="pi pi-arrows-h"></i> Transferencia</button>
         <span class="spacer"></span>
@@ -93,6 +100,7 @@ const IGV_TYPES = [
                 <td class="ac">
                   <button class="ia" (click)="openView(p)" title="Ver"><i class="pi pi-eye"></i></button>
                   <button class="ia" (click)="openEdit(p)" title="Editar"><i class="pi pi-pencil"></i></button>
+                  <button class="ia tr" (click)="transferOne(p)" title="Transferir" aria-label="Transferir"><i class="pi pi-arrow-right-arrow-left"></i></button>
                   <button class="ia del" (click)="confirmDelete(p)" title="Eliminar"><i class="pi pi-trash"></i></button>
                 </td>
               </tr>
@@ -153,18 +161,26 @@ const IGV_TYPES = [
     </p-dialog>
 
     <!-- Ingreso / Baja masiva (cantidad por producto) -->
-    <p-dialog [(visible)]="movVisible" [modal]="true" [style]="{ width: '36rem', maxWidth: '96vw' }" styleClass="dk-dialog">
+    <p-dialog [(visible)]="movVisible" [modal]="true" [style]="{ width: movType === 'IN' ? '38rem' : '36rem', maxWidth: '96vw' }" styleClass="dk-dialog">
       <ng-template pTemplate="header"><span class="th"><i class="pi" [class.pi-plus]="movType === 'IN'" [class.pi-minus]="movType === 'OUT'"></i> {{ movType === 'IN' ? 'Ingreso Masivo de Productos' : 'Baja Masiva de Productos' }}</span></ng-template>
-      <p class="muted">{{ movType === 'IN' ? 'Ingresando' : 'Dando de baja' }} {{ movLines.length }} producto(s) {{ movType === 'IN' ? 'al' : 'del' }} Almacén de Productos</p>
-      @for (l of movLines; track l.productId) {
-        <div class="mline">
-          <div class="mn">{{ l.name }}<div class="ms">Stock: {{ l.stock }}</div></div>
-          <p-inputNumber [(ngModel)]="l.qty" [min]="1" [max]="movType === 'OUT' ? l.stock : undefined" inputStyleClass="mqty" />
-          <button class="mx" (click)="removeMovLine(l.productId)"><i class="pi pi-times"></i></button>
-        </div>
+      @if (movType === 'IN') {
+        <!-- Ingreso: buscador + escáner; cada lectura suma la cantidad por paquete del artículo -->
+        <p class="muted">Ingresando {{ inLines().length }} producto(s) al Almacén de Productos. Busca o escanea los artículos; cada selección suma su cantidad por paquete.</p>
+        @if (movVisible) {
+          <app-product-picker [catalog]="activeProducts()" [(lines)]="inLines" [(notes)]="movRef" step="package" listTitle="Productos a ingresar" [notesMax]="200" />
+        }
+      } @else {
+        <p class="muted">Dando de baja {{ movLines.length }} producto(s) del Almacén de Productos</p>
+        @for (l of movLines; track l.productId) {
+          <div class="mline">
+            <div class="mn">{{ l.name }}<div class="ms">Stock: {{ l.stock }}</div></div>
+            <p-inputNumber [(ngModel)]="l.qty" [min]="1" [max]="l.stock" inputStyleClass="mqty" />
+            <button class="mx" (click)="removeMovLine(l.productId)"><i class="pi pi-times"></i></button>
+          </div>
+        }
+        <div class="fld"><label>Notas</label><textarea class="ta" rows="2" [(ngModel)]="movRef" placeholder="Notas adicionales (opcional)"></textarea></div>
       }
-      <div class="fld"><label>Notas</label><textarea class="ta" rows="2" [(ngModel)]="movRef" placeholder="Notas adicionales (opcional)"></textarea></div>
-      <ng-template pTemplate="footer"><p-button label="Cancelar" [text]="true" (onClick)="movVisible = false" /><p-button [label]="movType === 'IN' ? 'Ingresar Productos' : 'Dar de Baja'" icon="pi pi-check" [loading]="busy()" [disabled]="movLines.length === 0" (onClick)="applyMov()" /></ng-template>
+      <ng-template pTemplate="footer"><p-button label="Cancelar" [text]="true" (onClick)="movVisible = false" /><p-button [label]="movType === 'IN' ? 'Ingresar Productos' : 'Dar de Baja'" icon="pi pi-check" [loading]="busy()" [disabled]="movType === 'IN' ? inLines().length === 0 : movLines.length === 0" (onClick)="applyMov()" /></ng-template>
     </p-dialog>
 
     <!-- Ver -->
@@ -218,24 +234,19 @@ const IGV_TYPES = [
     </p-dialog>
 
     <!-- Transferencia Masiva de Productos -->
-    <p-dialog [(visible)]="transferVisible" [modal]="true" [style]="{ width: '34rem' }" styleClass="dk-dialog">
+    <p-dialog [(visible)]="transferVisible" [modal]="true" [style]="{ width: '38rem', maxWidth: '96vw' }" styleClass="dk-dialog">
       <ng-template pTemplate="header"><span class="th"><i class="pi pi-arrow-right-arrow-left"></i> Transferencia Masiva de Productos</span></ng-template>
-      <p class="muted">Transfiriendo {{ transferLines.length }} producto(s)</p>
+      <p class="muted">Transfiriendo {{ transferLines().length }} producto(s)</p>
       <div class="fld"><label>Área Destino:</label>
         <label class="radio"><input type="radio" name="tarea" value="RECEPTION" [(ngModel)]="transferArea" /> <span>Recepción</span></label>
         <label class="radio"><input type="radio" name="tarea" value="FRIGOBAR" [(ngModel)]="transferArea" /> <span>Productos Limpieza (Frigobar)</span></label>
       </div>
-      @for (l of transferLines; track l.productId) {
-        <div class="tline">
-          <div><div class="tn">{{ l.name }}</div><div class="ts">Stock {{ l.stock }}</div></div>
-          <p-inputNumber [(ngModel)]="l.qty" [min]="1" [max]="l.stock" [showButtons]="false" inputStyleClass="tqty" />
-          <button class="tx" (click)="removeTransferLine(l.productId)"><i class="pi pi-times"></i></button>
-        </div>
+      @if (transferVisible) {
+        <app-product-picker [catalog]="activeProducts()" [(lines)]="transferLines" [(notes)]="transferNotes" step="unit" [limitToStock]="true" listTitle="Productos a transferir" [notesMax]="200" />
       }
-      <div class="fld"><label>Notas (opcional)</label><textarea class="ta" rows="2" [(ngModel)]="transferNotes" placeholder="Notas adicionales (opcional)"></textarea></div>
       <ng-template pTemplate="footer">
         <p-button label="Cancelar" [text]="true" (onClick)="transferVisible = false" />
-        <p-button label="Confirmar Transferencia" icon="pi pi-arrow-right-arrow-left" [loading]="busy()" [disabled]="transferLines.length === 0" (onClick)="applyTransfer()" />
+        <p-button label="Confirmar Transferencia" icon="pi pi-arrow-right-arrow-left" [loading]="busy()" [disabled]="transferLines().length === 0 || transferOverStock()" (onClick)="applyTransfer()" />
       </ng-template>
     </p-dialog>
   `,
@@ -246,10 +257,6 @@ const IGV_TYPES = [
       .banner { background: rgba(16,185,129,0.1); border: 1px solid #14633f; color: #6ee7b7; border-radius: 10px; padding: 0.7rem 1rem; margin: 0.8rem 0; display: flex; gap: 0.5rem; align-items: center; font-size: 0.85rem; }
       .th { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; } .th .pi { color: #3b82f6; }
       .radio { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0; cursor: pointer; font-weight: 500; }
-      .tline { display: flex; align-items: center; gap: 0.7rem; background: #0f1a2b; border: 1px solid #1c2c44; border-radius: 10px; padding: 0.7rem 0.9rem; margin: 0.5rem 0; }
-      .tline > div:first-child { flex: 1; } .tn { font-weight: 700; } .ts { color: #8b97a8; font-size: 0.8rem; }
-      :host ::ng-deep .tqty { width: 5rem; text-align: center; }
-      .tx { background: transparent; border: 0; color: #f87171; cursor: pointer; font-size: 1rem; }
       .mline { display: flex; align-items: center; gap: 0.7rem; background: #0f1a2b; border: 1px solid #1c2c44; border-radius: 10px; padding: 0.7rem 0.9rem; margin: 0.5rem 0; }
       .mn { flex: 1; font-weight: 700; } .ms { color: #8b97a8; font-size: 0.78rem; font-weight: 400; }
       :host ::ng-deep .mqty { width: 5rem; text-align: center; }
@@ -275,6 +282,9 @@ const IGV_TYPES = [
       .spacer { flex: 1; }
       .act { border: 0; border-radius: 8px; padding: 0.55rem 0.9rem; cursor: pointer; font-weight: 700; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 0.4rem; }
       .act.green { background: #10b981; color: #04130d; }
+      .act { position: relative; }
+      .pend-badge { position: absolute; top: -8px; right: -8px; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 999px; background: #dc2626; color: #fff; font-size: 0.7rem; font-weight: 800; line-height: 1; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px #0b1018; pointer-events: none; }
+      .act:focus-visible, .op:focus-visible, .ia:focus-visible, .sortb:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
       .filters { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
       :host ::ng-deep .dk .p-select { background: #131b27; border-color: #243245; min-width: 220px; }
       .ops { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-bottom: 1rem; }
@@ -293,7 +303,7 @@ const IGV_TYPES = [
       .art { font-weight: 600; } .art .ico { background: #1a2333; padding: 0.3rem; border-radius: 6px; margin-right: 0.4rem; color: #8b97a8; }
       .low { color: #f87171; font-weight: 700; }
       .ac { white-space: nowrap; } th.ac { text-align: right; }
-      .ia { background: transparent; border: 0; color: #93b3d1; cursor: pointer; padding: 0.3rem; } .ia.del { color: #f87171; } .ia:hover { color: #fff; }
+      .ia { background: transparent; border: 0; color: #93b3d1; cursor: pointer; padding: 0.3rem; } .ia.del { color: #f87171; } .ia.tr { color: #6ee7b7; } .ia:hover { color: #fff; }
       .f-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; } .f-grid .span2 { grid-column: 1 / -1; }
       .fld { display: flex; flex-direction: column; gap: 0.3rem; } label { font-size: 0.82rem; color: #9fb0c3; }
       :host ::ng-deep .fld input, :host ::ng-deep .fld .p-inputnumber, :host ::ng-deep .fld .p-select, :host ::ng-deep .w .p-select { width: 100%; }
@@ -321,7 +331,7 @@ const IGV_TYPES = [
     `,
   ],
 })
-export class AlmacenProductosComponent implements OnInit {
+export class AlmacenProductosComponent implements OnInit, OnDestroy {
   private readonly http = inject(HttpClient);
   private readonly api = environment.apiUrl;
   private readonly inventory = inject(InventoryApiService);
@@ -352,12 +362,19 @@ export class AlmacenProductosComponent implements OnInit {
   movVisible = false;
   movType: 'IN' | 'OUT' = 'IN';
   movRef = '';
-  movLines: { productId: string; name: string; stock: number; qty: number }[] = [];
+  movLines: { productId: string; name: string; stock: number; qty: number }[] = []; // Baja (OUT)
+  /** Ingreso (IN): lines built with the shared product picker (step = units per package). */
+  readonly inLines = signal<ProductPickerLine[]>([]);
   viewVisible = false;
   viewP: Product | null = null;
   enviarVisible = false;
 
-  readonly pending = computed(() => this.requests().filter((r) => r.status === 'REQUESTED' || r.status === 'PENDING'));
+  /** Reception requests still waiting to be sent ('REQUESTED' is the only pending status). */
+  readonly pending = computed(() => this.requests().filter((r) => r.status === 'REQUESTED'));
+  /** Badge: pending item lines (exactly what the "Enviar Productos" modal lists). */
+  readonly pendingCount = computed(() => this.pending().reduce((a, r) => a + r.items.length, 0));
+  /** Products offered by the pickers (Ingresar / Transferir): active only. */
+  readonly activeProducts = computed(() => this.products().filter((p) => p.status === 'active'));
 
   readonly categoryOptions = computed(() => {
     const map = new Map<string, string>();
@@ -403,11 +420,46 @@ export class AlmacenProductosComponent implements OnInit {
     this.http
       .get<{ data?: { id: string; name: string }[] }>(`${this.api}/inventory-categories`, { params: { pageSize: '200', sortBy: 'name' } })
       .subscribe((r) => this.categories.set(r.data ?? []));
+    // No realtime channel (websockets/SSE) exists: refresh the pending badge by polling (cheap:
+    // only the pending requests endpoint), plus on tab focus/visibility and after every action.
+    this.pollTimer = setInterval(() => { if (!document.hidden) this.loadRequests(); }, PENDING_POLL_MS);
+  }
+
+  ngOnDestroy(): void {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = null;
+  }
+
+  @HostListener('document:visibilitychange')
+  onVisibilityChange(): void { if (!document.hidden) this.loadRequests(true); }
+
+  @HostListener('window:focus')
+  onWindowFocus(): void { this.loadRequests(true); }
+
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private requestsInFlight = false;
+  private requestsLoadedAt = 0;
+
+  /**
+   * Loads the pending reception requests (status=REQUESTED). `soft` skips the call when one is in
+   * flight or just finished (focus + visibilitychange usually fire together).
+   */
+  private loadRequests(soft = false, after?: () => void): void {
+    if (soft && (this.requestsInFlight || Date.now() - this.requestsLoadedAt < 3000)) return;
+    this.requestsInFlight = true;
+    this.http.get<ApiResponse<Req[]>>(`${this.api}/reception-inventory/requests`, { params: { status: 'REQUESTED' } }).subscribe({
+      next: (r) => { this.requests.set(r.data ?? []); this.requestsInFlight = false; this.requestsLoadedAt = Date.now(); after?.(); },
+      error: () => { this.requestsInFlight = false; },
+    });
+  }
+
+  private loadProducts(): void {
+    this.inventory.products.list({ pageSize: 500, itemType: 'PRODUCT' }).subscribe((r) => this.products.set(r.data ?? []));
   }
 
   reload(): void {
-    this.inventory.products.list({ pageSize: 300, itemType: 'PRODUCT' }).subscribe((r) => this.products.set(r.data ?? []));
-    this.http.get<ApiResponse<Req[]>>(`${this.api}/reception-inventory/requests`).subscribe((r) => this.requests.set(r.data ?? []));
+    this.loadProducts();
+    this.loadRequests();
   }
 
   private emptyForm(): Form {
@@ -495,7 +547,13 @@ export class AlmacenProductosComponent implements OnInit {
   openMov(type: 'IN' | 'OUT'): void {
     this.movType = type;
     this.movRef = '';
-    // Una fila por producto seleccionado, con su cantidad propia.
+    if (type === 'IN') {
+      // Ingreso: starts EMPTY (no table selection needed); built with the picker (search/scan).
+      this.inLines.set([]);
+      this.movVisible = true;
+      return;
+    }
+    // Baja: una fila por producto seleccionado, con su cantidad propia.
     const sel = this.products().filter((p) => this.selected().has(p.id))
       .sort((a, b) => (a.sku ?? '').localeCompare(b.sku ?? '')); // ordenar por código, no alfabético
     this.movLines = sel.map((p) => ({ productId: p.id, name: p.name, stock: p.stock, qty: 1 }));
@@ -504,7 +562,8 @@ export class AlmacenProductosComponent implements OnInit {
   }
   removeMovLine(id: string): void { this.movLines = this.movLines.filter((l) => l.productId !== id); }
   applyMov(): void {
-    const lines = this.movLines.filter((l) => l.qty > 0);
+    const source: { productId: string; qty: number }[] = this.movType === 'IN' ? this.inLines() : this.movLines;
+    const lines = source.filter((l) => l.qty > 0);
     if (!lines.length) return;
     this.busy.set(true);
     const byId = new Map(this.products().map((p) => [p.id, p]));
@@ -512,6 +571,7 @@ export class AlmacenProductosComponent implements OnInit {
     const send = (i: number): void => {
       if (i >= lines.length) {
         this.busy.set(false); this.movVisible = false; this.selected.set(new Set());
+        if (this.movType === 'IN') this.inLines.set([]);
         this.toast.add({ severity: errors.length ? 'warn' : 'success', summary: this.movType === 'IN' ? 'Ingreso' : 'Baja', detail: `${done} producto(s) ${this.movType === 'IN' ? 'ingresado(s)' : 'dado(s) de baja'}${errors.length ? ` · ${errors.length} con error: ${errors[0]}` : ''}` });
         this.reload(); return;
       }
@@ -531,37 +591,71 @@ export class AlmacenProductosComponent implements OnInit {
   transferVisible = false;
   transferArea: 'RECEPTION' | 'FRIGOBAR' = 'RECEPTION';
   transferNotes = '';
-  transferLines: { productId: string; name: string; stock: number; qty: number }[] = [];
+  /** Lines built with the shared product picker (step 1, capped at the warehouse stock). */
+  readonly transferLines = signal<ProductPickerLine[]>([]);
 
-  goTransfer(): void {
-    const ids = [...this.selected()];
-    const source = (ids.length ? this.products().filter((p) => this.selected().has(p.id)) : this.filtered())
-      .slice().sort((a, b) => (a.sku ?? '').localeCompare(b.sku ?? '')); // ordenar por código, no alfabético
-    this.transferLines = source.map((p) => ({ productId: p.id, name: p.name, stock: p.stock, qty: 1 }));
-    if (!this.transferLines.length) { this.toast.add({ severity: 'warn', summary: 'Sin productos', detail: 'Selecciona al menos un producto.' }); return; }
+  /** Available stock for a transfer line (current product stock; snapshot if not loaded). */
+  private transferStock(l: ProductPickerLine): number {
+    const p = this.products().find((x) => x.id === l.productId);
+    return Math.max(0, p ? p.stock : (l.stock ?? 0));
+  }
+  readonly transferOverStock = computed(() => this.transferLines().some((l) => l.qty > this.transferStock(l)));
+
+  private openTransfer(lines: ProductPickerLine[]): void {
+    this.transferLines.set(lines);
     this.transferArea = 'RECEPTION';
     this.transferNotes = '';
     this.transferVisible = true;
   }
 
-  removeTransferLine(id: string): void { this.transferLines = this.transferLines.filter((l) => l.productId !== id); }
+  /** General "Transferencia" button: opens with an EMPTY list (search/scan to add). */
+  goTransfer(): void { this.openTransfer([]); }
+
+  /** Row action: opens preloaded with ONLY that product (qty 1); more can be added. */
+  transferOne(p: Product): void {
+    if ((p.stock ?? 0) <= 0) { this.toast.add({ severity: 'warn', summary: 'Sin stock', detail: `"${p.name}" no tiene stock disponible para transferir.` }); return; }
+    this.openTransfer([{ productId: p.id, name: p.name, sku: p.sku ?? null, qty: 1, stock: p.stock }]);
+  }
 
   applyTransfer(): void {
-    const lines = this.transferLines.filter((l) => l.qty > 0);
+    const lines = this.transferLines().filter((l) => l.qty > 0);
     if (!lines.length) return;
+    const over = lines.find((l) => l.qty > this.transferStock(l));
+    if (over) { this.toast.add({ severity: 'warn', summary: 'Stock insuficiente', detail: `"${over.name}": la cantidad (${over.qty}) supera el stock disponible (${this.transferStock(over)}).` }); return; }
+    const dest = this.transferArea === 'RECEPTION' ? 'Recepción' : 'Productos Limpieza (Frigobar)';
+    const reference = this.transferNotes.trim() || undefined;
+    const toArea = this.transferArea;
     this.busy.set(true);
+    const ok: ProductPickerLine[] = [];
+    const failed: { line: ProductPickerLine; msg: string }[] = [];
     const send = (i: number): void => {
-      if (i >= lines.length) {
-        this.busy.set(false); this.transferVisible = false; this.selected.set(new Set());
-        this.toast.add({ severity: 'success', summary: 'Transferencia realizada', detail: `${lines.length} producto(s) enviados a ${this.transferArea === 'RECEPTION' ? 'Recepción' : 'Productos Limpieza'}.` });
-        this.reload(); return;
-      }
-      this.inventory.transferArea({ productId: lines[i].productId, quantity: lines[i].qty, toArea: this.transferArea, reference: this.transferNotes || undefined }).subscribe({
-        next: () => send(i + 1),
-        error: (e: HttpErrorResponse) => { this.busy.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo transferir.' }); },
+      if (i >= lines.length) { this.finishTransfer(dest, ok, failed); return; }
+      const l = lines[i];
+      this.inventory.transferArea({ productId: l.productId, quantity: l.qty, toArea, reference }).subscribe({
+        next: () => { ok.push(l); send(i + 1); },
+        error: (e: HttpErrorResponse) => { failed.push({ line: l, msg: e.error?.error?.message ?? 'No se pudo transferir.' }); send(i + 1); },
       });
     };
     send(0);
+  }
+
+  /** Reports the result line by line (never a silent partial): keeps only the failed lines open. */
+  private finishTransfer(dest: string, ok: ProductPickerLine[], failed: { line: ProductPickerLine; msg: string }[]): void {
+    this.busy.set(false);
+    const okTxt = ok.map((l) => `${l.name} ×${l.qty}`).join(', ');
+    const failTxt = failed.map((f) => `${f.line.name} ×${f.line.qty}: ${f.msg}`).join(' · ');
+    if (!failed.length) {
+      this.transferVisible = false; this.selected.set(new Set()); this.transferLines.set([]);
+      this.toast.add({ severity: 'success', summary: 'Transferencia realizada', detail: `${ok.length} producto(s) enviados a ${dest}.` });
+    } else if (!ok.length) {
+      this.toast.add({ severity: 'error', summary: 'No se transfirió ningún producto', detail: failTxt, life: 12000 });
+    } else {
+      // Partial: the successful lines are already moved; leave only the failed ones to fix/retry.
+      const failedIds = new Set(failed.map((f) => f.line.productId));
+      this.transferLines.set(this.transferLines().filter((l) => failedIds.has(l.productId)));
+      this.toast.add({ severity: 'warn', summary: 'Transferencia parcial', detail: `Transferidos a ${dest}: ${okTxt}. NO transferidos: ${failTxt}`, sticky: true });
+    }
+    if (ok.length) this.reload();
   }
 
   private esc(s: string | null | undefined): string {
@@ -657,11 +751,8 @@ export class AlmacenProductosComponent implements OnInit {
   }
   /** Recarga productos+solicitudes y reconstruye las líneas; cierra si ya no queda nada. */
   private afterSendReload(): void {
-    this.inventory.products.list({ pageSize: 300, itemType: 'PRODUCT' }).subscribe((r) => this.products.set(r.data ?? []));
-    this.http.get<ApiResponse<Req[]>>(`${this.api}/reception-inventory/requests`).subscribe((r) => {
-      this.requests.set(r.data ?? []);
-      this.openEnviarRebuild();
-    });
+    this.loadProducts();
+    this.loadRequests(false, () => this.openEnviarRebuild());
   }
   private openEnviarRebuild(): void {
     const byId = new Map(this.products().map((p) => [p.id, p]));

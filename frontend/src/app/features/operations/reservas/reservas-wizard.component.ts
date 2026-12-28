@@ -1,4 +1,5 @@
 import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { BreadcrumbService } from '../../../layout/breadcrumb/breadcrumb.service';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -124,6 +125,7 @@ export class ReservasWizardComponent implements OnInit {
   private readonly store = inject(ReservasStore);
   private readonly messages = inject(MessageService);
   private readonly auth = inject(AuthService);
+  private readonly breadcrumb = inject(BreadcrumbService);
 
   readonly step = signal(1);
   readonly steps = ['Estadía y habitaciones', 'Contacto y huéspedes', 'Pago y condiciones', 'Revisión'];
@@ -976,6 +978,7 @@ export class ReservasWizardComponent implements OnInit {
 
   private hydrate(r: Reserva): void {
     this.codigo = r.codigo;
+    if (this.editId && r.codigo) this.breadcrumb.set(this.editId, `Reserva ${r.codigo}`); // breadcrumb legible
     this.editingDemo = r.origin === 'DEMO';
     this.modalidad = r.modalidad;
     this.keepModalidad = r.modalidad;

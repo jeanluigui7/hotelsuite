@@ -1,5 +1,5 @@
 import { Component, ElementRef, EventEmitter, Input, Output, ViewChild, computed, inject, signal } from '@angular/core';
-import { DecimalPipe } from '@angular/common';
+import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { environment } from '../../../../environments/environment';
@@ -14,7 +14,9 @@ import { MessageService } from 'primeng/api';
 import { AuthService } from '../../../core/auth/auth.service';
 import { PrintingService } from '../../../core/printing/printing.service';
 import { FinanceApiService } from '../../finance/services/finance-api.service';
+import type { GuestDebts, GuestDocType } from '../../finance/services/finance.models';
 import { buildSaleReceipt } from '../../finance/tickets/receipt';
+import { DocumentLookupService, docReady, lookupSourceLabel, type DocumentLookup } from '../reservas/document-lookup.service';
 import { InventoryApiService } from '../../inventory/services/inventory-api.service';
 import type { Product } from '../../inventory/services/inventory.models';
 import { OperationsApiService } from '../services/operations-api.service';
@@ -30,16 +32,17 @@ const METHODS = [
   { label: 'Plin', value: 'PLIN' },
   { label: 'Otros', value: 'OTHER' },
 ];
-const DOC_TYPES = [
+// Values match Guest.documentType (DNI | CE | PASAPORTE); the label is only for display.
+const DOC_TYPES: { label: string; value: GuestDocType }[] = [
   { label: 'DNI', value: 'DNI' },
   { label: 'CE', value: 'CE' },
-  { label: 'Pasaporte', value: 'Pasaporte' },
+  { label: 'Pasaporte', value: 'PASAPORTE' },
 ];
 
 @Component({
   selector: 'app-venta-productos',
   standalone: true,
-  imports: [DecimalPipe, FormsModule, DialogModule, SelectModule, InputNumberModule, InputTextModule, ButtonModule, ToggleSwitchModule],
+  imports: [DatePipe, DecimalPipe, FormsModule, DialogModule, SelectModule, InputNumberModule, InputTextModule, ButtonModule, ToggleSwitchModule],
   template: `
     <p-dialog [(visible)]="visible" (visibleChange)="visibleChange.emit($event)" [modal]="true" header="Venta de Productos"
               [style]="{ width: '80rem', maxWidth: '97vw' }" styleClass="dk-dialog" (onShow)="load()">
@@ -62,33 +65,95 @@ const DOC_TYPES = [
           } @else {
             <div class="ext">
               <div class="ext-title"><i class="pi pi-id-card"></i> Venta Directa (Identificada)</div>
-              <div class="seg2">
-                <button [class.on]="idMode === 'DOC'" (click)="idMode = 'DOC'"><i class="pi pi-id-card"></i> Documento</button>
-                <button [class.on]="idMode === 'PLATE'" (click)="idMode = 'PLATE'"><i class="pi pi-car"></i> Placa Vehicular</button>
-              </div>
+              <!-- A debt to an external customer requires the identity document (no plate). -->
+              @if (cobro !== 'ADEUDO') {
+                <div class="seg2">
+                  <button [class.on]="idMode === 'DOC'" (click)="idMode = 'DOC'"><i class="pi pi-id-card"></i> Documento</button>
+                  <button [class.on]="idMode === 'PLATE'" (click)="idMode = 'PLATE'"><i class="pi pi-car"></i> Placa Vehicular</button>
+                </div>
+              }
               @if (idMode === 'DOC') {
                 <label>Tipo de Documento</label>
-                <p-select [options]="docTypes" [(ngModel)]="docType" optionLabel="label" optionValue="value" styleClass="w" />
+                <p-select [options]="docTypes" [(ngModel)]="docType" (onChange)="onDocTypeChange()" optionLabel="label" optionValue="value" styleClass="w" />
                 <label>Número de Documento</label>
-                <input pInputText [(ngModel)]="docNumber" (ngModelChange)="onDocInput()" placeholder="12345678" />
+                <div class="docrow">
+                  <input pInputText [(ngModel)]="docNumber" (ngModelChange)="onDocInput()" (keyup.enter)="lookupDoc()" [placeholder]="docType === 'DNI' ? '12345678' : 'Número de documento'" />
+                  <button class="docbtn" (click)="lookupDoc()" [disabled]="lookupBusy() || !docReadyNow()" title="Buscar cliente"><i class="pi" [class.pi-search]="!lookupBusy()" [class.pi-spin]="lookupBusy()" [class.pi-spinner]="lookupBusy()"></i></button>
+                </div>
+                @if (lookupBusy()) {
+                  <p class="lk muted"><i class="pi pi-spin pi-spinner"></i> Consultando documento…</p>
+                } @else {
+                  @if (lookup(); as l) {
+                    <p class="lk" [class.ok]="!!l.source"><i class="pi" [class.pi-check-circle]="!!l.source" [class.pi-info-circle]="!l.source"></i> {{ sourceLabel(l) }}</p>
+                    @if (l.blacklisted) { <p class="pay-err"><i class="pi pi-exclamation-triangle"></i> Cliente en lista negra del PMS.</p> }
+                  }
+                }
               } @else {
                 <label>Placa Vehicular</label>
                 <input pInputText [(ngModel)]="plate" placeholder="ABC-123" style="text-transform:uppercase" />
               }
               <label>Nombre</label>
               <input pInputText [(ngModel)]="customerName" placeholder="Nombre del cliente" />
+
+              <!-- Pending debt of the identified customer (sales left as debt, without a room). -->
+              @if (guestDebts(); as gd) {
+                @if (gd.total > 0) {
+                  <div class="gdebt">
+                    <div class="gdebt-h">
+                      <span><i class="pi pi-wallet"></i> Deuda pendiente <b>S/ {{ gd.total | number: '1.2-2' }}</b></span>
+                      @if (!debtPayOpen()) { <button class="gdebt-btn" (click)="openDebtPay()"><i class="pi pi-money-bill"></i> Cobrar</button> }
+                    </div>
+                    <ul class="gdebt-list">
+                      @for (d of gd.items; track d.id) { <li><span>{{ d.createdAt | date: 'dd/MM/yy HH:mm' }} · {{ d.summary }}</span><b>S/ {{ d.balance | number: '1.2-2' }}</b></li> }
+                    </ul>
+                    @if (debtPayOpen()) {
+                      <div class="pays">
+                        <div class="pays-head"><span>Cobro de la deuda</span><button class="addpay" (click)="addDebtPay()"><i class="pi pi-plus"></i> Añadir</button></div>
+                        @for (p of debtPays(); track $index; let i = $index) {
+                          <div class="payrow">
+                            <p-select [options]="methods" [(ngModel)]="p.method" (onChange)="onDebtMethodChange(p)" optionLabel="label" optionValue="value" styleClass="w sm" />
+                            <p-inputNumber [(ngModel)]="p.amount" mode="decimal" [minFractionDigits]="2" [min]="0" placeholder="Monto" inputStyleClass="amt" [class.err]="!(p.amount > 0)" />
+                            <button class="del" (click)="removeDebtPay(i)"><i class="pi pi-times"></i></button>
+                          </div>
+                          @if (needsRef(p.method)) {
+                            <div class="payref">
+                              <i class="pi pi-hashtag"></i>
+                              <input pInputText [(ngModel)]="p.reference" placeholder="Código de verificación / N° de operación (obligatorio)" />
+                            </div>
+                          }
+                        }
+                        @if (debtCommission() > 0) {
+                          <div class="comm"><span><i class="pi pi-percentage"></i> Comisión POS</span><b>+S/ {{ debtCommission() | number: '1.2-2' }}</b></div>
+                        }
+                        <div class="paid"><span>A cobrar: <b>S/ {{ debtPaid() | number: '1.2-2' }}</b></span><span>Queda: <b>S/ {{ debtLeft() | number: '1.2-2' }}</b></span></div>
+                        @if (debtPayError()) { <p class="pay-err"><i class="pi pi-exclamation-triangle"></i> {{ debtPayError() }}</p> }
+                        <div class="gdebt-actions">
+                          <p-button label="Cancelar" [text]="true" size="small" (onClick)="debtPayOpen.set(false)" />
+                          <p-button label="Registrar cobro" icon="pi pi-check" size="small" [disabled]="!!debtPayError() || debtPaying()" [loading]="debtPaying()" (onClick)="payDebt()" />
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+              }
             </div>
           }
 
           <div class="total">Total a cobrar <strong>{{ total() | number: '1.2-2' }}</strong></div>
 
-          <!-- Tipo de Cobro (parcial/adeudo solo para habitación: el saldo va a la deuda del folio). -->
-          @if (clientType === 'ROOM') {
-            <div class="cobro-lbl">Tipo de Cobro</div>
-            <div class="cobro-seg">
-              <button [class.on]="cobro === 'TOTAL'" (click)="setCobro('TOTAL')"><i class="pi pi-check-circle"></i> Pago Total</button>
-              <button [class.on]="cobro === 'PARCIAL'" (click)="setCobro('PARCIAL')"><i class="pi pi-hourglass"></i> Parcial</button>
-              <button [class.on]="cobro === 'ADEUDO'" (click)="setCobro('ADEUDO')"><i class="pi pi-ban"></i> Adeudo</button>
+          <!-- Tipo de Cobro: parcial solo para habitación (el saldo va a la deuda del folio); el adeudo
+               admite dos modalidades: a la habitación o a un cliente externo identificado por documento. -->
+          <div class="cobro-lbl">Tipo de Cobro</div>
+          <div class="cobro-seg" [class.two]="clientType === 'EXTERNAL'">
+            <button [class.on]="cobro === 'TOTAL'" (click)="setCobro('TOTAL')"><i class="pi pi-check-circle"></i> Pago Total</button>
+            @if (clientType === 'ROOM') { <button [class.on]="cobro === 'PARCIAL'" (click)="setCobro('PARCIAL')"><i class="pi pi-hourglass"></i> Parcial</button> }
+            <button [class.on]="cobro === 'ADEUDO'" (click)="setCobro('ADEUDO')"><i class="pi pi-ban"></i> Adeudo</button>
+          </div>
+          @if (cobro === 'ADEUDO') {
+            <div class="cobro-lbl">Modalidad del adeudo</div>
+            <div class="seg2 mod">
+              <button [class.on]="clientType === 'ROOM'" (click)="setDebtModality('ROOM')"><i class="pi pi-home"></i> Adeudo a habitación</button>
+              <button [class.on]="clientType === 'EXTERNAL'" (click)="setDebtModality('EXTERNAL')"><i class="pi pi-user"></i> Adeudo a cliente externo</button>
             </div>
           }
 
@@ -120,8 +185,11 @@ const DOC_TYPES = [
               @if (cobro === 'PARCIAL' && saldo() > 0) { <div class="saldo"><i class="pi pi-wallet"></i> Saldo a deuda del folio: <b>S/ {{ saldo() | number: '1.2-2' }}</b></div> }
               @if (payError()) { <p class="pay-err"><i class="pi pi-exclamation-triangle"></i> {{ payError() }}</p> }
             </div>
-          } @else {
+          } @else if (clientType === 'ROOM') {
             <div class="adeudo-note"><i class="pi pi-info-circle"></i> Todo el monto (<b>S/ {{ total() | number: '1.2-2' }}</b>) quedará como <b>deuda</b> en el folio de la habitación. Se cobra al hacer el check-out.</div>
+          } @else {
+            <div class="adeudo-note"><i class="pi pi-info-circle"></i> <span>Todo el monto (<b>S/ {{ total() | number: '1.2-2' }}</b>) quedará como <b>deuda a nombre del cliente</b> identificado por su documento. No ingresa a caja hasta que se cobre: busca al cliente por su documento en esta ventana y usa «Cobrar». También se avisará en su próximo check-in.</span></div>
+            @if (extDebtError()) { <p class="pay-err"><i class="pi pi-exclamation-triangle"></i> {{ extDebtError() }}</p> }
           }
 
           <!-- Generar Comprobante electrónico -->
@@ -249,6 +317,18 @@ const DOC_TYPES = [
       .cobro-seg button { background: #0f1a2b; border: 1px solid #243245; color: #cdd8e6; border-radius: 9px; padding: 0.55rem 0.3rem; cursor: pointer; font-size: 0.8rem; font-weight: 700; display: inline-flex; flex-direction: column; align-items: center; gap: 0.2rem; }
       .cobro-seg button .pi { font-size: 0.95rem; }
       .cobro-seg button.on { background: rgba(16,185,129,0.14); border-color: #10b981; color: #34d399; }
+      .cobro-seg.two { grid-template-columns: repeat(2, 1fr); }
+      .seg2.mod button.on { background: rgba(239,68,68,0.12); border-color: #f87171; color: #fca5a5; }
+      .docrow { display: flex; gap: 0.4rem; align-items: center; } .docrow input { flex: 1; min-width: 0; }
+      .docbtn { flex: 0 0 auto; width: 2.4rem; height: 2.3rem; border-radius: 8px; background: #13233a; border: 1px solid #274468; color: #93c5fd; cursor: pointer; }
+      .docbtn:disabled { opacity: 0.45; cursor: not-allowed; }
+      .lk { margin: 0.2rem 0 0; font-size: 0.76rem; color: #9fb0c3; display: flex; align-items: center; gap: 0.35rem; } .lk.ok { color: #6ee7b7; }
+      .gdebt { margin-top: 0.5rem; border: 1px solid rgba(251,191,36,0.4); background: rgba(251,191,36,0.07); border-radius: 10px; padding: 0.6rem 0.7rem; display: flex; flex-direction: column; gap: 0.35rem; }
+      .gdebt-h { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: #fbbf24; } .gdebt-h b { color: #fff; }
+      .gdebt-btn { background: #10b981; color: #04130d; border: 0; border-radius: 8px; padding: 0.3rem 0.7rem; font-weight: 700; font-size: 0.8rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem; }
+      .gdebt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; max-height: 110px; overflow-y: auto; }
+      .gdebt-list li { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.74rem; color: #cdd8e6; } .gdebt-list li b { white-space: nowrap; }
+      .gdebt-actions { display: flex; justify-content: flex-end; gap: 0.4rem; margin-top: 0.4rem; }
       .saldo { margin-top: 0.5rem; font-size: 0.82rem; color: #fbbf24; display: flex; align-items: center; gap: 0.4rem; } .saldo b { color: #fff; }
       .adeudo-note { margin-top: 0.6rem; font-size: 0.82rem; color: #cdd8e6; background: rgba(180,35,35,0.1); border: 1px solid rgba(180,35,35,0.3); border-radius: 10px; padding: 0.7rem 0.8rem; display: flex; align-items: flex-start; gap: 0.45rem; } .adeudo-note .pi { color: #f87171; margin-top: 0.1rem; } .adeudo-note b { color: #fff; }
       .comp { margin-top: 0.9rem; border-top: 1px solid #1c2a3a; padding-top: 0.7rem; }
@@ -351,8 +431,18 @@ export class VentaProductosComponent {
   readonly docTypes = DOC_TYPES;
   clientType: 'EXTERNAL' | 'ROOM' = 'ROOM';
   idMode: 'DOC' | 'PLATE' = 'DOC';
-  docType = 'DNI';
+  docType: GuestDocType = 'DNI';
   docNumber = '';
+  // External customer identification (PMS first, then RENIEC) and their pending debt.
+  private readonly docLookup = inject(DocumentLookupService);
+  readonly lookupBusy = signal(false);
+  readonly lookup = signal<DocumentLookup | null>(null);
+  private lastLookupKey = '';
+  readonly guestDebts = signal<GuestDebts | null>(null);
+  readonly debtPayOpen = signal(false);
+  readonly debtPays = signal<Pay[]>([]);
+  readonly debtPaying = signal(false);
+  private debtOpToken = '';
   plate = '';
   stayId: string | null = null;
   customerName = '';
@@ -445,6 +535,108 @@ export class VentaProductosComponent {
       this.docNumber = '';
       this.toast.add({ severity: 'warn', summary: 'Código no válido', detail: 'Código no válido para documento de identidad.' });
     }
+    // A different document invalidates the previous identification and its debt.
+    if (this.docKey() !== this.lastLookupKey) this.clearIdentification();
+    // DNI complete → automatic lookup (like check-in). Other documents: search button / Enter.
+    if (this.docType === 'DNI' && this.docReadyNow() && this.docKey() !== this.lastLookupKey) this.lookupDoc();
+  }
+
+  onDocTypeChange(): void { this.onDocInput(); }
+
+  private docKey(): string { return `${this.docType}:${(this.docNumber || '').trim().toUpperCase()}`; }
+
+  /** Is the document complete to look it up / register the customer? (DNI 8 digits; CE/passport 4-20 alphanumeric). */
+  docReadyNow(): boolean {
+    const n = (this.docNumber || '').trim();
+    if (this.docType === 'DNI') return docReady('DNI', n);
+    return /^[A-Za-z0-9-]{4,20}$/.test(n);
+  }
+
+  sourceLabel(l: DocumentLookup): string { return lookupSourceLabel(l); }
+
+  private clearIdentification(): void {
+    this.lastLookupKey = '';
+    this.lookup.set(null);
+    this.guestDebts.set(null);
+    this.debtPayOpen.set(false);
+    this.debtPays.set([]);
+  }
+
+  /** Looks the customer up by document (PMS first, then RENIEC for DNI) and loads their pending debt. */
+  lookupDoc(): void {
+    if (!this.docReadyNow() || this.lookupBusy()) return;
+    const key = this.docKey();
+    this.lastLookupKey = key;
+    this.lookupBusy.set(true);
+    this.docLookup.lookup(this.docType, (this.docNumber || '').trim().toUpperCase()).subscribe({
+      next: (l) => {
+        this.lookupBusy.set(false);
+        if (key !== this.docKey()) return; // the document changed meanwhile
+        this.lookup.set(l);
+        if (l.source && l.fullName) this.customerName = l.fullName;
+        if (l.blacklisted) this.toast.add({ severity: 'warn', summary: 'Cliente en lista negra', detail: `${l.fullName} figura en la lista negra del PMS.` });
+        if (l.source === 'PMS' && l.guestId) this.loadGuestDebts(l.guestId);
+      },
+      error: (e: HttpErrorResponse) => {
+        this.lookupBusy.set(false);
+        this.lastLookupKey = '';
+        this.toast.add({ severity: 'error', summary: 'Consulta de documento', detail: e.error?.error?.message ?? 'No se pudo consultar el documento.' });
+      },
+    });
+  }
+
+  private loadGuestDebts(guestId: string): void {
+    this.finance.guestDebts(guestId).subscribe({
+      next: (r) => this.guestDebts.set(r.data ?? null),
+      error: () => this.guestDebts.set(null),
+    });
+  }
+
+  // ── Collection of the external customer's pending debt (POST /sales/guest-debts/pay) ──
+  openDebtPay(): void {
+    const total = this.guestDebts()?.total ?? 0;
+    this.debtPays.set([{ method: 'CASH', amount: Math.round(total * 100) / 100 }]);
+    this.debtOpToken = (crypto as { randomUUID?: () => string }).randomUUID?.() ?? `gd-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    this.debtPayOpen.set(true);
+  }
+  addDebtPay(): void { this.debtPays.set([...this.debtPays(), { method: 'CASH', amount: this.debtLeft() }]); }
+  removeDebtPay(i: number): void { const n = [...this.debtPays()]; n.splice(i, 1); this.debtPays.set(n); }
+  onDebtMethodChange(p: Pay): void { if (p.method === 'CASH') p.reference = ''; this.debtPays.set([...this.debtPays()]); }
+  debtPaid(): number { return Math.round(this.debtPays().reduce((a, p) => a + (p.amount || 0), 0) * 100) / 100; }
+  debtLeft(): number { return Math.max(0, Math.round(((this.guestDebts()?.total ?? 0) - this.debtPaid()) * 100) / 100); }
+  debtCommission(): number { return Math.round(this.debtPays().reduce((a, p) => a + (p.amount || 0) * this.rateFor(p.method) / 100, 0) * 100) / 100; }
+  debtPayError(): string {
+    const ps = this.debtPays();
+    if (!ps.length) return 'Agrega un método de pago.';
+    for (const p of ps) {
+      if (!(p.amount > 0)) return 'Ingresa el monto de cada método de pago.';
+      if (this.needsRef(p.method) && !(p.reference?.trim())) return 'Ingresa el código de verificación de los pagos con Yape, Plin, Transferencia o Tarjeta.';
+    }
+    const total = this.guestDebts()?.total ?? 0;
+    if (this.debtPaid() > total + 0.001) return `El cobro excede la deuda pendiente (S/ ${total.toFixed(2)}).`;
+    return '';
+  }
+  payDebt(): void {
+    const gd = this.guestDebts();
+    if (!gd || this.debtPayError() || this.debtPaying()) return;
+    this.debtPaying.set(true);
+    this.finance.payGuestDebts({
+      guestId: gd.guest.id,
+      payments: this.debtPays().map((p) => ({ method: p.method, amount: Math.round(p.amount * 100) / 100, reference: p.reference?.trim() || undefined })),
+      opToken: this.debtOpToken,
+    }).subscribe({
+      next: (r) => {
+        this.debtPaying.set(false);
+        this.debtPayOpen.set(false);
+        this.guestDebts.set(r.data ?? null);
+        const left = r.data?.total ?? 0;
+        this.toast.add({ severity: 'success', summary: 'Deuda cobrada', detail: `S/ ${(r.data?.collected ?? 0).toFixed(2)} cobrados${left > 0 ? ` · queda S/ ${left.toFixed(2)}` : ' · deuda saldada'}` });
+      },
+      error: (e: HttpErrorResponse) => {
+        this.debtPaying.set(false);
+        this.toast.add({ severity: 'error', summary: 'No se registró el cobro', detail: e.error?.error?.message ?? 'No se pudo registrar el cobro de la deuda.' });
+      },
+    });
   }
 
   readonly total = computed(() => {
@@ -466,6 +658,7 @@ export class VentaProductosComponent {
   load(): void {
     this.pays.set([]); this.customerName = ''; this.stayId = null; this.clientType = 'ROOM'; this.vueltoAvailable.set(0);
     this.idMode = 'DOC'; this.docType = 'DNI'; this.docNumber = ''; this.plate = '';
+    this.clearIdentification(); this.lookupBusy.set(false); this.debtPaying.set(false);
     this.cobro = 'TOTAL'; this.genComp = false; this.compUseGuest = true; this.compDocType = 'DNI'; this.compDocNumber = ''; this.compName = ''; this.compAddress = '';
     this.search = ''; this.categoryFilter = null; this.lowStockOnly = false; this.qty = {};
     // Muestra el stock del almacén de RECEPCIÓN (lo que se puede vender aquí), no el general.
@@ -537,14 +730,36 @@ export class VentaProductosComponent {
   /** Saldo que quedaría como deuda (parcial). */
   saldo(): number { return Math.max(0, Math.round((this.total() - this.paid()) * 100) / 100); }
 
-  /** Cliente Externo no admite parcial/adeudo (no hay folio donde dejar la deuda). */
+  /** Cliente Externo no admite parcial (no hay folio); sí adeudo identificado por documento (modalidad externa). */
   onClientTypeChange(): void {
-    if (this.clientType === 'EXTERNAL') { this.setCobro('TOTAL'); this.compUseGuest = false; }
+    if (this.clientType === 'EXTERNAL') {
+      if (this.cobro === 'ADEUDO') this.idMode = 'DOC'; // debt to an external customer: document required
+      else this.setCobro('TOTAL');
+      this.compUseGuest = false;
+    }
     else this.compUseGuest = true;
+  }
+
+  /** Modalidad del adeudo: a la habitación (comportamiento actual) o a un cliente externo identificado. */
+  setDebtModality(t: 'ROOM' | 'EXTERNAL'): void {
+    if (this.clientType === t) return;
+    this.clientType = t;
+    this.onClientTypeChange();
+  }
+
+  /** Validation of the debt to an external customer (empty = ok or not applicable). */
+  extDebtError(): string {
+    if (this.cobro !== 'ADEUDO' || this.clientType !== 'EXTERNAL') return '';
+    if (!(this.docNumber || '').trim()) return 'Ingresa el documento del cliente para dejar el adeudo.';
+    if (!this.docReadyNow()) return this.docType === 'DNI' ? 'El DNI debe tener 8 dígitos.' : 'Número de documento inválido.';
+    if (this.lookupBusy()) return 'Consultando el documento…';
+    if (!this.customerName.trim()) return 'Ingresa el nombre del cliente.';
+    return '';
   }
 
   setCobro(c: 'TOTAL' | 'PARCIAL' | 'ADEUDO'): void {
     this.cobro = c;
+    if (c === 'ADEUDO' && this.clientType === 'EXTERNAL') this.idMode = 'DOC';
     if (c === 'ADEUDO') { this.pays.set([]); }
     else if (!this.pays().length) { this.pays.set([{ method: 'CASH', amount: c === 'TOTAL' ? this.total() : 0 }]); }
     this.syncTotalPay(); // Pago Total con un medio: fija el monto al total (no editable)
@@ -594,15 +809,35 @@ export class VentaProductosComponent {
   canSubmit(): boolean {
     if (this.saving() || this.lines().length === 0) return false;
     if (this.clientType === 'ROOM' && !this.stayId) return false;
-    if (this.payError() !== '' || this.compError() !== '') return false;
+    if (this.payError() !== '' || this.compError() !== '' || this.extDebtError() !== '') return false;
     return true;
   }
 
   private externalName(): string {
     const name = this.customerName.trim() || 'Cliente externo';
     if (this.idMode === 'PLATE' && this.plate.trim()) return `${name} (Placa ${this.plate.trim().toUpperCase()})`;
-    if (this.idMode === 'DOC' && this.docNumber.trim()) return `${name} (${this.docType} ${this.docNumber.trim()})`;
+    const docLabel = DOC_TYPES.find((d) => d.value === this.docType)?.label ?? this.docType;
+    if (this.idMode === 'DOC' && this.docNumber.trim()) return `${name} (${docLabel} ${this.docNumber.trim()})`;
     return name;
+  }
+
+  /**
+   * Customer identity sent with a debt to an external customer: the PMS guestId when found there;
+   * otherwise the document + name so the backend finds or registers the Guest (no duplicates).
+   */
+  private externalDebtIdentity(): { guestId?: string; customerDocType?: GuestDocType; customerDocNumber?: string; customerFirstName?: string; customerLastName?: string } {
+    const l = this.lookup();
+    const num = (this.docNumber || '').trim().toUpperCase();
+    if (l?.source === 'PMS' && l.guestId && this.docKey() === this.lastLookupKey) return { guestId: l.guestId };
+    const typed = this.customerName.trim();
+    // RENIEC data kept as is → first/last name split; a name typed by hand goes as first name.
+    const fromLookup = !!l?.source && this.docKey() === this.lastLookupKey && typed === l.fullName;
+    return {
+      customerDocType: this.docType,
+      customerDocNumber: num,
+      customerFirstName: fromLookup && l ? l.firstName : typed,
+      customerLastName: fromLookup && l ? l.lastName : '',
+    };
   }
 
   submit(): void {
@@ -620,18 +855,21 @@ export class VentaProductosComponent {
         remaining = Math.round((remaining - amt) * 100) / 100;
       }
     }
+    const externalDebt = this.clientType === 'EXTERNAL' && this.cobro === 'ADEUDO';
     this.finance.createSale({
       stayId: this.clientType === 'ROOM' ? this.stayId : null,
       customerName: this.clientType === 'EXTERNAL' ? this.externalName() : undefined,
       items: this.lines(),
       payments: recorded,
       sourceArea: 'RECEPTION',
+      ...(externalDebt ? this.externalDebtIdentity() : {}),
     }).subscribe({
       next: (res) => {
         const sale = res.data;
         const finishOk = () => {
           this.saving.set(false);
-          this.toast.add({ severity: 'success', summary: 'Venta registrada', detail: this.cobro === 'ADEUDO' ? 'Adeudo a la habitación · S/ ' + this.total().toFixed(2) : (this.cobro === 'PARCIAL' ? 'Pago parcial · saldo S/ ' + this.saldo().toFixed(2) : 'Total S/ ' + this.total().toFixed(2)) });
+          const debtLabel = externalDebt ? 'Adeudo a cliente externo · S/ ' : 'Adeudo a la habitación · S/ ';
+          this.toast.add({ severity: 'success', summary: 'Venta registrada', detail: this.cobro === 'ADEUDO' ? debtLabel + this.total().toFixed(2) : (this.cobro === 'PARCIAL' ? 'Pago parcial · saldo S/ ' + this.saldo().toFixed(2) : 'Total S/ ' + this.total().toFixed(2)) });
           if (sale) this.printing.printViaBrowser(buildSaleReceipt(sale, this.auth.activeBranch()?.name ?? 'RIZZOS'));
           this.done.emit();
           this.close();

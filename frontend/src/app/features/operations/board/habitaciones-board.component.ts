@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, HostListener, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe, NgClass, NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
@@ -10,6 +10,7 @@ import { TooltipModule } from 'primeng/tooltip';
 import { DialogModule } from 'primeng/dialog';
 import { MessageService } from 'primeng/api';
 import { Router, ActivatedRoute } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpClient, type HttpErrorResponse } from '@angular/common/http';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
@@ -57,7 +58,7 @@ interface FaultLineUI {
     <section class="board">
       <header class="top">
         <div class="title-row">
-          <h1>Habitaciones</h1>
+          <h1>Panel Operativo</h1>
           <div class="views">
             <button [class.active]="view() === 'normal'" (click)="view.set('normal')"><i class="pi pi-th-large"></i> Normal</button>
             <button [class.active]="view() === 'compacta'" (click)="view.set('compacta')"><i class="pi pi-bars"></i> Compacta</button>
@@ -430,7 +431,7 @@ interface FaultLineUI {
       </ng-template>
     </p-dialog>
     <!-- Reposición de frigobar pendiente (desde el rack; no bloquea el alquiler) -->
-    <app-frigobar-reposition [(visible)]="repoVisible" [reviewId]="repoReviewId" [roomNumber]="repoRoomNumber" contextLabel="Rack" (confirmed)="reload()" />
+    <app-frigobar-reposition [(visible)]="repoVisible" [reviewId]="repoReviewId" [roomId]="repoRoomId" [roomNumber]="repoRoomNumber" contextLabel="Rack" (confirmed)="reload()" />
 
     <p-dialog [(visible)]="checkoutVisible" [modal]="true" [header]="'Pre Check-out · Hab. ' + (checkoutRoom?.number || '')" [style]="{ width: '38rem', maxWidth: '96vw' }" styleClass="dk-dialog">
       @if (checkoutData(); as d) {
@@ -1333,6 +1334,8 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   /** R3 · abre el detalle de la reserva (No show, avisos, check-in). */
   goReserva(id: string): void { void this.router.navigate(['/operations/reservas', id]); }
   private readonly route = inject(ActivatedRoute);
+  private readonly cdr = inject(ChangeDetectorRef);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly printing = inject(PrintingService);
   private readonly auth = inject(AuthService);
   private readonly catalog = inject(CatalogApiService);
@@ -1539,6 +1542,7 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   readonly savingNote = signal(false);
   repoVisible = false;
   repoReviewId: string | null = null;
+  repoRoomId: string | null = null;
   repoRoomNumber = '';
   checkoutVisible = false;
   vehiculosVisible = false;
@@ -1904,12 +1908,20 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
       this.router.navigate(['/operations/gestion-limpieza']);
       return;
     }
-    // Filtros iniciales desde la URL (p.ej. redirección desde el Dashboard).
-    const qp = this.route.snapshot.queryParamMap;
-    const estado = qp.get('estado');
-    if (estado) this.stateFilter = estado;
-    const estancia = qp.get('estancia');
-    if (estancia) this.estanciaFilter = estancia;
+    // Filtros desde la URL (p.ej. redirección desde el Dashboard). Se escucha cada cambio de query
+    // params: volver a la misma ruta SIN parámetros (atajo «Panel Operativo») restablece «Todos».
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((qp) => {
+      this.stateFilter = qp.get('estado') || null;
+      this.estanciaFilter = qp.get('estancia') || null;
+      if (qp.has('todos')) {
+        // «Panel Operativo» shortcut: show every card (clears manual filters too), then strip the param.
+        this.search = '';
+        this.floorFilter = null;
+        this.typeFilter = null;
+        this.router.navigate([], { relativeTo: this.route, queryParams: {}, replaceUrl: true });
+      }
+      this.cdr.markForCheck();
+    });
     this.reload();
     // Tipos (con atributos) para el alta y la edición de habitaciones — disponible para todos los perfiles.
     this.catalog.roomTypes.list({ pageSize: 100, sortBy: 'name' }).subscribe((res) => this.roomTypes.set(res.data ?? []));
@@ -2422,8 +2434,10 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
 
   /** Abre el detalle de reposición pendiente de frigobar (parcial; no bloquea el alquiler). */
   openRepo(r: RoomMapItem): void {
-    if (!r.frigobarReposition?.reviewId) return;
-    this.repoReviewId = r.frigobarReposition.reviewId;
+    // Faltante = Dotación Base − stock actual: se repone por habitación (puede no haber revisión, p. ej. tras una transferencia).
+    if (!r.frigobarReposition) return;
+    this.repoRoomId = r.id;
+    this.repoReviewId = r.frigobarReposition.reviewId ?? null;
     this.repoRoomNumber = r.number;
     this.repoVisible = true;
   }

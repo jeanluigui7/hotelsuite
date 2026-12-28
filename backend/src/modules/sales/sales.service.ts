@@ -21,7 +21,8 @@ import {
   type SalePaymentInput,
   type SaleWithRelations,
 } from './sales.repository';
-import type { CreateSaleDto } from './sales.schema';
+import { guestsRepository } from '../guests/guests.repository';
+import type { CreateSaleDto, PayGuestDebtsDto } from './sales.schema';
 
 const SORTABLE = ['createdAt', 'total', 'status'] as const;
 
@@ -58,7 +59,189 @@ function serialize(sale: SaleWithRelations) {
   };
 }
 
+/** Is the document valid to register a customer? (DNI 8 digits; CE/passport 4-20 alphanumeric). */
+function validCustomerDoc(type: string, num: string): boolean {
+  if (type === 'DNI') return /^\d{8}$/.test(num);
+  return /^[A-Za-z0-9-]{4,20}$/.test(num);
+}
+
+/**
+ * Finds the Guest by document (type + number) or registers it with the provided name (RENIEC data or
+ * typed by hand). Returns its id. A concurrent registration of the same document is reused (P2002).
+ */
+async function resolveCustomerGuest(dto: CreateSaleDto): Promise<string> {
+  const type = dto.customerDocType ?? 'DNI';
+  const num = (dto.customerDocNumber ?? '').trim().toUpperCase();
+  if (!validCustomerDoc(type, num)) {
+    throw new ValidationError(type === 'DNI' ? 'El DNI debe tener 8 dígitos.' : 'Número de documento inválido.');
+  }
+  const found = await guestsRepository.findByDocument(type, num);
+  if (found) return found.id;
+  // Name for the new record: explicit first/last name, or the free-text name without the "(DNI …)" suffix.
+  const firstName = (dto.customerFirstName || (dto.customerName ?? '').replace(/\s*\([^)]*\)\s*$/, '')).trim();
+  if (!firstName) throw new ValidationError('Ingresa el nombre del cliente para registrarlo.');
+  try {
+    const created = await guestsRepository.create({
+      documentType: type,
+      documentNumber: num,
+      firstName,
+      lastName: dto.customerFirstName ? dto.customerLastName?.trim() || null : null,
+      status: 'active',
+    });
+    return created.id;
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      const again = await guestsRepository.findByDocument(type, num);
+      if (again) return again.id;
+    }
+    throw e;
+  }
+}
+
+function guestFullName(g: { firstName: string; lastName: string | null }): string {
+  return `${g.firstName} ${g.lastName ?? ''}`.trim();
+}
+
+/** Pending balance of a sale (total − payments), never negative. */
+function saleBalance(sale: SaleWithRelations): number {
+  const paid = sale.payments.reduce((a, p) => a + Number(p.amount), 0);
+  return round(Math.max(0, Number(sale.total) - paid));
+}
+
+export interface GuestDebtsResult {
+  guest: { id: string; documentType: string; documentNumber: string; fullName: string; blacklisted: boolean };
+  items: { id: string; createdAt: Date; total: number; paid: number; balance: number; summary: string }[];
+  total: number;
+}
+export type GuestDebtsPaid = GuestDebtsResult & { collected: number };
+
+// Idempotency/concurrency guard of the guest debt payment (Payment has no opToken column): results by
+// token are kept for a short time in memory and only one payment per guest is processed at a time.
+// The backend runs as a single process, so this covers double-click and client retries.
+const GUEST_PAY_TOKEN_TTL_MS = 10 * 60 * 1000;
+const guestPayResults = new Map<string, { at: number; result: GuestDebtsPaid }>();
+const guestPayInFlight = new Set<string>();
+
+function pruneGuestPayResults(now: number): void {
+  for (const [k, v] of guestPayResults) if (now - v.at > GUEST_PAY_TOKEN_TTL_MS) guestPayResults.delete(k);
+}
+
 export const salesService = {
+  /** Pending debts of an external customer in the active branch (OPEN sales linked to the guest, no stay). */
+  async guestDebts(scope: RequestScope, guestId: string): Promise<GuestDebtsResult> {
+    const branchId = requireActiveBranch(scope);
+    const guest = await guestsRepository.findById(guestId);
+    if (!guest) throw new NotFoundError('Cliente no encontrado');
+    const sales = await salesRepository.listGuestOpenSales(branchId, guestId);
+    const items = sales
+      .map((s) => {
+        const balance = saleBalance(s);
+        const paid = round(Number(s.total) - balance);
+        return {
+          id: s.id,
+          createdAt: s.createdAt,
+          total: round(Number(s.total)),
+          paid,
+          balance,
+          summary: s.items.map((i) => `${i.description}${i.quantity > 1 ? ` x${i.quantity}` : ''}`).join(', '),
+        };
+      })
+      .filter((s) => s.balance > 0.001);
+    return {
+      guest: {
+        id: guest.id,
+        documentType: guest.documentType,
+        documentNumber: guest.documentNumber,
+        fullName: guestFullName(guest),
+        blacklisted: guest.blacklisted,
+      },
+      items,
+      total: round(items.reduce((a, i) => a + i.balance, 0)),
+    };
+  },
+
+  /**
+   * Collects an external customer's debt: the amount is applied to their OPEN sales (oldest first),
+   * one Payment per portion (sale × method) in the CURRENT open cash session, marking each sale PAID
+   * when covered. Mirrors the stay debt payment (POST /stays/:id/pay). Overpayment is rejected.
+   */
+  async payGuestDebts(scope: RequestScope, dto: PayGuestDebtsDto): Promise<GuestDebtsPaid> {
+    const branchId = requireActiveBranch(scope);
+    const now = Date.now();
+    pruneGuestPayResults(now);
+    const tokenKey = dto.opToken ? `${branchId}:${dto.opToken}` : null;
+    if (tokenKey) {
+      const prev = guestPayResults.get(tokenKey);
+      if (prev) return prev.result;
+    }
+    const lockKey = `${branchId}:${dto.guestId}`;
+    if (guestPayInFlight.has(lockKey)) throw new ConflictError('Ya se está registrando un cobro para este cliente. Espera un momento.');
+    guestPayInFlight.add(lockKey);
+    try {
+      const guest = await guestsRepository.findById(dto.guestId);
+      if (!guest) throw new NotFoundError('Cliente no encontrado');
+
+      const entries = dto.payments
+        .map((p) => ({ method: p.method, amount: round(p.amount), reference: p.reference?.trim() || null }))
+        .filter((p) => p.amount > 0);
+      const amount = round(entries.reduce((a, e) => a + e.amount, 0));
+      if (!entries.length || amount <= 0) throw new ValidationError('El monto debe ser mayor a 0.');
+
+      const session = await cashRepository.findOpen(branchId);
+      if (!session) throw new ConflictError('Debes abrir caja para registrar el cobro de la deuda.');
+
+      const openSales = await salesRepository.listGuestOpenSales(branchId, dto.guestId);
+      const pending = round(openSales.reduce((a, s) => a + saleBalance(s), 0));
+      if (pending <= 0) throw new ValidationError('Este cliente no tiene deudas pendientes.');
+      if (amount > pending + 0.001) {
+        throw new ValidationError(`El cobro (S/ ${amount.toFixed(2)}) excede la deuda pendiente (S/ ${pending.toFixed(2)}).`);
+      }
+
+      // POS commission is not business income: the NET payment is recorded with the commission
+      // snapshot in force when collecting (historical audit independent of future rates).
+      const cfg = await operationsConfigService.get(scope);
+      // Money "buckets" per method drained over the sales (oldest first), keeping the mixed-payment breakdown.
+      const buckets = entries.map((e) => ({ ...e, left: e.amount }));
+      let bi = 0;
+      const allocations: { saleId: string; payments: SalePaymentInput[]; markPaid: boolean; setSession: boolean }[] = [];
+      for (const s of openSales) {
+        let saldo = saleBalance(s);
+        if (saldo <= 0) continue;
+        const portions: SalePaymentInput[] = [];
+        let allocated = 0;
+        while (saldo > 0.001 && bi < buckets.length) {
+          const b = buckets[bi];
+          if (b.left <= 0.001) { bi++; continue; }
+          const pay = round(Math.min(saldo, b.left));
+          const snap = commissionSnapshot(cfg, b.method, pay);
+          portions.push({ method: b.method, amount: pay, reference: b.reference, commissionPct: snap.commissionPct, commissionAmount: snap.commissionAmount, grossCharged: snap.grossCharged });
+          b.left = round(b.left - pay);
+          saldo = round(saldo - pay);
+          allocated = round(allocated + pay);
+        }
+        if (!portions.length) break;
+        allocations.push({ saleId: s.id, payments: portions, markPaid: saldo <= 0.001, setSession: !s.cashSessionId && allocated > 0 });
+      }
+
+      await salesRepository.settleSales({ branchId, cashSessionId: session.id, createdByUserId: scope.userId, allocations });
+
+      const name = guestFullName(guest);
+      const methodsLabel = entries.map((e) => e.method).join(' + ');
+      void recordActivity(scope, {
+        activity: 'DEBT_PAYMENT', area: 'VENTAS', roomId: null, entityId: guest.id,
+        reference: `Cliente ${name}`,
+        detail: `${name} (${guest.documentType} ${guest.documentNumber}) · S/ ${amount.toFixed(2)} cobrados · ${methodsLabel}`,
+        meta: { amount, methods: methodsLabel, payments: entries, guestId: guest.id, saleIds: allocations.map((a) => a.saleId) },
+      });
+
+      const result = { ...(await salesService.guestDebts(scope, dto.guestId)), collected: amount };
+      if (tokenKey) guestPayResults.set(tokenKey, { at: Date.now(), result });
+      return result;
+    } finally {
+      guestPayInFlight.delete(lockKey);
+    }
+  },
+
   async create(scope: RequestScope, dto: CreateSaleDto) {
     const branchId = requireActiveBranch(scope);
 
@@ -77,9 +260,14 @@ export const salesService = {
       const stay = await prisma.stay.findUnique({ where: { id: dto.stayId } });
       if (!stay || stay.branchId !== branchId) throw new ValidationError('Estancia inválida');
     }
-    if (dto.guestId) {
-      const guest = await prisma.guest.findUnique({ where: { id: dto.guestId } });
+    // Customer of the sale: an existing guest (guestId) or one identified by document, found or
+    // registered in the global Guest registry (never duplicated: type + number is unique).
+    let guestId: string | null = dto.guestId ?? null;
+    if (guestId) {
+      const guest = await guestsRepository.findById(guestId);
       if (!guest) throw new ValidationError('Cliente inválido');
+    } else if (dto.customerDocNumber) {
+      guestId = await resolveCustomerGuest(dto);
     }
 
     // Almacén de origen del stock: por defecto el general (PRODUCTS); si la venta es
@@ -153,6 +341,12 @@ export const salesService = {
     const paid = round(payments.reduce((acc, p) => acc + p.amount, 0));
     if (paid > total) throw new ValidationError('El pago excede el total de la venta');
     const status = total > 0 && paid >= total ? 'PAID' : 'OPEN';
+    // Credit to an external customer (no stay) must be traceable to an identified customer: anonymous
+    // credit would be an unrecoverable receivable. Scoped to the reception board (sourceArea RECEPTION) so the
+    // existing Finanzas › Pagos flow keeps its current behaviour.
+    if (dto.sourceArea === 'RECEPTION' && !dto.stayId && !guestId && paid < total - 0.001) {
+      throw new ValidationError('Para dejar un adeudo a un cliente externo identifica al cliente con su documento.');
+    }
 
     // Pago con VUELTO (saldo de vuelto de la estancia): no ingresa efectivo nuevo. Se valida contra el
     // saldo pendiente ANTES de crear la venta, y se consume DESPUÉS (marca CONSUMIDO al llegar a 0).
@@ -167,7 +361,7 @@ export const salesService = {
       const sale = await salesRepository.create({
         branchId,
         stayId: dto.stayId ?? null,
-        guestId: dto.guestId ?? null,
+        guestId,
         customerName: dto.customerName || null,
         cashSessionId: session?.id ?? null,
         total,
@@ -197,7 +391,7 @@ export const salesService = {
           detail: isFrigobar
             ? `Consumo registrado · ${itemsDesc} · S/ ${Number(sale.total).toFixed(2)}${methods ? ` · ${methods}` : ' · a cuenta'}`
             : `${sale.items.length} ítem(es) · ${itemsDesc} · Total S/ ${Number(sale.total).toFixed(2)}${methods ? ` · ${methods}` : ' · a cuenta'}`,
-          meta: { saleId: sale.id, total: Number(sale.total), items: sale.items.map((i) => ({ desc: i.description, qty: i.quantity, subtotal: Number(i.subtotal) })), methods: methods || null, customer: dto.customerName ?? null, stayId: dto.stayId ?? null, sourceArea: dto.sourceArea ?? null },
+          meta: { saleId: sale.id, total: Number(sale.total), items: sale.items.map((i) => ({ desc: i.description, qty: i.quantity, subtotal: Number(i.subtotal) })), methods: methods || null, customer: dto.customerName ?? null, guestId, stayId: dto.stayId ?? null, sourceArea: dto.sourceArea ?? null },
         });
       })();
       return serialize(sale);

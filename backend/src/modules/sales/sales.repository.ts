@@ -120,6 +120,52 @@ export const salesRepository = {
     return prisma.sale.update({ where: { id }, data: { status: 'CANCELLED' }, include });
   },
 
+  /** OPEN sales of an external customer (linked to the guest, without a stay) in a branch, oldest first. */
+  listGuestOpenSales(branchId: string, guestId: string) {
+    return prisma.sale.findMany({
+      where: { branchId, guestId, stayId: null, status: 'OPEN' },
+      include,
+      orderBy: { createdAt: 'asc' },
+    });
+  },
+
+  /**
+   * Applies the allocated payments to existing sales atomically: creates one Payment per portion
+   * (sale × method) in the given cash session, marks the sale PAID when covered and attributes a
+   * sale born without a session to the session where it is collected.
+   */
+  settleSales(data: {
+    branchId: string;
+    cashSessionId: string;
+    createdByUserId: string;
+    allocations: { saleId: string; payments: SalePaymentInput[]; markPaid: boolean; setSession: boolean }[];
+  }) {
+    return prisma.$transaction(async (tx) => {
+      for (const a of data.allocations) {
+        for (const p of a.payments) {
+          await tx.payment.create({
+            data: {
+              branchId: data.branchId,
+              saleId: a.saleId,
+              cashSessionId: data.cashSessionId,
+              method: p.method,
+              amount: p.amount,
+              reference: p.reference,
+              commissionPct: p.commissionPct ?? null,
+              commissionAmount: p.commissionAmount ?? null,
+              grossCharged: p.grossCharged ?? null,
+              createdByUserId: data.createdByUserId,
+            },
+          });
+        }
+        const upd: { status?: string; cashSessionId?: string } = {};
+        if (a.markPaid) upd.status = 'PAID';
+        if (a.setSession) upd.cashSessionId = data.cashSessionId;
+        if (Object.keys(upd).length) await tx.sale.update({ where: { id: a.saleId }, data: upd });
+      }
+    });
+  },
+
   /** Corrige el método de pago de todos los pagos de una venta. */
   async setPaymentsMethod(id: string, method: string) {
     await prisma.payment.updateMany({ where: { saleId: id }, data: { method } });

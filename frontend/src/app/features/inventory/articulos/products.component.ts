@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ButtonModule } from 'primeng/button';
@@ -14,8 +14,10 @@ import { AuthService } from '../../../core/auth/auth.service';
 import { CatalogApiService } from '../../settings/catalogs/catalog-api.service';
 import type { InventoryCategory } from '../../settings/catalogs/catalog.models';
 import { STATUS_OPTIONS } from '../../settings/catalogs/catalog.constants';
+import { BuscadorArticuloComponent } from '../../../shared/search/buscador-articulo.component';
+import { type BuscadorItem, matchesQuery, normalize } from '../../../shared/search/articulo-search';
 import { InventoryApiService } from '../services/inventory-api.service';
-import type { Product, Warehouse } from '../services/inventory.models';
+import type { Product, ProductUpsert, Warehouse } from '../services/inventory.models';
 
 interface Form {
   id?: string;
@@ -25,9 +27,21 @@ interface Form {
   taxable: boolean; active: boolean; receptionEnabled: boolean; frigobarEnabled: boolean;
   salePrice: number | null; cost: number | null;
   reorderPoint: number; receptionReorderPoint: number; stock: number;
+  unitsPerPackage: number | null;
 }
 function emptyForm(): Form {
-  return { name: '', sku: '', barcodes: [''], imageUrl: '', brand: '', reusable: false, categoryId: null, productType: 'PRODUCTO', initialWarehouseId: null, unit: 'NIU', igvType: 'GRAVADO', igvPercent: 18, taxable: true, active: true, receptionEnabled: true, frigobarEnabled: false, salePrice: null, cost: 0, reorderPoint: 0, receptionReorderPoint: 0, stock: 0 };
+  return { name: '', sku: '', barcodes: [''], imageUrl: '', brand: '', reusable: false, categoryId: null, productType: 'PRODUCTO', initialWarehouseId: null, unit: 'NIU', igvType: 'GRAVADO', igvPercent: 18, taxable: true, active: true, receptionEnabled: true, frigobarEnabled: false, salePrice: null, cost: 0, reorderPoint: 0, receptionReorderPoint: 0, stock: 0, unitsPerPackage: 1 };
+}
+/** Page size used to load the whole catalog (backend max = 500). */
+const LOAD_PAGE_SIZE = 500;
+/** Natural, numeric-aware compare by código (sku); products without sku go last, ties by name. */
+function compareBySku(a: Product, b: Product): number {
+  const sa = (a.sku ?? '').trim();
+  const sb = (b.sku ?? '').trim();
+  if (!sa && sb) return 1;
+  if (sa && !sb) return -1;
+  const c = sa.localeCompare(sb, 'es', { numeric: true, sensitivity: 'base' });
+  return c !== 0 ? c : a.name.localeCompare(b.name, 'es', { numeric: true, sensitivity: 'base' });
 }
 const PRODUCT_TYPES = [
   { label: 'Producto', value: 'PRODUCTO' }, { label: 'Servicio', value: 'SERVICIO' },
@@ -44,7 +58,7 @@ const IGV_TYPES = [
 @Component({
   selector: 'app-products',
   standalone: true,
-  imports: [FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, TableModule, TagModule, BarcodeScannerComponent],
+  imports: [FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, TableModule, TagModule, BarcodeScannerComponent, BuscadorArticuloComponent],
   template: `
     <section>
       <header class="cat-head">
@@ -52,12 +66,12 @@ const IGV_TYPES = [
         @if (canCreate) { <p-button label="Nuevo artículo" icon="pi pi-plus" (onClick)="openNew()" /> }
       </header>
 
-      <div class="cat-toolbar">
-        <input pInputText placeholder="Buscar…" [(ngModel)]="search" (keyup.enter)="reload()" />
-        <p-button label="Buscar" severity="secondary" (onClick)="reload()" />
+      <div class="cat-toolbar art-toolbar">
+        <span class="art-search"><app-buscador-articulo [items]="buscadorItems()" [showStock]="true" placeholder="Buscar por nombre, código o categoría…" [value]="search()" (queryChange)="search.set($event)" (select)="onBuscarSelect($event)" /></span>
+        <span class="art-count muted">{{ filtered().length }} de {{ items().length }} artículos</span>
       </div>
 
-      <p-table [value]="items()" [loading]="loading()" [paginator]="true" [rows]="10" styleClass="p-datatable-sm">
+      <p-table [value]="filtered()" [loading]="loading()" [scrollable]="true" scrollHeight="calc(100vh - 290px)" styleClass="p-datatable-sm">
         <ng-template pTemplate="header">
           <tr><th>Nombre</th><th>SKU</th><th>Categoría</th><th style="width:7rem">Precio</th><th style="width:6rem">Stock</th><th style="width:8rem">Estado</th><th style="width:8rem"></th></tr>
         </ng-template>
@@ -145,6 +159,12 @@ const IGV_TYPES = [
           <div class="f"><label>Stock Mínimo (Recepción) <span class="badge">Inventario de Ventas</span></label><p-inputNumber [(ngModel)]="form.receptionReorderPoint" [min]="0" styleClass="w-full" /></div>
         </div>
 
+        <div class="f"><label>Cantidad por paquete *</label>
+          <p-inputNumber [(ngModel)]="form.unitsPerPackage" [min]="1" [max]="10000" [maxFractionDigits]="0" [useGrouping]="false" styleClass="w-full" />
+          @if (packError(); as err) { <small class="err">{{ err }}</small> }
+          <small>Solo se usa al ingresar productos: cada selección o escaneo suma esta cantidad. El inventario se cuenta en unidades.</small>
+        </div>
+
         @if (!form.id) { <div class="f"><label>Stock inicial (en el área seleccionada)</label><p-inputNumber [(ngModel)]="form.stock" [min]="0" styleClass="w-full" /></div> }
       </div>
       <ng-template pTemplate="footer">
@@ -175,6 +195,10 @@ const IGV_TYPES = [
       .img-thumb img { width: 100%; height: 100%; object-fit: cover; } .img-thumb i { font-size: 1.3rem; color: #8aa0bd; }
       .img-btn { background: var(--p-content-hover-background, #1b2433); border: 1px solid var(--p-content-border-color, #2b3a4f); border-radius: 8px; padding: 0.5rem 0.9rem; cursor: pointer; font-weight: 600; font-size: 0.85rem; }
       .img-name { color: var(--p-text-muted-color, #8aa0bd); font-size: 0.82rem; }
+      .pf small.err { color: #f87171; font-weight: 600; }
+      .art-toolbar { align-items: center; flex-wrap: wrap; }
+      .art-search { flex: 1 1 320px; max-width: 520px; }
+      .art-count { margin: 0; font-size: 0.82rem; }
       .badge { background: rgba(37,99,235,0.2); color: #60a5fa; font-size: 0.66rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 6px; margin-left: 0.3rem; }
     `,
   ],
@@ -198,7 +222,8 @@ export class ProductsComponent implements OnInit {
   readonly units = UNITS;
   readonly igvTypes = IGV_TYPES;
 
-  search = '';
+  /** Live search text (client-side filter over the whole catalog). */
+  readonly search = signal('');
   dialogVisible = false;
   form: Form = emptyForm();
 
@@ -212,12 +237,56 @@ export class ProductsComponent implements OnInit {
     this.reload();
   }
 
-  reload(): void {
-    this.loading.set(true);
-    this.api.list({ pageSize: 100, sortBy: 'name', search: this.search || undefined }).subscribe({
-      next: (res) => { this.items.set(res.data ?? []); this.loading.set(false); },
-      error: () => this.loading.set(false),
+  // Universe for the search box (name · código · categoría · stock), same as Almacén de Productos.
+  readonly buscadorItems = computed<BuscadorItem[]>(() =>
+    this.items().map((p) => ({ id: p.id, name: p.name, code: p.sku ?? null, category: p.category?.name ?? null, stock: p.stock, data: p })),
+  );
+  onBuscarSelect(it: BuscadorItem): void { this.search.set(it.id ? it.name : ''); }
+
+  /** Whole catalog filtered live (name/sku/category typo-tolerant + barcodes), already sorted by código. */
+  readonly filtered = computed<Product[]>(() => {
+    const q = this.search();
+    const qn = normalize(q);
+    if (!qn) return this.items();
+    return this.items().filter((p) => {
+      if (matchesQuery({ name: p.name, code: p.sku ?? null, category: p.category?.name ?? null }, q)) return true;
+      const codes = p.barcodes && p.barcodes.length ? p.barcodes : (p.barcode ? [p.barcode] : []);
+      return codes.some((c) => normalize(c).includes(qn));
     });
+  });
+
+  /** Inline validation for "Cantidad por paquete" (integer >= 1). */
+  packError(): string | null {
+    const v = this.form.unitsPerPackage;
+    if (v == null) return 'Ingresa la cantidad por paquete.';
+    if (!Number.isInteger(v) || v < 1) return 'Debe ser un número entero mayor o igual a 1.';
+    if (v > 10000) return 'Máximo 10000 unidades por paquete.';
+    return null;
+  }
+
+  private loadSeq = 0;
+  /** Loads ALL products page by page (500 each) until meta.total is reached; sorts by código ascending. */
+  reload(): void {
+    const seq = ++this.loadSeq;
+    this.loading.set(true);
+    const acc: Product[] = [];
+    const fetchPage = (page: number): void => {
+      this.api.list({ page, pageSize: LOAD_PAGE_SIZE, sortBy: 'name' }).subscribe({
+        next: (res) => {
+          if (seq !== this.loadSeq) return; // a newer reload superseded this one
+          const rows = res.data ?? [];
+          acc.push(...rows);
+          const total = typeof res.meta?.total === 'number' ? res.meta.total : acc.length;
+          if (rows.length === LOAD_PAGE_SIZE && acc.length < total) { fetchPage(page + 1); return; }
+          const seen = new Set<string>();
+          const unique = acc.filter((p) => { if (seen.has(p.id)) return false; seen.add(p.id); return true; });
+          this.items.set(unique.sort(compareBySku));
+          this.loading.set(false);
+        },
+        error: () => { if (seq === this.loadSeq) this.loading.set(false); },
+      });
+    };
+    fetchPage(1);
   }
 
   onImage(ev: Event): void {
@@ -263,6 +332,7 @@ export class ProductsComponent implements OnInit {
       receptionEnabled: (row as unknown as { receptionEnabled?: boolean }).receptionEnabled ?? (row.status === 'active'), frigobarEnabled: (row as unknown as { frigobarEnabled?: boolean }).frigobarEnabled ?? false,
       salePrice: Number(row.salePrice), cost: row.cost != null ? Number(row.cost) : 0,
       reorderPoint: row.reorderPoint, receptionReorderPoint: row.receptionReorderPoint ?? 0, stock: row.stock,
+      unitsPerPackage: row.unitsPerPackage ?? 1,
     };
     this.dialogVisible = true;
   }
@@ -273,7 +343,9 @@ export class ProductsComponent implements OnInit {
       return;
     }
     if (!this.form.categoryId) { this.messages.add({ severity: 'warn', summary: 'Falta categoría', detail: 'Selecciona una categoría.' }); return; }
-    const dto = {
+    const packErr = this.packError();
+    if (packErr) { this.messages.add({ severity: 'warn', summary: 'Cantidad por paquete', detail: packErr }); return; }
+    const dto: ProductUpsert = {
       name: this.form.name, sku: this.form.sku || undefined, barcodes: this.form.barcodes.map((c) => c.trim()).filter((c) => !!c),
       imageUrl: this.form.imageUrl || undefined, brand: this.form.brand || undefined, reusable: this.form.reusable,
       categoryId: this.form.categoryId, productType: this.form.productType, unit: this.form.unit,
@@ -282,11 +354,13 @@ export class ProductsComponent implements OnInit {
       reorderPoint: this.form.reorderPoint, receptionReorderPoint: this.form.receptionReorderPoint,
       status: (this.form.active ? 'active' : 'inactive') as 'active' | 'inactive',
       receptionEnabled: this.form.receptionEnabled, frigobarEnabled: this.form.frigobarEnabled,
-      stock: this.form.stock,
+      unitsPerPackage: this.form.unitsPerPackage ?? 1,
       initialWarehouseId: this.form.initialWarehouseId ?? undefined,
     };
     this.saving.set(true);
-    const req$ = this.form.id ? this.api.update(this.form.id, dto) : this.api.create(dto);
+    // Stock is only sent on create (initial stock). Editing attributes must never touch stock:
+    // existing stock changes exclusively through inventory movements.
+    const req$ = this.form.id ? this.api.update(this.form.id, dto) : this.api.create({ ...dto, stock: this.form.stock });
     req$.subscribe({
       next: () => { this.saving.set(false); this.dialogVisible = false; this.messages.add({ severity: 'success', summary: 'Guardado', detail: 'Artículo guardado.' }); this.reload(); },
       error: (err: HttpErrorResponse) => { this.saving.set(false); this.messages.add({ severity: 'error', summary: 'Error', detail: err.error?.error?.message ?? 'No se pudo guardar.' }); },

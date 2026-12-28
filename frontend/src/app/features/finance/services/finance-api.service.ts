@@ -13,7 +13,9 @@ import type {
   CreditDebitNote,
   FiscalPanel,
   FolioSeries,
+  GuestDebts,
   Invoice,
+  PayGuestDebtsInput,
   MovementDetail,
   MovementInput,
   Sale,
@@ -100,6 +102,14 @@ export class FinanceApiService {
 
   createSale(input: CreateSaleInput): Observable<ApiResponse<Sale>> {
     return this.http.post<ApiResponse<Sale>>(`${this.api}/sales`, input);
+  }
+  /** Pending debts of an external customer (guest) in the active branch. */
+  guestDebts(guestId: string): Observable<ApiResponse<GuestDebts>> {
+    return this.http.get<ApiResponse<GuestDebts>>(`${this.api}/sales/guest-debts`, { params: { guestId } });
+  }
+  /** Collects an external customer's debt (split across their pending sales, oldest first). */
+  payGuestDebts(input: PayGuestDebtsInput): Observable<ApiResponse<GuestDebts>> {
+    return this.http.post<ApiResponse<GuestDebts>>(`${this.api}/sales/guest-debts/pay`, input);
   }
   listSales(params: ListParams = {}): Observable<ApiResponse<Sale[]>> {
     return this.http.get<ApiResponse<Sale[]>>(`${this.api}/sales`, { params: toHttpParams(params) });

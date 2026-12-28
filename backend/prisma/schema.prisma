@@ -1506,6 +1506,9 @@ model Product {
   // Frigobar: Productos Limpieza + dotación/reposición de frigobar. Un producto puede tener ambos.
   receptionEnabled      Boolean  @default(false)
   frigobarEnabled       Boolean  @default(false)
+  // Unidades por paquete: SOLO para el ingreso de productos (cada selección/escaneo suma este valor).
+  // El inventario se sigue contando en unidades; ventas, solicitudes y transferencias son unitarias.
+  unitsPerPackage       Int      @default(1)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 

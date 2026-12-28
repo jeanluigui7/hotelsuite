@@ -29,6 +29,15 @@ export const frigobarReviewController = {
     if (!req.scope) throw new UnauthorizedError();
     res.status(200).json(ok(await frigobarReviewService.repositionStart(req.scope, req.params.id)));
   },
+  /** Reposición por HABITACIÓN (Dotación Base − stock actual; no requiere revisión ni estancia). */
+  async roomRepositionStart(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await frigobarReviewService.roomRepositionStart(req.scope, req.params.roomId)));
+  },
+  async roomReposition(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await frigobarReviewService.repositionRoom(req.scope, req.params.roomId, repositionSchema.parse(req.body))));
+  },
   async reposition(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
     res.status(200).json(ok(await frigobarReviewService.reposition(req.scope, req.params.id, repositionSchema.parse(req.body))));

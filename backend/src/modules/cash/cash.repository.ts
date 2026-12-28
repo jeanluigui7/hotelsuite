@@ -345,6 +345,18 @@ export const cashRepository = {
     return new Map(rows.map((p) => [p.id, p.productType]));
   },
 
+  /** Name + document of the external customers (guests) of sales without a stay, keyed by guestId. */
+  async guestInfo(ids: string[]) {
+    if (ids.length === 0) return new Map<string, { label: string }>();
+    const rows = await prisma.guest.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, firstName: true, lastName: true, documentType: true, documentNumber: true },
+    });
+    return new Map(
+      rows.map((g) => [g.id, { label: `${`${g.firstName} ${g.lastName ?? ''}`.trim()} (${g.documentType} ${g.documentNumber})` }]),
+    );
+  },
+
   /** Habitación, huésped y folio por estancia (para enriquecer la descripción del movimiento). */
   async stayInfo(ids: string[]) {
     if (ids.length === 0) return new Map<string, { room: string; guest: string; guestShort: string; folioCode: string | null }>();

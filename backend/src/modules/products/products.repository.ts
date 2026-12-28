@@ -65,6 +65,7 @@ export const productsRepository = {
       status: string;
       receptionEnabled?: boolean;
       frigobarEnabled?: boolean;
+      unitsPerPackage?: number;
     },
     warehouseId: string,
     stock: number,

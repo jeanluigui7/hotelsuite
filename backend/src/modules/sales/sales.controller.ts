@@ -3,7 +3,7 @@ import { ok } from '../../shared/response';
 import { paginationSchema } from '../../shared/pagination';
 import { UnauthorizedError } from '../../shared/errors';
 import { salesService } from './sales.service';
-import { cancelSaleSchema, correctSaleSchema, correctPaymentsSchema, correctSaleLinesSchema, voidLineSchema, createSaleSchema } from './sales.schema';
+import { cancelSaleSchema, correctSaleSchema, correctPaymentsSchema, correctSaleLinesSchema, voidLineSchema, createSaleSchema, guestDebtsQuerySchema, payGuestDebtsSchema } from './sales.schema';
 
 export const salesController = {
   async list(req: Request, res: Response): Promise<void> {
@@ -14,6 +14,16 @@ export const salesController = {
     const stayId = typeof req.query.stayId === 'string' ? req.query.stayId : undefined;
     const { items, meta } = await salesService.list(req.scope, params, { status, cashSessionId, stayId });
     res.status(200).json(ok(items, meta));
+  },
+  async guestDebts(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const { guestId } = guestDebtsQuerySchema.parse(req.query);
+    res.status(200).json(ok(await salesService.guestDebts(req.scope, guestId)));
+  },
+  async payGuestDebts(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    const dto = payGuestDebtsSchema.parse(req.body);
+    res.status(200).json(ok(await salesService.payGuestDebts(req.scope, dto)));
   },
   async getById(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();

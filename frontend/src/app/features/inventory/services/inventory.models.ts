@@ -21,6 +21,7 @@ export interface Product {
   status: string;
   receptionEnabled?: boolean; // participa del flujo de Recepción (stock + venta)
   frigobarEnabled?: boolean; // participa del flujo de Frigobar (Productos Limpieza + dotación)
+  unitsPerPackage?: number; // cantidad por paquete (solo para Ingresar productos)
   stock: number;
   warehouseId?: string;
 }
@@ -46,6 +47,7 @@ export interface ProductUpsert {
   status: 'active' | 'inactive';
   receptionEnabled?: boolean;
   frigobarEnabled?: boolean;
+  unitsPerPackage?: number; // cantidad por paquete (solo para Ingresar productos)
   stock?: number;
   initialWarehouseId?: string;
 }

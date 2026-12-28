@@ -12,7 +12,7 @@ import type { FaultCatalogCategory, FaultSeverity } from '../services/operations
 import { FrigobarInspectionComponent } from './frigobar-inspection.component';
 import { FrigobarRepositionComponent } from './frigobar-reposition.component';
 
-interface CleanRoom { id: string; number: string; floor?: string | null; status: string; typeName: string; repaso: boolean; mantenimiento?: boolean; enCurso: boolean; revision?: boolean; renewal?: boolean; taskId: string | null; startedAt?: string | null; frigobarEnabled?: boolean; stayId?: string | null; frigobarReposition?: { reviewId: string; pending: { name: string; qty: number }[]; count: number } | null; }
+interface CleanRoom { id: string; number: string; floor?: string | null; status: string; typeName: string; repaso: boolean; mantenimiento?: boolean; enCurso: boolean; revision?: boolean; renewal?: boolean; taskId: string | null; startedAt?: string | null; frigobarEnabled?: boolean; stayId?: string | null; frigobarReposition?: { reviewId: string | null; pending: { name: string; qty: number }[]; count: number } | null; }
 interface Supply { id: string; roomId: string; room: string; floor?: string | null; roomType?: string; description: string; category?: string; quantity: number; status?: string; conceptId?: string | null; courtesy?: boolean; courtesyReason?: string | null; saleId?: string | null; }
 interface SupplyGroup { roomId: string; room: string; floor?: string | null; roomType?: string; items: Supply[]; }
 interface DeliverVariant { id: string; name: string; size: string | null; color: string | null; available: number; }
@@ -496,7 +496,7 @@ const ACCIONES_PERIODICAS = [
     <app-frigobar-inspection [(visible)]="inspVisible" [stayId]="inspStayId" [roomNumber]="inspRoomNumber" origin="HOUSEKEEPING" (confirmed)="reload()" />
 
     <!-- Reposición de frigobar (mismo modal parcial que el folio/rack) -->
-    <app-frigobar-reposition [(visible)]="repoVisible" [reviewId]="repoReviewId" [roomNumber]="repoRoomNumber" contextLabel="Limpieza" (confirmed)="reload()" />
+    <app-frigobar-reposition [(visible)]="repoVisible" [reviewId]="repoReviewId" [roomId]="repoRoomId" [roomNumber]="repoRoomNumber" contextLabel="Limpieza" (confirmed)="reload()" />
   `,
   styles: [
     `
@@ -755,6 +755,7 @@ export class GestionLimpiezaComponent implements OnInit, OnDestroy {
   // Reposición de frigobar pendiente (reusa el modal de reposición)
   repoVisible = false;
   repoReviewId: string | null = null;
+  repoRoomId: string | null = null;
   repoRoomNumber = '';
   // Incidencia (Robada/Deteriorada) por unidad
   incVisible = false;
@@ -902,8 +903,10 @@ export class GestionLimpiezaComponent implements OnInit, OnDestroy {
 
   /** Abre el modal de reposición (parcial) para la reposición pendiente de la habitación. */
   openRepo(r: CleanRoom): void {
-    if (!r.frigobarReposition?.reviewId) return;
-    this.repoReviewId = r.frigobarReposition.reviewId;
+    // Faltante = Dotación Base − stock actual: se repone por habitación (puede no haber revisión, p. ej. tras una transferencia).
+    if (!r.frigobarReposition) return;
+    this.repoRoomId = r.id;
+    this.repoReviewId = r.frigobarReposition.reviewId ?? null;
     this.repoRoomNumber = r.number;
     this.repoVisible = true;
   }

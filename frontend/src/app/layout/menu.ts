@@ -47,7 +47,7 @@ export const LIMPIEZA_MENU: MenuItem[] = [
 /** PERFIL RECEPCIONISTA (img. 52 + secciones del documento). */
 export const RECEPCION_MENU: MenuItem[] = [
   { label: 'Inicio', icon: 'pi pi-th-large', route: '/dashboard/recepcion' },
-  { label: 'Habitaciones', icon: 'pi pi-building', route: '/operations/habitaciones' },
+  { label: 'Panel Operativo', icon: 'pi pi-building', route: '/operations/habitaciones' },
   {
     label: 'Estancias',
     icon: 'pi pi-clock',
@@ -108,7 +108,7 @@ export const ADMIN_MENU: MenuItem[] = [
     icon: 'pi pi-building',
     route: '/operations',
     children: [
-      { label: 'Habitaciones', route: '/operations/habitaciones' },
+      { label: 'Panel Operativo', route: '/operations/habitaciones' },
       { label: 'Frigobar', route: '/operations/frigobar' },
       { label: 'Historial de Estancias', route: '/operations/estancias' },
       { label: 'Folios de Estancia', route: '/operations/folios' },

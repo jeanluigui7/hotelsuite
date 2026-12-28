@@ -41,6 +41,7 @@ function serialize(p: ProductWithRelations, warehouseId: string) {
     status: p.status,
     receptionEnabled: p.receptionEnabled,
     frigobarEnabled: p.frigobarEnabled,
+    unitsPerPackage: p.unitsPerPackage,
     stock: stockRow?.quantity ?? 0,
     // Almacén cuyo stock se muestra (para que Ingresar/Baja escriban en el MISMO almacén).
     warehouseId,
@@ -161,6 +162,7 @@ export const productsService = {
         status: dto.status,
         receptionEnabled: dto.receptionEnabled,
         frigobarEnabled: dto.frigobarEnabled,
+        unitsPerPackage: dto.unitsPerPackage,
       },
       initialWh.id,
       dto.stock,
@@ -198,13 +200,16 @@ export const productsService = {
         status: dto.status,
         receptionEnabled: dto.receptionEnabled,
         frigobarEnabled: dto.frigobarEnabled,
+        unitsPerPackage: dto.unitsPerPackage,
         ...(dto.categoryId !== undefined
           ? dto.categoryId
             ? { category: { connect: { id: dto.categoryId } } }
             : { category: { disconnect: true } }
           : {}),
       },
-      dto.stock !== undefined ? { warehouseId: wh.id, quantity: dto.stock } : undefined,
+      // Editar atributos NUNCA modifica existencias: el stock solo cambia por movimientos (Kardex).
+      // (Antes se reenviaba el stock leído al abrir el formulario y pisaba ventas/movimientos intermedios.)
+      undefined,
       barcodes,
     );
     const up = p as ProductWithRelations;

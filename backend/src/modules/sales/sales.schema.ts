@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { PAYMENT_METHODS, PAYMENT_REFERENCE_REQUIRED, hasRequiredReference } from '../../shared/payments';
 
+/** Document types accepted to identify an external customer (same values stored in Guest.documentType). */
+export const GUEST_DOC_TYPES = ['DNI', 'CE', 'PASAPORTE'] as const;
+
 export const saleItemSchema = z
   .object({
     productId: z.string().min(1).optional(),
@@ -40,11 +43,33 @@ export const createSaleSchema = z
     opToken: z.string().min(8).max(80).optional(),
     // El llamador registrará su propia bitácora (p. ej. servicios por modalidad) → omite el log SALE.
     suppressActivity: z.boolean().optional(),
+    // External customer identified by document (no guestId yet, e.g. data from RENIEC or typed by hand):
+    // the service finds or registers the Guest (global, unique by type + number) and links the sale to it.
+    customerDocType: z.enum(GUEST_DOC_TYPES).optional(),
+    customerDocNumber: z.string().trim().max(20).optional().or(z.literal('')),
+    customerFirstName: z.string().trim().max(120).optional().or(z.literal('')),
+    customerLastName: z.string().trim().max(120).optional().or(z.literal('')),
   })
-  .refine((v) => v.stayId || v.guestId || (v.customerName && v.customerName.length > 0), {
+  .refine((v) => v.stayId || v.guestId || v.customerDocNumber || (v.customerName && v.customerName.length > 0), {
     message: 'Indique una estancia, un cliente o un nombre de cliente externo',
     path: ['customerName'],
   });
+
+/** Query of the pending debts of an external customer (sales linked to the guest, without a stay). */
+export const guestDebtsQuerySchema = z.object({
+  guestId: z.string().min(1, 'Cliente requerido'),
+});
+
+/** Payment of an external customer's debts: split across their OPEN sales, oldest first. */
+export const payGuestDebtsSchema = z.object({
+  guestId: z.string().min(1, 'Cliente requerido'),
+  payments: z
+    .array(salePaymentSchema)
+    .min(1, 'Agregue al menos un pago')
+    .refine((ps) => ps.every((p) => p.method !== 'VUELTO'), { message: 'El pago con Vuelto no está disponible para clientes externos.' }),
+  // Idempotency token of the operation (anti double-click / retry).
+  opToken: z.string().min(8).max(80).optional(),
+});
 
 /** Corrección de una venta desde el detalle de caja: cambia el método de pago. */
 export const correctSaleSchema = z.object({
@@ -82,6 +107,7 @@ export const voidLineSchema = z.object({
 });
 
 export type CreateSaleDto = z.infer<typeof createSaleSchema>;
+export type PayGuestDebtsDto = z.infer<typeof payGuestDebtsSchema>;
 export type CorrectSaleDto = z.infer<typeof correctSaleSchema>;
 export type CorrectPaymentsDto = z.infer<typeof correctPaymentsSchema>;
 export type CorrectSaleLinesDto = z.infer<typeof correctSaleLinesSchema>;

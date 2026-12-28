@@ -22,6 +22,8 @@ export const createProductSchema = z.object({
   // Uso del producto (independiente de "activo"): flujos de Recepción y/o Frigobar.
   receptionEnabled: z.coerce.boolean().optional(),
   frigobarEnabled: z.coerce.boolean().optional(),
+  // Cantidad por paquete (solo para Ingresar productos). Entero positivo; por defecto 1.
+  unitsPerPackage: z.coerce.number({ invalid_type_error: 'La cantidad por paquete debe ser un número' }).int('La cantidad por paquete debe ser un número entero').min(1, 'La cantidad por paquete debe ser al menos 1').max(10000).optional(),
   stock: z.coerce.number().int().min(0).default(0),
   // Área inicial: almacén donde se coloca el stock inicial (por defecto, el de productos).
   initialWarehouseId: z.string().min(1).optional(),

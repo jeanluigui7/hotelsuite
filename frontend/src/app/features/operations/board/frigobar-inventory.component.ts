@@ -11,9 +11,10 @@ import type { ApiResponse } from '../../../core/models/api-response.model';
 import { AuthService } from '../../../core/auth/auth.service';
 import { PrintingService } from '../../../core/printing/printing.service';
 import { dayOf, shiftOf } from '../../finance/services/cuadre-ticket';
+import { FrigobarRepositionComponent } from './frigobar-reposition.component';
 
-interface FrigoItem { productId: string | null; name: string; code: string; imageUrl: string | null; location: string; quantity: number; unitPrice: number; receptionEnabled: boolean; frigobarEnabled: boolean; }
-interface FrigoStock { room: { id: string; number: string; frigobarEnabled: boolean }; items: FrigoItem[]; totalUnits: number; occupied: boolean; warehouses: { recepcion: { id: string; name: string } | null; limpieza: { id: string; name: string } | null }; }
+interface FrigoItem { productId: string | null; name: string; code: string; imageUrl: string | null; location: string; quantity: number; baseQty?: number; pendingQty?: number; unitPrice: number; receptionEnabled: boolean; frigobarEnabled: boolean; }
+interface FrigoStock { room: { id: string; number: string; frigobarEnabled: boolean }; items: FrigoItem[]; totalUnits: number; pendingUnits?: number; occupied: boolean; warehouses: { recepcion: { id: string; name: string } | null; limpieza: { id: string; name: string } | null }; }
 interface HistRow { id: string; createdAt: string; user: string; product: string; quantity: number; from: string; to: string; type: string; typeLabel: string; stockBefore: number; stockAfter: number; }
 type Destino = 'RECEPCION' | 'LIMPIEZA';
 interface TLine { productId: string; name: string; available: number; eligibleRecepcion: boolean; eligibleLimpieza: boolean; qty: number; }
@@ -22,13 +23,15 @@ interface TLine { productId: string; name: string; available: number; eligibleRe
  * Modal de inventario del frigobar de una habitación. Permite:
  *  - ver el stock actual (con checkbox por producto),
  *  - transferir productos seleccionados a un almacén (Recepción / Limpieza) con ticket obligatorio,
- *  - ver el historial de movimientos del frigobar.
+ *  - ver el historial de movimientos del frigobar,
+ *  - reponer el faltante vs la Dotación Base (p. ej. tras una transferencia interna).
  * La transferencia NO es consumo ni venta; baja el frigobar y sube el almacén destino.
+ * Los productos de la Dotación Base se listan aunque estén en 0 (con su faltante).
  */
 @Component({
   selector: 'app-frigobar-inventory',
   standalone: true,
-  imports: [DatePipe, DialogModule, ButtonModule, SelectModule, FormsModule],
+  imports: [DatePipe, DialogModule, ButtonModule, SelectModule, FormsModule, FrigobarRepositionComponent],
   template: `
     <p-dialog [visible]="visible" (visibleChange)="onVis($event)" [modal]="true" [style]="{ width: view() === 'history' ? '54rem' : '34rem', maxWidth: '96vw' }" styleClass="fi-dialog" [dismissableMask]="false">
       <ng-template pTemplate="header">
@@ -46,15 +49,16 @@ interface TLine { productId: string; name: string; available: number; eligibleRe
           <p class="muted fi-pad">Sin productos en el frigobar de esta habitación.</p>
         } @else {
           @if (stock()!.occupied) { <p class="fi-warn"><i class="pi pi-lock"></i> Habitación ocupada: no se pueden transferir productos del frigobar.</p> }
+          @if ((stock()!.pendingUnits ?? 0) > 0) { <p class="fi-pend"><i class="pi pi-exclamation-triangle"></i> Pendiente de reposición: <b>{{ stock()!.pendingUnits }}</b> unidad(es) para completar la Dotación Base.</p> }
           <table class="fi-tbl">
             <thead><tr><th class="ck"></th><th>Producto</th><th class="c">Ubicación</th><th class="c">Cantidad</th></tr></thead>
             <tbody>
               @for (it of stock()!.items; track it.name) {
                 <tr [class.sel]="isSel(it)" [class.off]="it.quantity <= 0" (click)="toggle(it)">
                   <td class="ck"><input type="checkbox" [checked]="isSel(it)" [disabled]="it.quantity <= 0 || stock()!.occupied" (click)="$event.stopPropagation()" (change)="toggle(it)" /></td>
-                  <td>{{ it.name }}@if (it.code) { <small class="fi-sku"> · {{ it.code }}</small> }</td>
+                  <td>{{ it.name }}@if (it.code) { <small class="fi-sku"> · {{ it.code }}</small> }@if ((it.pendingQty ?? 0) > 0) { <span class="fi-faltan">Faltan {{ it.pendingQty }}</span> }</td>
                   <td class="c"><span class="fi-loc" [class.bandeja]="it.location === 'BANDEJA'">{{ it.location === 'BANDEJA' ? 'Bandeja' : 'Frigobar' }}</span></td>
-                  <td class="c"><b>{{ it.quantity }}</b></td>
+                  <td class="c"><b>{{ it.quantity }}</b>@if (it.baseQty) { <small class="fi-sku"> / {{ it.baseQty }}</small> }</td>
                 </tr>
               }
             </tbody>
@@ -137,6 +141,7 @@ interface TLine { productId: string; name: string; available: number; eligibleRe
         @switch (view()) {
           @case ('list') {
             <p-button label="Cerrar" [text]="true" (onClick)="onVis(false)" />
+            @if ((stock()?.pendingUnits ?? 0) > 0) { <p-button [label]="'Reponer (' + stock()!.pendingUnits + ')'" icon="pi pi-box" severity="info" (onClick)="openRepo()" /> }
             <p-button [label]="'Transferir' + (selCount() ? ' (' + selCount() + ')' : '')" icon="pi pi-arrow-right-arrow-left" severity="warn" [disabled]="selCount() === 0 || (stock()?.occupied ?? false)" (onClick)="startTransfer()" />
           }
           @case ('transfer') {
@@ -155,6 +160,8 @@ interface TLine { productId: string; name: string; available: number; eligibleRe
         }
       </ng-template>
     </p-dialog>
+    <!-- Reposición por habitación: faltante = Dotación Base − stock actual (desde Productos Limpieza o Recepción). -->
+    <app-frigobar-reposition [(visible)]="repoVisible" [roomId]="roomId || null" [roomNumber]="roomNumber || (stock()?.room?.number ?? '')" contextLabel="Frigobar" (confirmed)="onRepoDone()" />
   `,
   styles: [
     `
@@ -171,7 +178,9 @@ interface TLine { productId: string; name: string; available: number; eligibleRe
       .fi-tbl tbody tr { cursor: pointer; } .fi-tbl tbody tr:hover { background: rgba(255,255,255,0.03); }
       .fi-tbl tbody tr.sel { background: rgba(37,99,235,0.14); } .fi-tbl tbody tr.off { opacity: 0.5; cursor: not-allowed; }
       .fi-tbl input[type=checkbox] { width: 1.05rem; height: 1.05rem; accent-color: #2563eb; }
-      .fi-sku { color: #8aa499; } .fi-loc { font-size: 0.74rem; font-weight: 700; color: #93c5fd; } .fi-loc.bandeja { color: #fbbf24; }
+      .fi-sku { color: #8aa499; }
+      .fi-faltan { margin-left: 0.4rem; font-size: 0.68rem; font-weight: 800; color: #fbbf24; background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.35); border-radius: 999px; padding: 0.05rem 0.45rem; white-space: nowrap; }
+      .fi-pend { display: flex; align-items: center; gap: 0.4rem; background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.35); color: #fde68a; border-radius: 10px; padding: 0.55rem 0.7rem; font-size: 0.8rem; margin-bottom: 0.6rem; } .fi-pend .pi { color: #f59e0b; } .fi-loc { font-size: 0.74rem; font-weight: 700; color: #93c5fd; } .fi-loc.bandeja { color: #fbbf24; }
       .fi-of { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.6rem; } .fi-lbl { font-size: 0.78rem; color: #9fb0c3; }
       .fi-fixed { display: flex; align-items: center; gap: 0.4rem; background: #0e241c; border: 1px solid #1f3a2c; border-radius: 9px; padding: 0.6rem 0.7rem; } .fi-fixed .pi-building { color: #5fd0a3; } .fi-fixed b { color: #fff; }
       .fi-lock { margin-left: auto; display: inline-flex; align-items: center; gap: 0.25rem; background: #17213F; border: 1px solid #2f4f6b; color: #9fb0c3; font-size: 0.68rem; font-weight: 800; border-radius: 999px; padding: 0.12rem 0.5rem; } .fi-lock .pi { font-size: 0.62rem; }
@@ -209,7 +218,7 @@ export class FrigobarInventoryComponent {
   get visible(): boolean { return this._visible; }
   set visible(v: boolean) { if (v === this._visible) return; this._visible = v; if (v) this.open(); }
   @Output() visibleChange = new EventEmitter<boolean>();
-  /** Emite tras una transferencia exitosa (el padre puede recargar el mapa). */
+  /** Emite tras una transferencia o reposición exitosa (el padre puede recargar el mapa). */
   @Output() transferred = new EventEmitter<void>();
 
   readonly stock = signal<FrigoStock | null>(null);
@@ -238,6 +247,9 @@ export class FrigobarInventoryComponent {
 
   private open(): void {
     this.reset();
+    this.loadStock();
+  }
+  private loadStock(): void {
     this.stock.set(null);
     this.loading.set(true);
     this.http.get<ApiResponse<FrigoStock>>(`${this.api}/frigobar/room/${this.roomId}/stock`).subscribe({
@@ -245,6 +257,12 @@ export class FrigobarInventoryComponent {
       error: () => { this.stock.set(null); this.loading.set(false); this.toast.add({ severity: 'error', summary: 'Error', detail: 'No se pudo cargar el frigobar.' }); },
     });
   }
+
+  // ── Reposición por habitación (Dotación Base − stock actual) ──
+  repoVisible = false;
+  openRepo(): void { if (this.roomId) this.repoVisible = true; }
+  /** Tras reponer: recarga el stock del frigobar y avisa al padre (recarga del mapa / card). */
+  onRepoDone(): void { this.loadStock(); this.transferred.emit(); }
 
   isSel(it: FrigoItem): boolean { return !!it.productId && this.selected().has(it.productId); }
   toggle(it: FrigoItem): void {

@@ -1,4 +1,5 @@
-import { Component, OnInit, ViewChild, inject, signal } from '@angular/core';
+import { Component, OnInit, ViewChild, effect, inject, signal } from '@angular/core';
+import { BreadcrumbService } from '../../../layout/breadcrumb/breadcrumb.service';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -74,6 +75,9 @@ export class ReservasDetalleComponent implements OnInit {
   private readonly auth = inject(AuthService);
 
   readonly reserva = signal<Reserva | null>(null);
+  // Breadcrumb legible: «Operaciones › Reservas › Reserva R-0158».
+  private readonly breadcrumb = inject(BreadcrumbService);
+  private readonly _crumb = effect(() => { const r = this.reserva(); if (r?.codigo) this.breadcrumb.set(this.route.snapshot.paramMap.get('id') ?? r.id, `Reserva ${r.codigo}`); }, { allowSignalWrites: true });
   readonly tab = signal<Tab>('resumen');
   id = '';
 

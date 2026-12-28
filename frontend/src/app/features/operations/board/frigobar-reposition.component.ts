@@ -9,8 +9,8 @@ import type { ApiResponse } from '../../../core/models/api-response.model';
 import { AuthService } from '../../../core/auth/auth.service';
 import { PrintingService } from '../../../core/printing/printing.service';
 
-interface RepoLine { productId: string; name: string; imageUrl?: string | null; pendingQty: number; availRecepcion: number; availLimpieza: number; qty: number; }
-interface RepoStart { reviewId: string; room: { number: string }; warehouses: { recepcion: { id: string; name: string } | null; limpieza: { id: string; name: string } | null }; lines: RepoLine[]; }
+interface RepoLine { productId: string; name: string; imageUrl?: string | null; baseQty?: number; currentQty?: number; pendingQty: number; availRecepcion: number; availLimpieza: number; qty: number; }
+interface RepoStart { reviewId: string | null; room: { id?: string; number: string }; warehouses: { recepcion: { id: string; name: string } | null; limpieza: { id: string; name: string } | null }; lines: RepoLine[]; }
 type Origin = 'RECEPCION' | 'LIMPIEZA';
 
 /**
@@ -36,7 +36,7 @@ type Origin = 'RECEPCION' | 'LIMPIEZA';
             @for (l of lines(); track l.productId) {
               <div class="fr-row">
                 <span class="fr-img">@if (l.imageUrl) { <img [src]="l.imageUrl" alt="" /> } @else { <i class="pi pi-image"></i> }</span>
-                <span class="fr-n">{{ l.name }}</span>
+                <span class="fr-n">{{ l.name }}<small class="fr-sub">Faltan {{ l.pendingQty }}@if (l.baseQty != null) { · Base {{ l.baseQty }} · Actual {{ l.currentQty ?? 0 }} }</small></span>
                 <span class="fr-step">
                   <button class="st" [disabled]="l.qty <= 0" (click)="dec(l)">−</button>
                   <b>{{ l.qty }}</b>
@@ -108,7 +108,7 @@ type Origin = 'RECEPCION' | 'LIMPIEZA';
       .fr-sec { margin: 0.9rem 0 0.4rem; font-size: 0.82rem; color: #cbd5e1; font-weight: 700; }
       .fr-list { display: flex; flex-direction: column; gap: 0.35rem; }
       .fr-row, .fr-avl { display: grid; grid-template-columns: 2rem 1fr auto; gap: 0.6rem; align-items: center; background: #0f1a2b; border: 1px solid #1c2c44; border-radius: 10px; padding: 0.45rem 0.7rem; }
-      .fr-n { font-weight: 700; }
+      .fr-n { font-weight: 700; } .fr-sub { display: block; font-weight: 500; color: #8aa0bd; font-size: 0.72rem; }
       .fr-img { width: 1.9rem; height: 1.9rem; display: inline-flex; align-items: center; justify-content: center; background: #0b1220; border: 1px solid #274468; border-radius: 7px; } .fr-img img { max-width: 1.4rem; max-height: 1.4rem; object-fit: contain; } .fr-img .pi { color: #46617a; }
       .fr-step { display: inline-flex; align-items: center; gap: 0.5rem; } .fr-step .st { width: 1.8rem; height: 1.8rem; border: 1px solid #274468; background: #0b1220; color: #cbd5e1; border-radius: 7px; cursor: pointer; font-weight: 800; } .fr-step .st:disabled { opacity: 0.35; cursor: not-allowed; } .fr-step b { min-width: 1.4rem; text-align: center; }
       .fr-origins { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
@@ -130,13 +130,16 @@ export class FrigobarRepositionComponent {
   private readonly printing = inject(PrintingService);
 
   @Input() reviewId: string | null = null;
+  /** Reposición por HABITACIÓN (Dotación Base − stock actual). Si se indica, tiene prioridad sobre `reviewId`. */
+  @Input() roomId: string | null = null;
   @Input() roomNumber = '';
   /** Etiqueta de contexto en el subtítulo (p. ej. "Limpieza en espera", "Disponible"). */
   @Input() contextLabel = '';
   private _visible = false;
   @Input()
   get visible(): boolean { return this._visible; }
-  set visible(v: boolean) { if (v === this._visible) return; this._visible = v; if (v) this.open(); }
+  // open() diferido: así ve `roomId`/`reviewId` aunque se enlacen después de `visible` en la plantilla.
+  set visible(v: boolean) { if (v === this._visible) return; this._visible = v; if (v) void Promise.resolve().then(() => this.open()); }
   @Output() visibleChange = new EventEmitter<boolean>();
   /** Emite tras finalizar la reposición (el padre debe recargar). */
   @Output() confirmed = new EventEmitter<void>();
@@ -154,15 +157,29 @@ export class FrigobarRepositionComponent {
 
   onVis(v: boolean): void { this._visible = v; this.visibleChange.emit(v); if (!v) { this.view.set('form'); this.printed.set(false); } }
 
+  /** Endpoint de reposición: por habitación (preferido) o, por compatibilidad, por revisión. */
+  private endpoint(): string | null {
+    if (this.roomId) return `${this.api}/frigobar/room/${this.roomId}/reposition`;
+    if (this.reviewId) return `${this.api}/frigobar/review/${this.reviewId}/reposition`;
+    return null;
+  }
+  private opToken = '';
+
   private open(): void {
-    if (!this.reviewId) return;
+    const url = this.endpoint();
+    if (!url) return;
     this.data.set(null); this.lines.set([]); this.view.set('form'); this.printed.set(false); this.origin.set('RECEPCION');
-    this.http.get<ApiResponse<RepoStart>>(`${this.api}/frigobar/review/${this.reviewId}/reposition`).subscribe({
+    this.opToken = (crypto as Crypto & { randomUUID?: () => string }).randomUUID?.() ?? `fr-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    this.http.get<ApiResponse<RepoStart>>(url).subscribe({
       next: (r) => {
         const d = r.data;
         this.data.set(d ?? null);
-        // Recepción por defecto; si no existe, cae a Limpieza.
-        this.origin.set(d?.warehouses?.recepcion ? 'RECEPCION' : 'LIMPIEZA');
+        // Recepción por defecto; si no existe, o si Productos Limpieza cubre más unidades (p. ej. tras
+        // una transferencia interna del frigobar a Limpieza), se preselecciona Limpieza.
+        const ls = d?.lines ?? [];
+        const cover = (k: 'availRecepcion' | 'availLimpieza') => ls.reduce((s, l) => s + Math.min(l.pendingQty, l[k]), 0);
+        const preferLimp = !d?.warehouses?.recepcion || (!!d?.warehouses?.limpieza && cover('availLimpieza') > cover('availRecepcion'));
+        this.origin.set(preferLimp ? 'LIMPIEZA' : 'RECEPCION');
         this.lines.set((d?.lines ?? []).map((l) => ({ ...l, qty: Math.min(l.pendingQty, this.origin() === 'LIMPIEZA' ? l.availLimpieza : l.availRecepcion) })));
       },
       error: (e: HttpErrorResponse) => { this.onVis(false); this.toast.add({ severity: 'error', summary: 'Error', detail: e.error?.error?.message ?? 'No se pudo abrir la reposición.' }); },
@@ -192,10 +209,11 @@ export class FrigobarRepositionComponent {
   private esc(s: string): string { return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c] ?? c)); }
 
   finalize(): void {
-    if (!this.reviewId || !this.toRepo().length) return;
+    const url = this.endpoint();
+    if (!url || !this.toRepo().length) return;
     this.busy.set(true);
-    const body = { origin: this.origin(), lines: this.toRepo().map((l) => ({ productId: l.productId, quantity: l.qty })) };
-    this.http.post<ApiResponse<{ repuesto: { name: string; qty: number }[]; pendiente: { name: string; qty: number }[] }>>(`${this.api}/frigobar/review/${this.reviewId}/reposition`, body).subscribe({
+    const body = { origin: this.origin(), opToken: this.opToken || undefined, lines: this.toRepo().map((l) => ({ productId: l.productId, quantity: l.qty })) };
+    this.http.post<ApiResponse<{ repuesto: { name: string; qty: number }[]; pendiente: { name: string; qty: number }[] }>>(url, body).subscribe({
       next: (r) => {
         this.busy.set(false); this.onVis(false);
         const rep = r.data?.repuesto?.length ?? 0; const pend = r.data?.pendiente?.length ?? 0;

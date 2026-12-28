@@ -18,6 +18,7 @@ import { AnulacionService } from '../../../shared/anulacion/anulacion.service';
 import type { CashDetail, CashDetailMovement, MovementDetail, MovementHistoryEntry } from '../services/finance.models';
 import { buildCuadreTicket } from '../services/cuadre-ticket';
 import { downloadCsv, downloadXlsxTable } from '../../../core/utils/export';
+import { BreadcrumbService } from '../../../layout/breadcrumb/breadcrumb.service';
 
 interface ReconItem { id: string; at: string; type: string; amount: number; affectsCash: boolean; quantity: number | null; note: string | null; by: string | null; approvedBy: string | null; }
 interface ReconSummary { expected: number | null; declared: number | null; originalDifference: number; pendingDifference: number; reconciliations: ReconItem[]; }
@@ -717,6 +718,7 @@ export class CashMovementsPageComponent implements OnInit {
   private readonly finance = inject(FinanceApiService);
   private readonly auth = inject(AuthService);
   private readonly messages = inject(MessageService);
+  private readonly breadcrumb = inject(BreadcrumbService);
   readonly anulacion = inject(AnulacionService);
   private anulBump = 0;
   // Recarga cuando se completa una anulación desde el flujo compartido.
@@ -737,6 +739,11 @@ export class CashMovementsPageComponent implements OnInit {
   readonly loading = signal(true);
   readonly busy = signal(false);
   readonly detail = signal<CashDetail | null>(null);
+  // Breadcrumb legible: «Finanzas › Cajas › Caja #537 › Movimientos» (sin número → «Caja dd/MM»).
+  private readonly _crumb = effect(() => {
+    const s = this.detail()?.session;
+    if (s) this.breadcrumb.set(this.route.snapshot.paramMap.get('id') ?? s.id, s.number != null ? `Caja #${s.number}` : `Caja ${new Date(s.openedAt).toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit' })}`);
+  }, { allowSignalWrites: true });
   readonly recon = signal<ReconSummary | null>(null);
   private sessionId = '';
 

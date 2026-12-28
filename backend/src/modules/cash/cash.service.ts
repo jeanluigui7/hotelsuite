@@ -651,11 +651,17 @@ export const cashService = {
 
     const productIds = [...new Set([...sales.flatMap((s) => s.items), ...extPayments.flatMap((p) => p.sale.items)].map((i) => i.productId).filter((x): x is string => !!x))];
     const stayIds = [...new Set([...sales.map((s) => s.stayId), ...extPayments.map((p) => p.sale.stayId)].filter((x): x is string => !!x))];
-    const [productTypes, stayInfo, names] = await Promise.all([
+    // External customers (sales linked to a guest without a stay): name + document for the debt rows.
+    const externalGuestIds = [...new Set([...sales, ...extPayments.map((p) => p.sale)].filter((s) => !s.stayId && s.guestId).map((s) => s.guestId as string))];
+    const [productTypes, stayInfo, names, guestInfo] = await Promise.all([
       cashRepository.productTypes(productIds),
       cashRepository.stayInfo(stayIds),
       cashRepository.userNames([session.openedByUserId, session.closedByUserId, session.auditedByUserId].filter((x): x is string => !!x)),
+      cashRepository.guestInfo(externalGuestIds),
     ]);
+    /** Customer label of a sale without a stay: registered guest (name + document) or the free-text name. */
+    const externalCustomer = (s: { stayId: string | null; guestId: string | null; customerName: string | null }): string | null =>
+      s.stayId ? null : (s.guestId ? guestInfo.get(s.guestId)?.label : null) ?? s.customerName ?? null;
 
     const round = (n: number) => Math.round(n * 100) / 100;
     // Clasificación: PRIORIZA el dato persistido en la línea (SaleItem.conceptKind = SERVICE | PENALTY).
@@ -726,7 +732,7 @@ export const cashService = {
       porVerificar: { count: 0, amount: 0 },
     };
     // Etapa 5 — DEUDAS PENDIENTES: snapshot itemizado de obligaciones del turno al cierre.
-    const debts: { saleId: string; concepto: string; tipo: string; room: string | null; importe: number; time: Date; estado: string; folio: string | null }[] = [];
+    const debts: { saleId: string; concepto: string; tipo: string; room: string | null; importe: number; time: Date; estado: string; folio: string | null; guest?: string | null }[] = [];
 
     for (const sale of sales) {
       const cancelled = sale.status === 'CANCELLED';
@@ -765,7 +771,7 @@ export const cashService = {
         const types = new Set(sale.items.map((it) => itemType(it.description, it.productId, it.conceptKind)));
         const tipo = types.has('RENOVACION') ? 'RENOVACION' : types.has('HOSPEDAJE') ? 'HOSPEDAJE' : types.has('PRODUCTO') ? 'PRODUCTO' : 'SERVICIO';
         const concepto = sale.items.map((it) => it.description).join(', ') || 'Venta';
-        debts.push({ saleId: sale.id, concepto, tipo, room: info?.room || null, importe: pendiente, time: sale.createdAt, estado: paid > 0 ? 'PARCIAL' : 'PENDIENTE', folio });
+        debts.push({ saleId: sale.id, concepto, tipo, room: info?.room || null, importe: pendiente, time: sale.createdAt, estado: paid > 0 ? 'PARCIAL' : 'PENDIENTE', folio, guest: externalCustomer(sale) });
       }
 
       const catWeight: Record<'HOSPEDAJE' | 'PRODUCTO' | 'SERVICIO', number> = { HOSPEDAJE: 0, PRODUCTO: 0, SERVICIO: 0 };
@@ -882,8 +888,8 @@ export const cashService = {
         type: t,
         concepto: ct.concepto,
         tipo: ct.tipo,
-        guest: info?.guestShort || null,
-        description: `${cleanDesc(desc, info?.guestShort)} · cobro de deuda`,
+        guest: info?.guestShort || externalCustomer(sale),
+        description: `${cleanDesc(desc, info?.guestShort || externalCustomer(sale))} · cobro de deuda`,
         amount: Number(p.amount),
         method: p.method,
         status: 'NORMAL',
@@ -954,7 +960,7 @@ export const cashService = {
     // para localizarlas y poder regularizarlas desde aquí (aunque la estancia ya haya terminado).
     for (const d of debts) {
       const dStayId = d.saleId.startsWith('stay:') ? d.saleId.slice(5) : null;
-      const dGuest = dStayId ? stayInfo.get(dStayId)?.guestShort ?? null : null;
+      const dGuest = dStayId ? stayInfo.get(dStayId)?.guestShort ?? null : d.guest ?? null;
       const dct = d.tipo === 'VENTA_NO_COBRADA' ? { concepto: 'AJUSTES', tipo: 'VENTA EXTRAORDINARIA' } : conceptoTipo(d.tipo, d.concepto);
       feed.push({
         id: `debt:${d.saleId}`,

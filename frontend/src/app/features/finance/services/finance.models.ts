@@ -260,6 +260,31 @@ export interface CreateSaleInput {
   payments: PaymentInput[];
   /** Área de la que descuenta el stock: PRODUCTS (defecto) | RECEPTION | FRIGOBAR. */
   sourceArea?: 'PRODUCTS' | 'RECEPTION' | 'FRIGOBAR';
+  /** Idempotency token of the operation (anti double-click / retry). */
+  opToken?: string;
+  /** External customer identified by document (no guestId): the backend finds or registers the Guest. */
+  customerDocType?: GuestDocType;
+  customerDocNumber?: string;
+  customerFirstName?: string;
+  customerLastName?: string;
+}
+
+/** Document types of an external customer (values stored in Guest.documentType). */
+export type GuestDocType = 'DNI' | 'CE' | 'PASAPORTE';
+
+/** Pending debts of an external customer (sales linked to the guest, without a stay). */
+export interface GuestDebts {
+  guest: { id: string; documentType: string; documentNumber: string; fullName: string; blacklisted: boolean };
+  items: { id: string; createdAt: string; total: number; paid: number; balance: number; summary: string }[];
+  total: number;
+  /** Only in the payment response: amount collected by this operation. */
+  collected?: number;
+}
+
+export interface PayGuestDebtsInput {
+  guestId: string;
+  payments: PaymentInput[];
+  opToken?: string;
 }
 
 export interface FolioSeries {

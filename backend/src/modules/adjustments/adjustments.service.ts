@@ -153,7 +153,11 @@ export const adjustmentsService = {
       // Reposición de frigobar: TRANSFER con habitación destino (el minibar) y SIN almacén contraparte
       // (el destino es una habitación, no otro almacén). Se rotula aparte para que no se confunda con
       // una transferencia interna entre almacenes y se aprecie el descuento origen → habitación.
-      const isFrigobarRepo = m.adjustType === 'TRANSFER' && !!m.roomId && !m.relatedWarehouseId;
+      // Solo la SALIDA (cantidad negativa) es reposición; la ENTRADA con habitación y sin contraparte es
+      // una transferencia interna desde el frigobar de esa habitación hacia este almacén.
+      const isRoomTransfer = m.adjustType === 'TRANSFER' && !!m.roomId && !m.relatedWarehouseId;
+      const isFrigobarRepo = isRoomTransfer && m.quantity < 0;
+      const isFrigobarTransferIn = isRoomTransfer && m.quantity > 0;
       return {
         id: m.id,
         at: m.createdAt,
@@ -162,7 +166,9 @@ export const adjustmentsService = {
         quantity: m.quantity,
         counterpart: isFrigobarRepo
           ? `${originWhName} → Hab. ${roomNum ?? '—'} (minibar)`
-          : m.relatedWarehouseId ? (wMap.get(m.relatedWarehouseId) ?? null) : null,
+          : isFrigobarTransferIn
+            ? `Transferencia interna desde Frigobar Hab. ${roomNum ?? '—'}`
+            : m.relatedWarehouseId ? (wMap.get(m.relatedWarehouseId) ?? null) : null,
         room: roomNum,
         reason: m.reference ?? null,
         user: m.createdByUserId ? (uMap.get(m.createdByUserId) ?? null) : null,
