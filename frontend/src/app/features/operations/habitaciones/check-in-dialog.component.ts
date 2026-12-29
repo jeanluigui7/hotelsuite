@@ -3,7 +3,7 @@ import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
-import { forkJoin, of } from 'rxjs';
+import { forkJoin, map, of, switchMap, type Observable } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
 import { PrintingService } from '../../../core/printing/printing.service';
@@ -24,7 +24,7 @@ import { FinanceApiService } from '../../finance/services/finance-api.service';
 import { OperationsApiService } from '../services/operations-api.service';
 import type { CheckInInput, RoomMapItem, Stay } from '../services/operations.models';
 import { WaButtonComponent } from '../../whatsapp/chat/wa-button.component';
-import type { Reserva, ReservasConfigData, ReservationHoldConflict } from '../reservas/reservas.model';
+import type { Reserva, ReservaHuesped, ReservasConfigData, ReservationHoldConflict } from '../reservas/reservas.model';
 import { ReservaConflictoDialogComponent } from './reserva-conflicto-dialog.component';
 import { namesForSave, type ReniecParts } from '../reniec-name';
 
@@ -34,7 +34,14 @@ interface TicketByStay {
   credential: { ssid: string; code: string | null; category: string; message: string | null; validMinutes: number | null } | null;
   stay: { room: string | null; rateLabel: string | null; adults: number; checkOutAt: string | null; guest: string };
 }
-interface AddGuest { documentType: string; documentNumber: string; name: string; phone: string; notes: string; }
+/**
+ * Companion row. `guestId` + `srcDoc` come from the reservation unit's assigned guests: the existing
+ * guest is reused while the document is not edited (no duplicate-document creation).
+ */
+interface AddGuest { documentType: string; documentNumber: string; name: string; phone: string; notes: string; guestId?: string | null; srcDoc?: string; }
+/** Guest assigned to a reservation unit (the server may include the catalog guestId). */
+type ResvGuest = ReservaHuesped & { guestId?: string | null };
+type LookupGuest = { id: string; firstName: string; lastName?: string | null; phone?: string | null; blacklisted?: boolean; blacklistReason?: string | null; blacklistMode?: string };
 interface PayRow { type: string; amount: number; received: number | null; reference: string; notes: string; }
 interface DebtItem { type: string; label: string; amount: number; date: string; }
 interface Debts { items: DebtItem[]; total: number; }
@@ -62,7 +69,7 @@ const PAY_TYPES = [
   imports: [WaButtonComponent, ReservaConflictoDialogComponent, DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputTextModule, InputNumberModule, SelectModule, ToggleSwitchModule],
   template: `
     <p-dialog [visible]="visible" (visibleChange)="onVisibleChange($event)" [modal]="true"
-              [style]="{ width: '960px', maxWidth: '97vw' }" [header]="blankMode() ? 'Registrar Check-in' : 'Cambiar Estado de Habitación'" styleClass="ci-dialog">
+              [style]="{ width: '960px', maxWidth: '97vw' }" [header]="dialogHeader()" styleClass="ci-dialog">
       @if (blankMode()) {
         <p class="sub">Registra un nuevo check-in. Elige la habitación disponible y completa los datos del huésped.</p>
         <!-- Habitación (solo disponibles): elección manual, sin preselección -->
@@ -75,7 +82,11 @@ const PAY_TYPES = [
           </div>
         </div>
       } @else {
-        <p class="sub">Selecciona el nuevo estado para la habitación {{ room?.roomType?.name }} - {{ room?.number }}.</p>
+        @if (reservationId) {
+          <p class="sub">Confirma la llegada de la reserva {{ resvInfo()?.codigo ?? '' }} en la habitación {{ room?.roomType?.name }} - {{ room?.number }}. Se respetan la tarifa y el precio pactados; el abono verificado se descuenta y solo se cobra el saldo y los consumos.</p>
+        } @else {
+          <p class="sub">Selecciona el nuevo estado para la habitación {{ room?.roomType?.name }} - {{ room?.number }}.</p>
+        }
         <!-- Habitación actual / cambiar a -->
         <div class="room-card">
           <div><span class="lbl">Habitación Actual</span><strong>{{ room?.number }} - {{ room?.roomType?.name }}</strong></div>
@@ -99,6 +110,9 @@ const PAY_TYPES = [
       <!-- TAB 1: Datos del huésped -->
       @if (tab() === 'huesped') {
         <div class="grid2">
+          @if (reservationId && resvNoGuests()) {
+            <div class="resv-noguest span2"><i class="pi pi-info-circle"></i> Esta habitación no tiene huéspedes asignados: confirma quién se hospedará.</div>
+          }
           <div class="fld"><label>Documento</label>
             <div class="doc-row">
               <input #docInput pInputText [(ngModel)]="docNumber" placeholder="Número de documento" (ngModelChange)="onDocInput()" (keyup.enter)="lookupDoc(); reniec()" (blur)="lookupDoc()" />
@@ -289,7 +303,11 @@ const PAY_TYPES = [
       <!-- TAB 4: Métodos de pago -->
       @if (tab() === 'pago') {
         <div class="pago">
-          <div class="caja-ok"><i class="pi pi-check-circle"></i> <div><strong>Caja abierta</strong><br><span class="muted">Los pagos pueden ser procesados normalmente.</span></div></div>
+          @if (sinCobro()) {
+            <div class="caja-ok"><i class="pi pi-check-circle"></i> <div><strong>Sin cobro</strong><br><span class="muted">La reserva está totalmente pagada y no hay consumos: no se requiere método de pago ni caja abierta.</span></div></div>
+          } @else {
+            <div class="caja-ok"><i class="pi pi-check-circle"></i> <div><strong>Caja abierta</strong><br><span class="muted">Los pagos pueden ser procesados normalmente.</span></div></div>
+          }
           <div class="comp">
             <p class="comp-q">¿Desea generar comprobante electrónico?</p>
             <div class="comp-row"><strong>{{ comprobante ? 'Sí, generar' : 'No, sin comprobante' }}</strong>
@@ -371,7 +389,7 @@ const PAY_TYPES = [
       <ng-template pTemplate="footer">
         <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="onVisibleChange(false)" />
         @if (tab() !== 'pago') { <p-button label="Siguiente" icon="pi pi-arrow-right" iconPos="right" severity="secondary" (onClick)="nextTab()" /> }
-        <p-button label="Confirmar Check-in" icon="pi pi-check" [loading]="saving()" [disabled]="blacklistInfo()?.mode === 'BLOQUEO'" (onClick)="confirm()" />
+        <p-button [label]="reservationId ? 'Confirmar llegada' : 'Confirmar Check-in'" icon="pi pi-check" [loading]="saving()" [disabled]="blacklistInfo()?.mode === 'BLOQUEO'" (onClick)="confirm()" />
       </ng-template>
     </p-dialog>
 
@@ -439,6 +457,7 @@ const PAY_TYPES = [
   `,
   styles: [
     `
+      .resv-noguest { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.5rem; background: rgba(59,130,246,0.12); border: 1px solid #2563eb; color: #bfdbfe; border-radius: 10px; padding: 0.65rem 0.85rem; font-size: 0.85rem; font-weight: 600; }
       .resv-reparto { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; margin: -0.15rem 0 0.4rem; font-size: 0.78rem; color: #94a3b8; }
       .link-btn { background: none; border: 0; padding: 0; color: var(--p-primary-color, #60a5fa); cursor: pointer; font: inherit; text-decoration: underline; }
       .rp-edit { display: inline-flex; align-items: center; gap: 0.35rem; }
@@ -629,6 +648,28 @@ export class CheckInDialogComponent {
     if (this._room) this.loadReservation();
   }
   get reservationId(): string | null { return this._reservationId; }
+  /**
+   * Fase 2 · unit (ReservationRoom id) whose arrival is confirmed (from the board card). It is only
+   * preferred when it is assigned to this room, so the prefill matches the unit the server marks.
+   */
+  private _resvUnitId: string | null = null;
+  @Input() set reservationUnitId(v: string | null) { this._resvUnitId = v || null; }
+  get reservationUnitId(): string | null { return this._resvUnitId; }
+  /** Fase 2 · the unit being confirmed has no assigned guests: reception must confirm who stays. */
+  readonly resvNoGuests = signal(false);
+  /** Unit whose guests were already loaded into the form (avoid overwriting manual edits). */
+  private resvGuestUnit: string | null = null;
+
+  /** Header: "Confirmar llegada · R-000X" when the check-in fulfils a reservation. */
+  dialogHeader(): string {
+    if (this.blankMode()) return 'Registrar Check-in';
+    if (this._reservationId) { const c = this.resvInfo()?.codigo; return c ? `Confirmar llegada · ${c}` : 'Confirmar llegada'; }
+    return 'Cambiar Estado de Habitación';
+  }
+  /** Reservation fully paid and nothing else to charge: no payment method nor open cash needed. */
+  sinCobro(): boolean {
+    return !!this._reservationId && !!this.resvInfo() && !!this.selectedRateId && this.precioBase() > 0 && this.baseTotal() <= 0.009 && this.totalPagado() <= 0;
+  }
 
   /** Reserva que se cumple con este check-in (prepago disponible) y Políticas de ingreso. */
   readonly resvInfo = signal<{ codigo: string; disponible: number; thisW: number | null; othersW: number; othersCount: number } | null>(null);
@@ -647,7 +688,7 @@ export class CheckInDialogComponent {
     this.resvUnit.set(null);
     this.resvPrefilled = false;
     const id = this._reservationId;
-    if (!id) return;
+    if (!id) { this.resvNoGuests.set(false); this.resvGuestUnit = null; return; }
     this.ops.reservationGet(id).subscribe({
       next: (res) => {
         const r = res.data as unknown as Reserva | undefined;
@@ -655,7 +696,10 @@ export class CheckInDialogComponent {
           const roomId = this.targetRoomId ?? this._room?.id ?? null;
           const typeId = this.freeRooms().find((x) => x.id === roomId)?.roomType?.id ?? this._room?.roomType?.id ?? null;
           const open = r.habitaciones.filter((h) => h.estadoUnidad !== 'EN_ESTADIA' && h.estadoUnidad !== 'CANCELADA' && h.estadoUnidad !== 'FINALIZADA');
-          const u = open.find((h) => h.roomId && h.roomId === roomId) ?? open.find((h) => !h.roomId && h.roomTypeId === typeId) ?? open.find((h) => !h.roomId) ?? null;
+          // Same matching as the server (markRoomInStay); the board's unitId is preferred only when it
+          // is the unit assigned to this room (identical to the server's first choice).
+          const byUid = this._resvUnitId ? open.find((h) => h.uid === this._resvUnitId && !!h.roomId && h.roomId === roomId) : undefined;
+          const u = byUid ?? open.find((h) => h.roomId && h.roomId === roomId) ?? open.find((h) => !h.roomId && h.roomTypeId === typeId) ?? open.find((h) => !h.roomId) ?? null;
           const others = open.filter((h) => h !== u);
           this.creditCustom = null;
           this.resvInfo.set({
@@ -667,6 +711,7 @@ export class CheckInDialogComponent {
           });
           this.resvUnit.set(u ? { rateId: u.rateId ?? null, nights: u.noches ?? null, price: u.precio ?? null } : null);
           this.applyResvUnit();
+          if (u && u.uid !== this.resvGuestUnit) this.applyResvGuests(u.uid, u.huespedes as ResvGuest[]);
         }
       },
       error: () => this.resvInfo.set(null),
@@ -689,12 +734,64 @@ export class CheckInDialogComponent {
     if (this.isPernoctaRate() && u.nights != null && this.nights !== u.nights) return null;
     return Number(u.price);
   }
+  /**
+   * Walk-in prefill by guest id. Ignored when the check-in fulfils a reservation: the guests come from
+   * the unit (the reservation's responsible is NOT the guest unless assigned to the room).
+   */
   private loadPrefillGuest(): void {
-    if (!this._prefillGuestId) return;
+    if (!this._prefillGuestId || this._reservationId) return;
     this.catalog.guests.get(this._prefillGuestId).subscribe((res) => {
       const g = res.data;
-      if (g) { this.docType = g.documentType; this.docNumber = g.documentNumber; this.guestName = `${g.firstName} ${g.lastName ?? ''}`.trim(); this.phone = g.phone ?? ''; }
+      if (!g || this._reservationId) return;
+      this.docType = g.documentType; this.docNumber = g.documentNumber; this.guestName = `${g.firstName} ${g.lastName ?? ''}`.trim(); this.phone = g.phone ?? '';
+      this.foundGuestId = g.id;
+      this.lookupDoc(); // debts + blacklist checks
     });
+  }
+
+  /**
+   * Fase 2 · "Confirmar llegada": loads the guests ASSIGNED to the unit. The first one is the titular
+   * (existing guest → foundGuestId + lookupDoc so debts/blacklist run), the rest are companions.
+   * Without assigned guests the guest section stays empty with a notice.
+   */
+  private applyResvGuests(unitUid: string, guests: ResvGuest[]): void {
+    this.resvGuestUnit = unitUid;
+    const list = (guests ?? []).filter((g) => !!g.guestId || !!(g.documentNumber ?? '').trim() || !!`${g.firstName ?? ''}${g.lastName ?? ''}`.trim());
+    // Reset the guest fields (the room may have changed to another unit).
+    this.docType = 'DNI'; this.docNumber = ''; this.guestName = ''; this.phone = ''; this.nationality = ''; this.lastReniec = ''; this.reniecParts = null;
+    this.foundGuestId = null; this.debts.set({ items: [], total: 0 }); this.blacklistInfo.set(null);
+    this.addGuests.set([]);
+    this.resvNoGuests.set(list.length === 0);
+    if (!list.length) return;
+    const [first, ...rest] = list;
+    this.fillTitular(first);
+    this.addGuests.set(rest.map((g) => {
+      const doc = (g.documentNumber ?? '').trim();
+      return { documentType: g.documentType || 'DNI', documentNumber: doc, name: `${g.firstName ?? ''} ${g.lastName ?? ''}`.trim(), phone: g.phone ?? '', notes: '', guestId: g.guestId ?? null, srcDoc: doc };
+    }));
+  }
+  private fillTitular(g: ResvGuest): void {
+    const doc = (g.documentNumber ?? '').trim();
+    this.docType = g.documentType || 'DNI';
+    this.docNumber = doc;
+    this.guestName = `${g.firstName ?? ''} ${g.lastName ?? ''}`.trim();
+    this.phone = g.phone ?? '';
+    this.nationality = g.nationality ?? '';
+    // Names already separated in the reservation: saved as first/last name if a new guest is created.
+    if (doc && (g.firstName ?? '').trim()) this.reniecParts = { doc, firstName: g.firstName ?? '', lastName: g.lastName ?? '', fullName: this.guestName };
+    if (doc) { this.lastReniec = doc; this.foundGuestId = g.guestId ?? null; this.lookupDoc(); return; }
+    if (g.guestId) {
+      // Assigned guest without document in the reservation: complete it from the catalog, then check.
+      this.foundGuestId = g.guestId;
+      this.catalog.guests.get(g.guestId).subscribe((res) => {
+        const cg = res.data;
+        if (!cg || this.docNumber) return;
+        this.docType = cg.documentType; this.docNumber = cg.documentNumber;
+        if (!this.guestName) this.guestName = `${cg.firstName} ${cg.lastName ?? ''}`.trim();
+        if (!this.phone) this.phone = cg.phone ?? '';
+        this.lookupDoc();
+      });
+    }
   }
   /** Prepago de la reserva que se descuenta de la tarifa (una sola vez, sin reingreso de caja). */
   creditoReserva(): number {
@@ -823,6 +920,7 @@ export class CheckInDialogComponent {
     this.prodSearch = ''; this.categoryFilter = null; this.comprobante = false;
     this.nights = 1; this.manualNights = false; this.finalPrice = null;
     this.lines.set([]); this.addGuests.set([]); this.pays.set([]); this.debts.set({ items: [], total: 0 }); this.foundGuestId = null; this.blacklistInfo.set(null);
+    this.reniecParts = null; this.resvGuestUnit = null; this.resvNoGuests.set(false);
 
     this.loadCommissions();
     this.catalog.rates.list({ roomTypeId: room.roomType.id }).subscribe((res) => { this.rates.set(res.data ?? []); this.applyResvUnit(); });
@@ -858,7 +956,7 @@ export class CheckInDialogComponent {
     this.prodSearch = ''; this.categoryFilter = null; this.comprobante = false;
     this.nights = 1; this.manualNights = false;
     this.lines.set([]); this.addGuests.set([]); this.pays.set([]); this.debts.set({ items: [], total: 0 });
-    this.foundGuestId = null; this.blacklistInfo.set(null); this._reservationId = null; this._prefillGuestId = null; this.resvInfo.set(null); this.resvUnit.set(null); this.resvPrefilled = false;
+    this.foundGuestId = null; this.blacklistInfo.set(null); this._reservationId = null; this._resvUnitId = null; this._prefillGuestId = null; this.resvGuestUnit = null; this.resvNoGuests.set(false); this.reniecParts = null; this.resvInfo.set(null); this.resvUnit.set(null); this.resvPrefilled = false;
     // Sin habitación → sin tarifas hasta que se elija una (no hay autoselección de tarifa).
     this.rates.set([]);
     this.loadCommissions();
@@ -1286,14 +1384,28 @@ export class CheckInDialogComponent {
     if (badRef) { this.tab.set('pago'); this.messages.add({ severity: 'warn', summary: 'Falta código de verificación', detail: 'Los pagos con Yape, Plin, Transferencia o Tarjeta requieren el código de operación.' }); return; }
 
     this.saving.set(true);
-    // 1. Crear huéspedes adicionales (los que tengan documento) y luego check-in.
-    const toCreate = this.addGuests().filter((g) => g.documentNumber.trim());
-    const creates = toCreate.map((g) =>
-      this.catalog.guests.create({ documentType: g.documentType, documentNumber: g.documentNumber.trim(), firstName: g.name || g.documentNumber, lastName: '', phone: g.phone || undefined } as never),
-    );
-    forkJoin(creates.length ? creates : [of(null)]).subscribe({
+    // 1. Resolver los huéspedes adicionales y luego check-in. Un acompañante asignado en la reserva (guestId,
+    //    documento sin editar) se usa tal cual; el resto se busca por documento antes de crearlo (evita el
+    //    error de documento duplicado cuando el huésped ya existe en el catálogo).
+    const resolves: Observable<string | null>[] = this.addGuests()
+      .filter((g) => g.documentNumber.trim() || (g.guestId && !g.srcDoc))
+      .map((g) => {
+        const doc = g.documentNumber.trim();
+        if (g.guestId && doc === (g.srcDoc ?? '')) return of(g.guestId);
+        return this.http.get<ApiResponse<{ guest: LookupGuest | null }>>(`${this.apiUrl}/guests-lookup`, { params: { documentNumber: doc } }).pipe(
+          switchMap((lk) => {
+            const found = lk.data?.guest?.id;
+            if (found) return of(found);
+            return this.catalog.guests
+              .create({ documentType: g.documentType, documentNumber: doc, firstName: g.name || doc, lastName: '', phone: g.phone || undefined } as never)
+              .pipe(map((r) => (r as { data?: { id: string } } | null)?.data?.id ?? null));
+          }),
+        );
+      });
+    forkJoin(resolves.length ? resolves : [of(null)]).subscribe({
       next: (res) => {
-        const addIds = creates.length ? res.map((r) => (r as { data?: { id: string } } | null)?.data?.id).filter((x): x is string => !!x) : [];
+        // Sin duplicados y sin repetir al titular como acompañante.
+        const addIds = [...new Set(res.filter((x): x is string => !!x && x !== this.foundGuestId))];
         this.doCheckIn(addIds);
       },
       error: (err: HttpErrorResponse) => {

@@ -18,6 +18,7 @@ import type {
   PayGuestDebtsInput,
   MovementDetail,
   MovementInput,
+  PendingReceipts,
   Sale,
   SessionReport,
 } from './finance.models';
@@ -53,6 +54,16 @@ export class FinanceApiService {
   }
   deleteMovement(id: string, reason?: string): Observable<ApiResponse<{ success: boolean }>> {
     return this.http.request<ApiResponse<{ success: boolean }>>('delete', `${this.api}/cash/movements/${id}`, { body: { reason } });
+  }
+  /** FASE 2 · cobros en efectivo de reservas/anticipos por confirmar en la caja abierta. */
+  pendingReceipts(): Observable<ApiResponse<PendingReceipts>> {
+    return this.http.get<ApiResponse<PendingReceipts>>(`${this.api}/cash/pending-receipts`);
+  }
+  confirmPendingReceipt(source: 'RESERVA' | 'ANTICIPO', id: string): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/cash/pending-receipts/${source}/${id}/confirm`, {});
+  }
+  rejectPendingReceipt(source: 'RESERVA' | 'ANTICIPO', id: string, motivo: string): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/cash/pending-receipts/${source}/${id}/reject`, { motivo });
   }
   reopenSession(id: string): Observable<ApiResponse<unknown>> {
     return this.http.post<ApiResponse<unknown>>(`${this.api}/cash/sessions/${id}/reopen`, {});

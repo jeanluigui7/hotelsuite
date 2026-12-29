@@ -174,17 +174,6 @@
             </div>
           }
         </div>
-
-        <div class="panel">
-          <h3>Datos para comprobante</h3>
-          <div class="grid">
-            <div class="fld"><label>Tipo</label><p-select [options]="[{label:'Boleta',value:'BOLETA'},{label:'Factura',value:'FACTURA'},{label:'Completar después',value:'DESPUES'}]" optionLabel="label" optionValue="value" [(ngModel)]="comprobante" styleClass="w-full" /></div>
-            @if (comprobante === 'FACTURA') {
-              <div class="fld"><label>Titular / RUC (si difiere)</label><input pInputText [(ngModel)]="comprobanteTitular" /></div>
-            }
-          </div>
-          @if (comprobante === 'FACTURA') { <span class="muted small"><i class="pi pi-link"></i> La facturación se emite en el módulo fiscal; aquí solo se registran los datos (conexión pendiente).</span> }
-        </div>
       }
 
       <!-- PASO 3 -->
@@ -226,23 +215,71 @@
           <div class="panel-head"><h3>Próximos pagos (programados)</h3><p-button label="Agregar" icon="pi pi-plus" size="small" severity="secondary" (onClick)="openProg()" /></div>
           @if (programados.length === 0) { <span class="muted small">Sin pagos programados. Un pago programado no cuenta como dinero recibido.</span> }
           @for (p of programados; track p.id) {
-            <div class="line"><span>Vence {{ p.vence || '—' }} · {{ p.modo === 'FIJO' ? ('S/ ' + p.valor) : (p.valor + '% de ' + (p.base === 'TOTAL' ? 'total' : 'saldo')) }} = <b>S/ {{ progImporte(p) | number: '1.2-2' }}</b></span><p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" (onClick)="removeProg(p)" /></div>
+            <div class="line"><span>Vence {{ p.vence ? fechaHora(p.vence) : 'sin fecha' }} ·{{ p.modo === 'FIJO' ? ('S/ ' + p.valor) : (p.valor + '% de ' + (p.base === 'TOTAL' ? 'total' : 'saldo')) }} = <b>S/ {{ progImporte(p) | number: '1.2-2' }}</b></span><p-button icon="pi pi-trash" [text]="true" severity="danger" size="small" (onClick)="removeProg(p)" /></div>
           }
+        </div>
+
+        <div class="panel">
+          <h3>Datos para comprobante</h3>
+          <div class="grid">
+            <div class="fld"><label for="compTipo">Tipo</label><p-select inputId="compTipo" [options]="comprobanteOpts" optionLabel="label" optionValue="value" [(ngModel)]="comprobante.tipo" (ngModelChange)="onComprobanteTipo()" styleClass="w-full" /></div>
+            @if (comprobante.tipo !== 'DESPUES') {
+              @if (comprobante.tipo === 'BOLETA') {
+                <div class="fld"><label for="compDocT">Tipo doc.</label><p-select inputId="compDocT" [options]="docOpts" optionLabel="label" optionValue="value" [(ngModel)]="comprobante.docType" styleClass="w-full" /></div>
+              }
+              <div class="fld">
+                <label for="compDoc">{{ comprobante.tipo === 'FACTURA' ? 'RUC' : 'Número doc.' }}</label>
+                <div class="search-row">
+                  <input id="compDoc" pInputText [(ngModel)]="comprobante.docNumber" (ngModelChange)="onComprobanteDocInput()" (keyup.enter)="buscarComprobante()" inputmode="numeric" />
+                  <p-button icon="pi pi-search" [loading]="comprobanteBusy()" (onClick)="buscarComprobante()" [ariaLabel]="comprobante.docType === 'RUC' ? 'Consultar SUNAT' : 'Consultar RENIEC'" />
+                </div>
+              </div>
+              <div class="fld"><label for="compNom">{{ comprobante.tipo === 'FACTURA' ? 'Razón social' : 'Nombre del titular' }}</label><input id="compNom" pInputText [(ngModel)]="comprobante.nombre" /></div>
+              @if (comprobante.tipo === 'FACTURA') {
+                <div class="fld"><label for="compDir">Dirección fiscal</label><input id="compDir" pInputText [(ngModel)]="comprobante.direccion" /></div>
+              }
+            }
+          </div>
+          @if (comprobante.tipo !== 'DESPUES') {
+            <div class="row-actions"><p-button label="Usar datos del responsable" icon="pi pi-user" size="small" [text]="true" (onClick)="usarDatosResponsable()" /></div>
+            @if (comprobanteLookup(); as cl) {
+              <p class="doc-src" [class.ok]="!!cl.source" [class.warn]="!cl.source" role="status"><i class="pi" [class.pi-check-circle]="!!cl.source" [class.pi-info-circle]="!cl.source"></i> {{ cl.source ? 'Datos de ' + cl.source : (cl.warning || 'No se encontró: completa los datos manualmente.') }}</p>
+            }
+          }
+          <span class="muted small note"><i class="pi pi-info-circle"></i> Solo se guardan los datos para emitir el comprobante más adelante; registrar la reserva no emite ningún comprobante electrónico.</span>
         </div>
 
         <div class="panel">
           <h3>Condiciones</h3>
           <div class="grid">
-            <div class="fld"><label>Política aplicable</label><input pInputText [(ngModel)]="condiciones.politica" placeholder="(desde configuración — pendiente)" /></div>
+            <div class="fld"><label>Política aplicable</label><div class="readonly">{{ condiciones.politica ? condiciones.politica + (condiciones.politicaVersion ? ' · ' + condiciones.politicaVersion : '') : 'Sin política vigente' }}</div></div>
             <div class="fld"><label>Adelanto mínimo para confirmar</label><div class="readonly">{{ minPct }}% · S/ {{ (totalVal * minPct / 100) | number: '1.2-2' }}</div></div>
-            <div class="fld"><label>Plazo para pagar</label><input pInputText [(ngModel)]="condiciones.plazo" /></div>
+            <div class="fld"><label for="acepSel">Aceptación del cliente</label><p-select inputId="acepSel" [options]="[{label:'Pendiente',value:'PENDIENTE'},{label:'Registrada',value:'REGISTRADA'}]" optionLabel="label" optionValue="value" [(ngModel)]="condiciones.aceptacion" styleClass="w-full" /></div>
           </div>
-          <div class="grid">
-            <div class="fld"><label>Condiciones de cancelación</label><input pInputText [(ngModel)]="condiciones.cancelacion" /></div>
-            <div class="fld"><label>Condiciones de no presentación</label><input pInputText [(ngModel)]="condiciones.noShow" /></div>
-            <div class="fld"><label>Aceptación</label><p-select [options]="[{label:'Pendiente',value:'PENDIENTE'},{label:'Registrada',value:'REGISTRADA'}]" optionLabel="label" optionValue="value" [(ngModel)]="condiciones.aceptacion" styleClass="w-full" /></div>
+          @if (condiciones.politicaTextoCliente) { <p class="cond-text muted small">{{ condiciones.politicaTextoCliente }}</p> }
+
+          <div class="tol-box">
+            <div><i class="pi pi-clock"></i> <b>Tolerancia de llegada:</b> {{ toleranciaLabel() }}</div>
+            @if (acordarTolerancia || toleranciaAcuerdo) {
+              <label class="chk"><input type="checkbox" [(ngModel)]="toleranciaAcuerdo" (ngModelChange)="onToleranciaAcuerdo()" /> Acuerdo particular con el cliente</label>
+              @if (toleranciaAcuerdo) {
+                <div class="fld narrow"><label for="tolMin">Tolerancia acordada (min)</label><p-inputNumber inputId="tolMin" [(ngModel)]="toleranciaMin" [min]="0" [max]="720" suffix=" min" styleClass="w-full" /></div>
+              }
+            } @else {
+              <span class="muted small">Políticas no permite acuerdos particulares de tolerancia.</span>
+            }
+            <span class="muted small">Queda registrada en la reserva: un cambio posterior en Políticas no la modifica.</span>
           </div>
-          <span class="muted small note"><i class="pi pi-info-circle"></i> Adelantos, contacto y condiciones salen de Configuración › Políticas de reservas.</span>
+
+          <label class="chk"><input type="checkbox" [(ngModel)]="acuerdoCondiciones" (ngModelChange)="onAcuerdoCondiciones()" /> Acuerdo particular de condiciones (permite editar los textos)</label>
+          <div class="cond-list">
+            <div class="fld"><label for="cPago">Condiciones de pago</label><textarea id="cPago" rows="2" class="ta" [(ngModel)]="condiciones.pago" [readonly]="!acuerdoCondiciones" [maxlength]="termsMax" placeholder="Sin texto definido en Políticas"></textarea></div>
+            <div class="fld"><label for="cCanc">Condiciones de cancelación</label><textarea id="cCanc" rows="2" class="ta" [(ngModel)]="condiciones.cancelacion" [readonly]="!acuerdoCondiciones" [maxlength]="termsMax" placeholder="Sin texto definido en Políticas"></textarea></div>
+            <div class="fld"><label for="cResch">Condiciones de reprogramación</label><textarea id="cResch" rows="2" class="ta" [(ngModel)]="condiciones.reprogramacion" [readonly]="!acuerdoCondiciones" [maxlength]="termsMax" placeholder="Sin texto definido en Políticas"></textarea></div>
+            <div class="fld"><label for="cNoShow">Condiciones de no presentación</label><textarea id="cNoShow" rows="2" class="ta" [(ngModel)]="condiciones.noShow" [readonly]="!acuerdoCondiciones" [maxlength]="termsMax" placeholder="Sin texto definido en Políticas"></textarea></div>
+            <div class="fld"><label for="cAcep">Aceptación de condiciones</label><textarea id="cAcep" rows="2" class="ta" [(ngModel)]="condiciones.aceptacionTexto" [readonly]="!acuerdoCondiciones" [maxlength]="termsMax" placeholder="Sin texto definido en Políticas"></textarea></div>
+          </div>
+          <span class="muted small note"><i class="pi pi-info-circle"></i> {{ mode === 'edit' ? 'Se muestran las condiciones registradas al crear la reserva; solo cambian si activas el acuerdo particular.' : 'Textos de Configuración › Políticas de reservas; quedan registrados en la reserva al guardarla.' }}</span>
         </div>
       }
 
@@ -251,26 +288,82 @@
         <div class="panel review">
           <h3>Revisión</h3>
           <div class="rev-grid">
-            <div><h4>Contacto</h4><p>{{ contacto.nombre || '—' }}<br /><span class="muted small">{{ contacto.telefono }} · {{ origenLabel[origen] }}</span></p></div>
-            <div><h4>Estadía</h4><p>{{ modalidadLabel[modalidad] }}<br /><span class="muted small">{{ entradaAt }} → {{ salidaAt }} · {{ duracionLabel() }}</span></p></div>
-            <div><h4>Cochera</h4><p>{{ cochera.requiere ? (cochera.vehiculos + ' vehículo(s) · ' + cochera.estado) : 'No requiere' }}</p></div>
-            <div><h4>Importes</h4><p>Total S/ {{ totalVal | number: '1.2-2' }} · Abonado S/ {{ pagadoTotal | number: '1.2-2' }} · Saldo S/ {{ saldoVal | number: '1.2-2' }}<br /><span class="st-chip" [attr.data-st]="estadoResultante">{{ estadoResultanteLabel }}</span></p></div>
+            <div>
+              <h4>Responsable</h4>
+              <p>{{ contacto.nombre || '—' }}@if (contacto.documentNumber) { <span class="muted small"> · {{ contacto.documentType }} {{ contacto.documentNumber }}</span> }<br />
+                <span class="muted small">WhatsApp: {{ contacto.telefono || 'sin número' }}@if (contacto.email) { · {{ contacto.email }} } · Origen: {{ origenLabel[origen] }}</span>
+              </p>
+            </div>
+            <div>
+              <h4>Horarios</h4>
+              <p>{{ modalidadLabel[modalidad] }} · {{ duracionLabel() }}<br />
+                <span class="muted small">Entrada: {{ fechaHora(entradaAt) }}</span><br />
+                <span class="muted small">Salida: {{ fechaHora(salidaAt) }}</span>
+              </p>
+            </div>
+            <div>
+              <h4>Importes</h4>
+              <p>Total: <b>S/ {{ totalVal | number: '1.2-2' }}</b><br />
+                <span class="muted small">Abonado: S/ {{ pagadoTotal | number: '1.2-2' }}@if (porVerificarVal > 0) { (S/ {{ porVerificarVal | number: '1.2-2' }} por verificar) } · Saldo: S/ {{ saldoVal | number: '1.2-2' }}</span><br />
+                <span class="st-chip" [attr.data-st]="estadoResultante">{{ estadoResultanteLabel }}</span>
+              </p>
+            </div>
+            <div>
+              <h4>Cochera</h4>
+              <p>@if (cochera.requiere) { {{ cochera.vehiculos }} vehículo(s) · {{ cocheraEstadoLabel(cochera.estado) }}@if (cochera.precio) { · S/ {{ cochera.precio | number: '1.2-2' }} }@if (cochera.placasText.trim()) { <br /><span class="muted small">Placas: {{ cochera.placasText }}</span> } } @else { No requiere }</p>
+            </div>
           </div>
-          <h4>Habitaciones solicitadas</h4>
+
+          <h4>Habitaciones y atributos</h4>
           @for (r of rooms; track r.uid; let i = $index) {
             <div class="rev-room">
-              <strong>{{ i + 1 }}. {{ r.roomTypeName || 'Tipo' }}</strong> — {{ r.roomNumber ? ('Hab. ' + r.roomNumber) : 'Por asignar' }} · {{ r.adults }}A/{{ r.children }}N · S/ {{ r.precio ?? 0 | number: '1.2-2' }}
-              @if (r.requisitos.length) { <div class="muted small">Obligatorio: {{ r.requisitos.join(', ') }}</div> }
-              @if (r.preferencias.length) { <div class="muted small">Preferencia: {{ r.preferencias.join(', ') }}</div> }
-              @if (r.huespedes.length) { <div class="muted small">Huéspedes: {{ r.huespedes.length }}</div> } @else { <div class="pend-pill small"><i class="pi pi-exclamation-circle"></i> Huéspedes pendientes</div> }
+              <strong>{{ i + 1 }}. {{ roomLabel(r) }}</strong> · {{ r.adults }} adulto(s){{ r.children ? ', ' + r.children + ' niño(s)' : '' }} · S/ {{ r.precio ?? 0 | number: '1.2-2' }}
+              <div class="muted small">Garantizados (requisitos): {{ r.requisitos.length ? r.requisitos.join(', ') : 'ninguno' }}</div>
+              <div class="muted small">Preferencias (sujetas a disponibilidad): {{ r.preferencias.length ? r.preferencias.join(', ') : 'ninguna' }}</div>
             </div>
           }
+
+          <h4>Huéspedes por habitación</h4>
+          @for (r of rooms; track r.uid; let i = $index) {
+            <div class="rev-room">
+              <strong>{{ i + 1 }}. {{ roomLabel(r) }}</strong>
+              @if (r.huespedes.length) {
+                @for (h of r.huespedes; track h.uid) { <div class="muted small">{{ huespedNombre(h) }}</div> }
+              } @else {
+                <div class="pend-pill small"><i class="pi pi-exclamation-circle"></i> Huéspedes pendientes: recepción confirmará quién se hospeda al registrar la llegada.</div>
+              }
+            </div>
+          }
+
+          <div class="rev-grid">
+            <div>
+              <h4>Condiciones</h4>
+              <p class="small">
+                <b>Tolerancia de llegada:</b> {{ toleranciaLabel() }}<br />
+                <b>Política:</b> {{ condiciones.politica ? condiciones.politica + (condiciones.politicaVersion ? ' · ' + condiciones.politicaVersion : '') : 'Sin política vigente' }}<br />
+                <b>Aceptación:</b> {{ condiciones.aceptacion === 'REGISTRADA' ? 'Registrada' + (condiciones.aceptacionAt ? ' el ' + fechaHora(condiciones.aceptacionAt) : ' al guardar') : 'Pendiente' }}@if (acuerdoCondiciones) { · <span class="pend-chip">Acuerdo particular</span> }
+              </p>
+              <ul class="cond-rev small">
+                <li><b>Pago:</b> {{ condiciones.pago || '—' }}</li>
+                <li><b>Cancelación:</b> {{ condiciones.cancelacion || '—' }}</li>
+                <li><b>Reprogramación:</b> {{ condiciones.reprogramacion || '—' }}</li>
+                <li><b>No presentación:</b> {{ condiciones.noShow || '—' }}</li>
+                <li><b>Aceptación de condiciones:</b> {{ condiciones.aceptacionTexto || '—' }}</li>
+              </ul>
+            </div>
+            <div>
+              <h4>Comprobante</h4>
+              <p class="small">{{ comprobanteResumen() }}</p>
+              @if (programados.length) {
+                <h4>Próximos pagos</h4>
+                @for (p of programados; track p.id) { <p class="small">Vence {{ p.vence ? fechaHora(p.vence) : 'sin fecha' }} · S/ {{ progImporte(p) | number: '1.2-2' }}</p> }
+              }
+            </div>
+          </div>
+
           <div class="grid">
-            <div class="fld"><label>Nota interna (no se muestra al cliente)</label><input pInputText [(ngModel)]="notaInterna" /></div>
-            <div class="fld"><label>Observación visible para el cliente</label><input pInputText [(ngModel)]="observacionCliente" /></div>
-            @if (cfg()?.tolerancia?.acordarPorReserva) {
-              <div class="fld"><label>Tolerancia de llegada acordada (min)</label><input pInputText type="number" min="0" max="720" [(ngModel)]="toleranciaMin" [placeholder]="'Políticas: ' + (cfg()?.tolerancia?.porDefectoMin ?? 0) + ' min'" /></div>
-            }
+            <div class="fld"><label for="notaInt">Nota interna (no se muestra al cliente)</label><input id="notaInt" pInputText [(ngModel)]="notaInterna" /></div>
+            <div class="fld"><label for="obsCli">Observación visible para el cliente</label><input id="obsCli" pInputText [(ngModel)]="observacionCliente" /></div>
           </div>
         </div>
       }
@@ -334,6 +427,8 @@
     @if (pagoModo === 'PCT') { <div class="fld"><label>Porcentaje del total (%)</label><p-inputNumber [(ngModel)]="pagoPct" [min]="1" [max]="100" (ngModelChange)="onPagoPct()" styleClass="w-full" /></div> }
     <div class="fld"><label>Importe (S/)</label><p-inputNumber [(ngModel)]="pagoForm.importe" mode="decimal" [minFractionDigits]="2" (onInput)="pagoModo = 'IMPORTE'" styleClass="w-full" /></div>
     <div class="fld"><label>Medio de pago</label><p-select [options]="payMethods" optionLabel="label" optionValue="value" [(ngModel)]="pagoForm.medio" (ngModelChange)="onPagoMedio()" styleClass="w-full" /></div>
+    <app-caja-aviso [method]="pagoForm.medio" />
+
     <div class="fld"><label>Caja / cuenta destino</label><input pInputText [(ngModel)]="pagoForm.destino" /></div>
     <div class="fld"><label>Fecha y hora</label><input type="datetime-local" [(ngModel)]="pagoForm.fecha" /></div>
     <div class="fld"><label>N° de operación @if (pagoForm.medio !== 'CASH') { <span class="req">*</span> }</label><input pInputText [(ngModel)]="pagoForm.operacion" /></div>

@@ -4,6 +4,7 @@ import { authenticate } from '../../middlewares/auth.middleware';
 import { tenant } from '../../middlewares/tenant.middleware';
 import { requirePermission } from '../../middlewares/rbac.middleware';
 import { reservationsController } from './reservations.controller';
+import { reservationCashController } from './reservation-cash.controller';
 
 export const reservationsRouter = Router();
 
@@ -15,6 +16,13 @@ reservationsRouter.get('/payment-reconciliation/count', requirePermission('opera
 reservationsRouter.post('/payment-reconciliation/:source/:id/verify', requirePermission('operations', 'edit'), asyncHandler(reservationsController.reconciliationVerify));
 reservationsRouter.post('/payment-reconciliation/:source/:id/conciliate', requirePermission('operations', 'edit'), asyncHandler(reservationsController.reconciliationConciliate));
 reservationsRouter.post('/payment-reconciliation/:source/:id/void', requirePermission('operations', 'approve'), asyncHandler(reservationsController.reconciliationVoid));
+// FASE 2 · Bloque A · regularización (vincular / caja cerrada original) y anular/corregir dinero recibido.
+reservationsRouter.get('/payment-reconciliation/:source/:id/regularize-options', requirePermission('operations', 'edit'), asyncHandler(reservationCashController.regularizeOptions));
+reservationsRouter.post('/payment-reconciliation/:source/:id/link', requirePermission('operations', 'edit'), asyncHandler(reservationCashController.linkMovement));
+reservationsRouter.post('/payment-reconciliation/:source/:id/regularize-closed', requirePermission('operations', 'approve'), asyncHandler(reservationCashController.regularizeClosed));
+reservationsRouter.post('/payment-reconciliation/:source/:id/void-registered', requirePermission('operations', 'approve'), asyncHandler(reservationCashController.voidRegistered));
+reservationsRouter.post('/payment-reconciliation/:source/:id/correct', requirePermission('operations', 'approve'), asyncHandler(reservationCashController.correctRegistered));
+reservationsRouter.get('/reservations/cash-context', requirePermission('operations', 'view'), asyncHandler(reservationCashController.cashContext));
 
 // R2-A · devoluciones pendientes (misma bandeja) y resumen financiero de reservas.
 reservationsRouter.post('/payment-reconciliation/refunds/:id/execute', requirePermission('operations', 'edit'), asyncHandler(reservationsController.executeRefund));
@@ -23,6 +31,7 @@ reservationsRouter.get('/reservations/money-summary', requirePermission('operati
 reservationsRouter.get('/reservations', requirePermission('operations', 'view'), asyncHandler(reservationsController.list));
 reservationsRouter.get('/reservations/availability', requirePermission('operations', 'view'), asyncHandler(reservationsController.availability));
 reservationsRouter.get('/reservations/:id', requirePermission('operations', 'view'), asyncHandler(reservationsController.getById));
+reservationsRouter.get('/reservations/:id/history', requirePermission('operations', 'view'), asyncHandler(reservationsController.history));
 reservationsRouter.get('/reservations/:id/documents/:docId', requirePermission('operations', 'view'), asyncHandler(reservationsController.getDocument));
 reservationsRouter.post('/reservations', requirePermission('operations', 'create'), asyncHandler(reservationsController.create));
 reservationsRouter.put('/reservations/:id', requirePermission('operations', 'edit'), asyncHandler(reservationsController.update));

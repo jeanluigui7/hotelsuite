@@ -41,3 +41,24 @@ export async function registrationCashSession(scope: RequestScope, branchId: str
   if (method === 'CASH' && open.openedByUserId !== scope.userId) return null;
   return open;
 }
+
+/**
+ * FASE 2 · Custodia del dinero de un pago VERIFICADO al registrarlo (decisión 1 del usuario):
+ * - REGISTRO: entra ya a la caja abierta (virtual en cualquier caja abierta; efectivo solo si la caja es
+ *   de quien registra). Recibió el dinero quien registra.
+ * - PENDIENTE: efectivo registrado por alguien que NO es el dueño de la caja abierta → no entra todavía;
+ *   el dueño debe confirmar la recepción física desde su sesión (no afecta su efectivo esperado hasta
+ *   entonces). Se declara como receptor al dueño de la caja.
+ * - SIN_CAJA: no hay caja abierta → «verificado sin caja» (se regulariza desde la bandeja).
+ */
+export type CashCustody =
+  | { mode: 'REGISTRO'; session: CashSession; receivedByUserId: string }
+  | { mode: 'PENDIENTE'; session: CashSession; receivedByUserId: string }
+  | { mode: 'SIN_CAJA'; session: null; receivedByUserId: string };
+
+export async function resolveCashCustody(scope: RequestScope, branchId: string, method: string): Promise<CashCustody> {
+  const open = await cashRepository.findOpen(branchId);
+  if (!open) return { mode: 'SIN_CAJA', session: null, receivedByUserId: scope.userId };
+  if (method === 'CASH' && open.openedByUserId !== scope.userId) return { mode: 'PENDIENTE', session: open, receivedByUserId: open.openedByUserId };
+  return { mode: 'REGISTRO', session: open, receivedByUserId: scope.userId };
+}

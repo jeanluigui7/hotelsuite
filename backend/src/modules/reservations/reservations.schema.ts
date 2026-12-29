@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_REFERENCE_REQUIRED, requiresReference } from '../../shared/payments';
+import { TERMS_MAX } from '../reservations-config/reservations-config.service';
 
 /** Medio de pago del catálogo único del PMS (mismo que Caja). */
 const medioSchema = z.enum(SELECTABLE_PAYMENT_METHODS, { errorMap: () => ({ message: 'Medio de pago inválido' }) });
@@ -77,11 +78,25 @@ const condicionesSchema = z.object({
   politicaNombre: z.string().max(160).optional().nullable(),
   politicaVersion: z.string().max(40).optional().nullable(),
   adelantoRequerido: z.coerce.number().min(0).optional().nullable(),
-  plazoPago: z.string().max(160).optional().nullable(),
+  // Legado: texto libre de plazo; se guarda como condiciones de pago si no llega `pago`.
+  plazoPago: z.string().max(TERMS_MAX).optional().nullable(),
   venceTentativaAt: z.coerce.date().optional().nullable(),
-  cancelacion: z.string().max(400).optional().nullable(),
-  noShow: z.string().max(400).optional().nullable(),
+  // FASE 2 · textos de condiciones (vacío/null = los de Políticas al crear; al editar se conservan los congelados).
+  pago: z.string().max(TERMS_MAX).optional().nullable(),
+  cancelacion: z.string().max(TERMS_MAX).optional().nullable(),
+  reprogramacion: z.string().max(TERMS_MAX).optional().nullable(),
+  noShow: z.string().max(TERMS_MAX).optional().nullable(),
+  aceptacionTexto: z.string().max(TERMS_MAX).optional().nullable(),
   aceptacion: z.enum(['PENDIENTE', 'REGISTRADA']).default('PENDIENTE'),
+});
+
+/** FASE 2 · datos anticipados para comprobante (solo informativos: NO disparan emisión electrónica). */
+const comprobanteSchema = z.object({
+  tipo: z.enum(['BOLETA', 'FACTURA', 'DESPUES']).default('DESPUES'),
+  docType: z.string().max(20).optional().nullable(),
+  docNumber: z.string().max(40).optional().nullable(),
+  nombre: z.string().max(200).optional().nullable(),
+  direccion: z.string().max(300).optional().nullable(),
 });
 
 export const createReservationSchema = z.object({
@@ -98,9 +113,13 @@ export const createReservationSchema = z.object({
   pagos: z.array(pagoSchema).default([]),
   pagosProgramados: z.array(programadoSchema).default([]),
   condiciones: condicionesSchema.optional(),
+  comprobante: comprobanteSchema.optional(),
   notaInterna: z.string().max(500).optional().nullable(),
   observacionCliente: z.string().max(500).optional().nullable(),
-  /** R3 · tolerancia de llegada acordada (minutos); null = la de Políticas. */
+  /**
+   * R3 · tolerancia de llegada acordada (minutos); null = la de Políticas (FASE 2: se congela igual
+   * en la reserva con el valor vigente al crearla).
+   */
   toleranciaMin: z.coerce.number().int().min(0).max(720).optional().nullable(),
 });
 

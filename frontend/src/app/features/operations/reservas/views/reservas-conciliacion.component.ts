@@ -12,7 +12,7 @@ import { TextareaModule } from 'primeng/textarea';
 import { MessageService } from 'primeng/api';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { OperationsApiService } from '../../services/operations-api.service';
-import { GESTION_TIPO_LABEL, type ConciliacionBandeja, type ConciliacionItem, type DevolucionPendiente, type MedioDevolucion, type ResumenDineroReservas } from '../reservas.model';
+import { GESTION_TIPO_LABEL, type ConciliacionBandeja, type ConciliacionItem, type DevolucionPendiente, type MedioDevolucion, type RegularizacionOpciones, type ResumenDineroReservas } from '../reservas.model';
 
 /**
  * R1-B4 · Bandeja «Conciliaciones y devoluciones»: pagos de reserva y anticipos POR VERIFICAR o
@@ -34,6 +34,7 @@ import { GESTION_TIPO_LABEL, type ConciliacionBandeja, type ConciliacionItem, ty
         <span class="lbl">Verificados sin caja</span>
         <b>S/ {{ (data()?.resumen?.sinCaja?.total ?? 0) | number: '1.2-2' }}</b>
         <span class="muted small">Efectivo S/ {{ (data()?.resumen?.sinCaja?.efectivo ?? 0) | number: '1.2-2' }} · Virtual S/ {{ (data()?.resumen?.sinCaja?.virtual ?? 0) | number: '1.2-2' }}</span>
+        @if ((data()?.resumen?.porConfirmarCaja?.n ?? 0) > 0) { <span class="muted small">+ {{ data()?.resumen?.porConfirmarCaja?.n }} por confirmar en caja (S/ {{ (data()?.resumen?.porConfirmarCaja?.total ?? 0) | number: '1.2-2' }})</span> }
       </div>
       <div class="cc-card dev">
         <span class="lbl">Devoluciones pendientes</span>
@@ -119,13 +120,18 @@ import { GESTION_TIPO_LABEL, type ConciliacionBandeja, type ConciliacionItem, ty
                     <td class="small">
                       @if (x.registradoPor) { <div>Registró: {{ x.registradoPor }}</div> }
                       @if (x.estado === 'VERIFICADO' && x.verificadoAt) { <div class="muted">Verificó: {{ x.verificadoPor ?? '—' }} · {{ x.verificadoAt | date: 'dd/MM HH:mm' }}</div> }
+                      @if (x.recibidoPor && x.recibidoPor !== x.registradoPor) { <div class="muted">Recibe: {{ x.recibidoPor }}</div> }
+                      @if (x.rechazo) { <div class="warn-line"><i class="pi pi-exclamation-triangle"></i> {{ x.rechazo }}</div> }
                     </td>
                     <td class="acts">
                       @if (x.estado === 'POR_VERIFICAR') {
                         @if (canEdit) { <p-button label="Verificar" icon="pi pi-check" size="small" [loading]="busy() === x.id" [disabled]="!!busy()" (onClick)="verificar(x)" /> }
                         @if (canApprove) { <p-button label="Anular registro" icon="pi pi-ban" size="small" severity="danger" [text]="true" [disabled]="!!busy()" (onClick)="openVoid(x)" /> }
+                      } @else if (x.estadoCaja === 'POR_CONFIRMAR_CAJA') {
+                        <!-- FASE 2 · D1: el dueño de la caja confirma la recepción física desde su sesión (Caja). -->
+                        <span class="chip warnc" title="El responsable de la caja debe confirmar la recepción del efectivo desde Finanzas › Cajas">Por confirmar en Caja {{ x.porConfirmar?.cajaNumero ?? '' }}{{ x.porConfirmar?.responsable ? ' · ' + x.porConfirmar?.responsable : '' }}</span>
                       } @else if (canEdit) {
-                        <p-button label="Conciliar" icon="pi pi-wallet" size="small" severity="success" [loading]="busy() === x.id" [disabled]="!!busy() || !puedeConciliar(x)" [title]="motivoNoConciliar(x)" (onClick)="openConciliar(x)" />
+                        <p-button label="Regularizar" icon="pi pi-wallet" size="small" severity="success" [loading]="busy() === x.id" [disabled]="!!busy()" (onClick)="openConciliar(x)" />
                       }
                     </td>
                   </tr>
@@ -137,23 +143,61 @@ import { GESTION_TIPO_LABEL, type ConciliacionBandeja, type ConciliacionItem, ty
       }
     }
 
-    <!-- Conciliar -->
-    <p-dialog [(visible)]="concDialog" [modal]="true" [style]="{ width: '520px' }" header="Conciliar con Caja">
+    <!-- FASE 2 · D2: regularizar un pago verificado sin caja (vincular / caja abierta / caja cerrada original) -->
+    <p-dialog [(visible)]="concDialog" [modal]="true" [style]="{ width: '640px', maxWidth: '96vw' }" header="Regularizar con Caja">
       @if (concItem; as x) {
-        <p><b>{{ x.codigo }}</b> · {{ x.cliente }} · <b>S/ {{ x.importe | number: '1.2-2' }}</b> ({{ x.medioLabel }})</p>
-        <p class="muted small">Se registrará un ingreso en la Caja {{ data()?.caja?.numero ?? '' }} con la fecha de hoy. El pago conserva su fecha original ({{ x.fecha | date: 'dd/MM/yy HH:mm' }}).</p>
-        @if (x.efectivo) {
-          <div class="cc-check">
-            <p-checkbox [(ngModel)]="confirmoEfectivo" [binary]="true" inputId="ccEf" />
-            <label for="ccEf">Confirmo que recibo <b>S/ {{ x.importe | number: '1.2-2' }} en efectivo físico</b> en mi caja. Sumará al efectivo a entregar.</label>
-          </div>
+        <p><b>{{ x.codigo }}</b> · {{ x.cliente }} · <b>S/ {{ x.importe | number: '1.2-2' }}</b> ({{ x.medioLabel }}) · pagado el {{ x.fecha | date: 'dd/MM/yy HH:mm' }}</p>
+        @if (!opts()) {
+          <p class="muted small"><i class="pi pi-spin pi-spinner"></i> Cargando opciones…</p>
         } @else {
-          <p class="muted small"><i class="pi pi-info-circle"></i> Pago virtual: no cambia el efectivo a entregar. Entra al cuadre virtual como ya verificado.</p>
+          @let o = opts()!;
+          <div class="cc-modes">
+            <label class="cc-mode" [class.on]="concMode === 'VINCULO'"><input type="radio" name="ccMode" value="VINCULO" [(ngModel)]="concMode" [disabled]="!o.candidatos.length" />
+              <span><b>Vincular a un movimiento existente</b><em>{{ o.candidatos.length ? o.candidatos.length + ' movimiento(s) compatible(s) en caja' : 'No hay movimientos compatibles (mismo importe y medio).' }}</em></span></label>
+            <label class="cc-mode" [class.on]="concMode === 'ABIERTA'"><input type="radio" name="ccMode" value="ABIERTA" [(ngModel)]="concMode" [disabled]="!o.cajaAbierta" />
+              <span><b>Registrar en la caja abierta</b><em>{{ o.cajaAbierta ? 'Caja ' + (o.cajaAbierta.numero ?? '') + (o.cajaAbierta.propia ? ' (tuya)' : ' de ' + (o.cajaAbierta.responsable ?? 'otro usuario')) + ' · con la fecha de hoy' : 'No hay caja abierta.' }}</em></span></label>
+            <label class="cc-mode" [class.on]="concMode === 'CERRADA'"><input type="radio" name="ccMode" value="CERRADA" [(ngModel)]="concMode" [disabled]="!o.puedeAprobar || !o.cajasCerradas.length" />
+              <span><b>Regularizar en la caja cerrada original</b><em>{{ o.puedeAprobar ? 'Requiere autorización y motivo; el arqueo original se conserva.' : 'Requiere permiso de aprobación.' }}</em></span></label>
+          </div>
+
+          @if (concMode === 'VINCULO') {
+            <div class="cc-cands">
+              @for (c of o.candidatos; track c.id) {
+                <label class="cc-cand" [class.on]="concMovId === c.id"><input type="radio" name="ccCand" [value]="c.id" [(ngModel)]="concMovId" />
+                  <span>{{ c.fecha | date: 'dd/MM/yy HH:mm' }} · Caja {{ c.cajaNumero ?? '—' }}{{ c.cajaEstado && c.cajaEstado !== 'OPEN' ? ' (cerrada)' : '' }}</span>
+                  <span class="grow">{{ c.concepto }}@if (c.operacion) { <span class="muted"> · op. {{ c.operacion }}</span> }@if (c.registradoPor) { <span class="muted"> · {{ c.registradoPor }}</span> }</span>
+                  <b>S/ {{ c.importe | number: '1.2-2' }}</b></label>
+              }
+            </div>
+            <p class="muted small"><i class="pi pi-info-circle"></i> No se crea un movimiento nuevo: el pago queda enlazado al ingreso que ya está en caja (sin doble conteo).</p>
+          }
+          @if (concMode === 'ABIERTA' && o.cajaAbierta; as ca) {
+            @if (x.efectivo && !ca.propia) {
+              <p class="warn-line small"><i class="pi pi-exclamation-triangle"></i> La caja abierta es de <b>{{ ca.responsable ?? 'otro usuario' }}</b>: el efectivo quedará <b>por confirmar</b> hasta que confirme la recepción física desde su caja. Mientras tanto no suma al efectivo esperado.</p>
+            } @else if (x.efectivo) {
+              <div class="cc-check">
+                <p-checkbox [(ngModel)]="confirmoEfectivo" [binary]="true" inputId="ccEf" />
+                <label for="ccEf">Confirmo que recibo <b>S/ {{ x.importe | number: '1.2-2' }} en efectivo físico</b> en mi caja. Sumará al efectivo a entregar.</label>
+              </div>
+            } @else {
+              <p class="muted small"><i class="pi pi-info-circle"></i> Pago virtual: no cambia el efectivo a entregar. Entra al cuadre virtual como ya verificado.</p>
+            }
+          }
+          @if (concMode === 'CERRADA') {
+            <div class="cc-fld"><label for="ccCaja">Caja original</label>
+              <p-select inputId="ccCaja" [options]="cajasCerradasOpts()" optionLabel="label" optionValue="value" [(ngModel)]="concCajaId" styleClass="w-full" />
+            </div>
+            <p class="muted small"><i class="pi pi-info-circle"></i> El movimiento se registra dentro del horario de esa caja, la caja queda marcada como AJUSTADA con la intervención y el motivo; el conteo físico (arqueo) original no se modifica.</p>
+          }
+          @if (concMode === 'VINCULO' || concMode === 'CERRADA') {
+            <label class="small" for="ccRegMot">Motivo (obligatorio)</label>
+            <textarea pTextarea id="ccRegMot" [(ngModel)]="concMotivo" rows="2" class="w-full" maxlength="300"></textarea>
+          }
         }
       }
       <ng-template pTemplate="footer">
         <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="concDialog = false" />
-        <p-button label="Conciliar" icon="pi pi-check" [loading]="!!busy()" [disabled]="!!concItem?.efectivo && !confirmoEfectivo" (onClick)="conciliar()" />
+        <p-button label="Regularizar" icon="pi pi-check" [loading]="!!busy()" [disabled]="!concValida()" (onClick)="conciliar()" />
       </ng-template>
     </p-dialog>
 
@@ -225,6 +269,16 @@ import { GESTION_TIPO_LABEL, type ConciliacionBandeja, type ConciliacionItem, ty
       .chip { font-size: 0.65rem; padding: 0.05rem 0.35rem; border-radius: 4px; border: 1px solid currentColor; opacity: 0.8; margin-left: 0.25rem; }
       .cc-check { display: flex; gap: 0.5rem; align-items: flex-start; margin-top: 0.5rem; }
       .w-full { width: 100%; }
+      .chip.warnc { color: #b45309; opacity: 1; white-space: normal; display: inline-block; max-width: 16rem; text-align: left; }
+      .cc-modes { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.5rem 0 0.75rem; }
+      .cc-mode { display: flex; gap: 0.55rem; align-items: flex-start; padding: 0.5rem 0.65rem; border: 1px solid var(--p-content-border-color, #334155); border-radius: 8px; cursor: pointer; }
+      .cc-mode.on { border-color: #22c55e; }
+      .cc-mode span { display: flex; flex-direction: column; gap: 0.1rem; }
+      .cc-mode em { font-style: normal; font-size: 0.78rem; color: var(--p-text-muted-color, #94a3b8); }
+      .cc-cands { display: flex; flex-direction: column; gap: 0.3rem; max-height: 14rem; overflow-y: auto; margin-bottom: 0.4rem; }
+      .cc-cand { display: flex; gap: 0.5rem; align-items: center; font-size: 0.82rem; padding: 0.35rem 0.5rem; border: 1px solid var(--p-content-border-color, #334155); border-radius: 6px; cursor: pointer; }
+      .cc-cand.on { border-color: #22c55e; }
+      .cc-cand .grow { flex: 1; }
     `,
   ],
   styleUrls: ['../reservas.styles.scss'],
@@ -246,12 +300,23 @@ export class ReservasConciliacionComponent implements OnInit {
   readonly items = computed(() => this.data()?.items ?? []);
   readonly grupos = computed(() => [
     { key: 'pv', title: 'Por verificar', rows: this.items().filter((x) => x.estado === 'POR_VERIFICAR') },
-    { key: 'sc', title: 'Verificados sin caja', rows: this.items().filter((x) => x.estado === 'VERIFICADO') },
+    { key: 'pc', title: 'Efectivo por confirmar en caja', rows: this.items().filter((x) => x.estado === 'VERIFICADO' && x.estadoCaja === 'POR_CONFIRMAR_CAJA') },
+    { key: 'sc', title: 'Verificados sin caja', rows: this.items().filter((x) => x.estado === 'VERIFICADO' && x.estadoCaja !== 'POR_CONFIRMAR_CAJA') },
   ]);
 
   concDialog = false;
   concItem: ConciliacionItem | null = null;
   confirmoEfectivo = false;
+  // FASE 2 · D2: opciones de regularización del pago seleccionado.
+  readonly opts = signal<RegularizacionOpciones | null>(null);
+  concMode: 'VINCULO' | 'ABIERTA' | 'CERRADA' = 'ABIERTA';
+  concMovId: string | null = null;
+  concCajaId: string | null = null;
+  concMotivo = '';
+  readonly cajasCerradasOpts = computed(() => (this.opts()?.cajasCerradas ?? []).map((c) => ({
+    value: c.id,
+    label: `Caja ${c.numero ?? '—'} · ${new Date(c.abiertaAt).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })}${c.cerradaAt ? ' → ' + new Date(c.cerradaAt).toLocaleString('es-PE', { timeStyle: 'short' }) : ''}${c.responsable ? ' · ' + c.responsable : ''}${c.sugerida ? ' (sugerida)' : ''}`,
+  })));
   voidDialog = false;
   voidItem: ConciliacionItem | null = null;
   voidMotivo = '';
@@ -317,18 +382,6 @@ export class ReservasConciliacionComponent implements OnInit {
     return `${Math.floor(h / 24)} días`;
   }
 
-  puedeConciliar(x: ConciliacionItem): boolean {
-    const c = this.data()?.caja;
-    if (!c?.abierta) return false;
-    return !x.efectivo || c.propia;
-  }
-  motivoNoConciliar(x: ConciliacionItem): string {
-    const c = this.data()?.caja;
-    if (!c?.abierta) return 'No hay caja abierta.';
-    if (x.efectivo && !c.propia) return `El efectivo se concilia en la caja de quien recibe el dinero físico (${c.responsable ?? 'otro usuario'}).`;
-    return '';
-  }
-
   private done(summary: string, detail: string): void {
     this.busy.set(null);
     this.messages.add({ severity: 'success', summary, detail });
@@ -352,16 +405,61 @@ export class ReservasConciliacionComponent implements OnInit {
   openConciliar(x: ConciliacionItem): void {
     this.concItem = x;
     this.confirmoEfectivo = false;
+    this.concMovId = null;
+    this.concCajaId = null;
+    this.concMotivo = '';
+    this.opts.set(null);
+    this.concMode = 'ABIERTA';
     this.concDialog = true;
+    this.ops.reconciliationOptions(x.source, x.id).subscribe({
+      next: (res) => {
+        const o = res.data ?? null;
+        this.opts.set(o);
+        if (!o) return;
+        // Preferencia: vincular si hay un ingreso compatible; si no, la caja abierta; si no, la cerrada original.
+        this.concMode = o.candidatos.length ? 'VINCULO' : o.cajaAbierta ? 'ABIERTA' : o.puedeAprobar && o.cajasCerradas.length ? 'CERRADA' : 'ABIERTA';
+        if (o.candidatos.length === 1) this.concMovId = o.candidatos[0].id;
+        this.concCajaId = o.cajasCerradas.find((c) => c.sugerida)?.id ?? o.cajasCerradas[0]?.id ?? null;
+      },
+      error: (e: HttpErrorResponse) => { this.concDialog = false; this.fail(e); },
+    });
+  }
+  concValida(): boolean {
+    const x = this.concItem;
+    const o = this.opts();
+    if (!x || !o || this.busy()) return false;
+    const motivoOk = this.concMotivo.trim().length >= 5;
+    if (this.concMode === 'VINCULO') return !!this.concMovId && motivoOk;
+    if (this.concMode === 'CERRADA') return o.puedeAprobar && !!this.concCajaId && motivoOk;
+    if (!o.cajaAbierta) return false;
+    return !x.efectivo || !o.cajaAbierta.propia || this.confirmoEfectivo;
   }
   conciliar(): void {
     const x = this.concItem;
-    if (!x) return;
+    if (!x || !this.concValida()) return;
     this.busy.set(x.id);
-    this.ops.reconciliationConciliate(x.source, x.id, this.confirmoEfectivo).subscribe({
-      next: () => { this.concDialog = false; this.done('Pago conciliado', `${x.codigo}: S/ ${x.importe.toFixed(2)} ingresó a la caja.`); },
-      error: (e: HttpErrorResponse) => { this.concDialog = false; this.fail(e); },
-    });
+    const motivo = this.concMotivo.trim();
+    const err = (e: HttpErrorResponse) => { this.concDialog = false; this.fail(e); };
+    if (this.concMode === 'VINCULO') {
+      this.ops.reconciliationLink(x.source, x.id, this.concMovId!, motivo).subscribe({
+        next: () => { this.concDialog = false; this.done('Pago vinculado', `${x.codigo}: S/ ${x.importe.toFixed(2)} quedó enlazado al movimiento existente de caja.`); },
+        error: err,
+      });
+    } else if (this.concMode === 'CERRADA') {
+      this.ops.reconciliationRegularizeClosed(x.source, x.id, this.concCajaId!, motivo).subscribe({
+        next: (r) => { this.concDialog = false; this.done('Pago regularizado', `${x.codigo}: registrado en la Caja ${r.data?.cajaNumero ?? ''} (cerrada) con autorización y motivo.`); },
+        error: err,
+      });
+    } else {
+      this.ops.reconciliationConciliateOpen(x.source, x.id, this.confirmoEfectivo).subscribe({
+        next: (r) => {
+          this.concDialog = false;
+          if (r.data?.porConfirmar) this.done('Pendiente de confirmación', `${x.codigo}: S/ ${x.importe.toFixed(2)} quedó por confirmar en la Caja ${r.data.cajaNumero ?? ''} (${r.data.responsable ?? 'responsable'}).`);
+          else this.done('Pago conciliado', `${x.codigo}: S/ ${x.importe.toFixed(2)} ingresó a la caja.`);
+        },
+        error: err,
+      });
+    }
   }
 
   openVoid(x: ConciliacionItem): void {

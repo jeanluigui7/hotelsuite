@@ -3,6 +3,7 @@ import { requireActiveBranch } from '../../shared/scope';
 import { prisma } from '../../config/prisma';
 import { shiftLogsService } from '../shift-logs/shift-logs.service';
 import { cashService } from '../cash/cash.service';
+import { RESERVATION_CASH_CATEGORIES, reservationCashRepository } from '../reservations/reservation-cash.repository';
 
 const DAYS_ES = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
 const SHIFT_ES: Record<string, string> = { MANANA: 'MAÑANA', TARDE: 'TARDE', NOCHE: 'NOCHE' };
@@ -32,9 +33,9 @@ async function recepcionWindow(branchId: string, at: Date): Promise<{ shift: str
 }
 
 type MovGroup = { type: string; method: string | null; _sum: { amount: unknown } };
-/** Suma de movimientos de caja de un tipo (todos los medios). */
-function sumType(rows: MovGroup[], type: string): number {
-  return rows.filter((m) => m.type === type).reduce((a, m) => a + toNum(m._sum.amount), 0);
+/** FASE 2 · ingresos que entran al cajón: solo efectivo (null = efectivo legado); los virtuales no. */
+function cashIn(rows: MovGroup[]): number {
+  return rows.filter((m) => m.type === 'IN' && (m.method === 'CASH' || m.method == null)).reduce((a, m) => a + toNum(m._sum.amount), 0);
 }
 /** R2-A · egresos que salen del cajón: solo efectivo (null = efectivo legado). */
 function cashOut(rows: MovGroup[]): number {
@@ -138,27 +139,43 @@ export const dashboardService = {
     });
     if (!session) return { open: false as const };
 
-    const [payments, salesCount, movements] = await Promise.all([
+    const [payments, salesCount, movementRows] = await Promise.all([
       prisma.payment.groupBy({
         by: ['method'],
-        where: { cashSessionId: session.id },
+        // FASE 2 · same rule as the cash detail: cancelled sales no longer contribute money.
+        where: { cashSessionId: session.id, sale: { status: { not: 'CANCELLED' } } },
         _sum: { amount: true },
         _count: { _all: true },
       }),
       prisma.sale.count({ where: { cashSessionId: session.id, status: { not: 'CANCELLED' } } }),
-      prisma.cashMovement.groupBy({
-        by: ['type', 'method'],
-        where: { cashSessionId: session.id },
-        _sum: { amount: true },
+      prisma.cashMovement.findMany({
+        where: { cashSessionId: session.id, voided: false },
+        select: { id: true, type: true, method: true, category: true, amount: true },
       }),
     ]);
 
     const paymentsByMethod: Record<string, number> = { CASH: 0, CARD: 0, TRANSFER: 0, YAPE: 0, PLIN: 0, OTHER: 0, WALLET: 0 };
     for (const p of payments) paymentsByMethod[p.method] = toNum(p._sum.amount);
+    // FASE 2 · same classification as the cash detail (methodBar): reservation/advance money (and its
+    // refunds) counts in its payment method, net; virtual manual IN adds to its method; only the remaining
+    // CASH movements are «manual» drawer IN/OUT. Expected cash is unchanged (each cash amount counts once).
+    const linked = await reservationCashRepository.linkedMovementIds(movementRows.map((m) => m.id));
+    let movIn = 0;
+    let movOut = 0;
+    for (const m of movementRows) {
+      const method = m.method ?? 'CASH';
+      const amount = toNum(m.amount);
+      if (linked.has(m.id) || RESERVATION_CASH_CATEGORIES.includes(m.category ?? '')) {
+        paymentsByMethod[method] = (paymentsByMethod[method] ?? 0) + (m.type === 'IN' ? amount : -amount);
+      } else if (m.type === 'IN') {
+        if (method === 'CASH') movIn += amount;
+        else paymentsByMethod[method] = (paymentsByMethod[method] ?? 0) + amount;
+      } else if (method === 'CASH') {
+        movOut += amount;
+      }
+    }
+    for (const k of Object.keys(paymentsByMethod)) paymentsByMethod[k] = round(paymentsByMethod[k]);
     const totalIncome = Object.values(paymentsByMethod).reduce((a, b) => a + b, 0);
-    const movIn = sumType(movements, 'IN');
-    // R2-A · solo los egresos en efectivo salen del cajón (un egreso virtual no resta del efectivo).
-    const movOut = cashOut(movements);
     const expectedCash = round(toNum(session.openingAmount) + paymentsByMethod.CASH + movIn - movOut);
 
     return {
@@ -260,15 +277,15 @@ export const dashboardService = {
       prisma.sale.count({ where: { cashSessionId: session.id, status: { not: 'CANCELLED' } } }),
       prisma.cashMovement.count({ where: { cashSessionId: session.id } }),
       prisma.payment.aggregate({
-        where: { cashSessionId: session.id, method: 'CASH' },
+        where: { cashSessionId: session.id, method: 'CASH', sale: { status: { not: 'CANCELLED' } } },
         _sum: { amount: true },
       }),
-      prisma.cashMovement.groupBy({ by: ['type', 'method'], where: { cashSessionId: session.id }, _sum: { amount: true } }),
+      prisma.cashMovement.groupBy({ by: ['type', 'method'], where: { cashSessionId: session.id, voided: false }, _sum: { amount: true } }),
     ]);
 
-    const cashIn = toNum(cashPayments._sum.amount);
-    const movIn = sumType(movements, 'IN');
-    // R2-A · solo los egresos en efectivo salen del cajón (un egreso virtual no resta del efectivo).
+    const cashPaid = toNum(cashPayments._sum.amount);
+    // FASE 2 · only CASH movements touch the drawer (virtual IN/OUT do not); voided excluded.
+    const movIn = cashIn(movements);
     const movOut = cashOut(movements);
     const openedBy = await prisma.user.findUnique({
       where: { id: session.openedByUserId },
@@ -285,7 +302,7 @@ export const dashboardService = {
       },
       salesCount,
       movementsCount,
-      expectedAmount: round(toNum(session.openingAmount) + cashIn + movIn - movOut),
+      expectedAmount: round(toNum(session.openingAmount) + cashPaid + movIn - movOut),
     };
   },
 };

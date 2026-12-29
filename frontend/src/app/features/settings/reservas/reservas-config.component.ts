@@ -19,7 +19,7 @@ import type { ReservasConfigData } from '../../operations/reservas/reservas.mode
 import { PAYMENT_METHOD_OPTIONS } from '../../../shared/payment-methods';
 
 type Section =
-  | 'adelantos' | 'tentativas' | 'tolerancia' | 'ingreso' | 'variasNoches' | 'reparto' | 'conflictos' | 'verificacion' | 'cancelacion' | 'devoluciones' | 'contacto' | 'notificaciones' | 'permisos'
+  | 'adelantos' | 'tentativas' | 'tolerancia' | 'textos' | 'ingreso' | 'variasNoches' | 'reparto' | 'conflictos' | 'verificacion' | 'cancelacion' | 'devoluciones' | 'contacto' | 'notificaciones' | 'permisos'
   | 'horarios' | 'promociones' | 'politicas' | 'documentos';
 
 interface Promo {
@@ -54,7 +54,7 @@ function defaultConfig(): ReservasConfig {
     horarios: { checkinHora: '14:00', checkoutHora: '12:00', preparacionMin: 60, margenMin: 0, avisoProximaHoras: 12, proteccionMin: 120 },
     adelantos: { minimoPct: 35, optimoPct: 50, permitirPersonalizado: true, permitirPagoTotal: true, notaInterna: 'Solicitar preferentemente un adelanto del 50%. Se permite confirmar la reserva con un adelanto mínimo del 35%.' },
     tentativas: { bloqueaDisponibilidad: false, mostrarTiempoTranscurrido: true, requiereMotivoAlQuitar: true, vigenciaHoras: 0, recordarHoras: 0, autoVencer: false },
-    tolerancia: { porDefectoMin: 0, acordarPorReserva: true },
+    tolerancia: { porDefectoMin: 15, acordarPorReserva: true },
     ingreso: { exigirPagoTotalHoras: true, exigirPagoTotalPersonalizada: true, exigirPagoTotalUnaNoche: true },
     variasNoches: { permitirSaldo: true, nochesMinimas: 2, minimoPagadoPct: 35 },
     repartoAbono: { permitirPersonalizado: true },
@@ -62,6 +62,7 @@ function defaultConfig(): ReservasConfig {
     conflictos: { tentativaReasignar: true, tentativaSinNumero: true, tentativaCancelar: true, abonoReasignar: true, avisarWhatsapp: true },
     pagos: { adelantoPct: 35, plazoPagoHoras: 48, permitirParcial: true, mediosPermitidos: PAYMENT_METHOD_OPTIONS.map((m) => m.value) },
     cancelacion: { textoCancelacion: '', penalidadPct: 0, ventanaSinPenalidadHoras: 0, noShowPenalidadPct: 0, textoNoShow: '', requiereMotivo: true },
+    condiciones: { textoPago: '', textoReprogramacion: '', textoAceptacion: '' },
     devoluciones: { permitirTotal: true, permitirParcial: true, permitirSinDevolucion: true, permitirReprogramacion: true, reprogramacionRequiereAceptacion: true },
     contacto: { whatsappTentativa: true, whatsappAbonoInsuficiente: true, whatsappPagoParcial: true, whatsappPagoTotal: false },
     notificaciones: { confirmacion: true, cancelacion: true, recordatorio: true, retraso: true, pagoPendiente: true, reprogramacion: true, recordatorioHorasAntes: 24, pagoPendienteHorasAntes: 48, retrasoAvisoMin: 30 },
@@ -111,6 +112,7 @@ export class ReservasConfigComponent implements OnInit {
     { key: 'reparto', label: 'Reparto del abono', icon: 'pi pi-sitemap', group: 'POL' },
     { key: 'conflictos', label: 'Alquiler sobre una reserva', icon: 'pi pi-exclamation-triangle', group: 'POL' },
     { key: 'verificacion', label: 'Pagos por verificar', icon: 'pi pi-check-square', group: 'POL' },
+    { key: 'textos', label: 'Textos de condiciones', icon: 'pi pi-align-left', group: 'POL' },
     { key: 'cancelacion', label: 'Cancelaciones y No show', icon: 'pi pi-times-circle', group: 'POL' },
     { key: 'devoluciones', label: 'Devoluciones y reprogramaciones', icon: 'pi pi-replay', group: 'POL' },
     { key: 'contacto', label: 'Requisitos de contacto', icon: 'pi pi-whatsapp', group: 'POL' },
@@ -125,6 +127,8 @@ export class ReservasConfigComponent implements OnInit {
   readonly genSections = this.sections.filter((x) => x.group === 'GEN');
 
   readonly medioOpts = PAYMENT_METHOD_OPTIONS;
+  /** FASE 2 · límite de los textos de condiciones (mismo que el servidor). */
+  readonly termsMax = 2000;
   /** Ejemplo para mostrar los importes de los porcentajes configurados. */
   ejemploTotal = 200;
   ejemplo(p: number): number { return Math.round(this.ejemploTotal * p) / 100; }
@@ -198,6 +202,12 @@ export class ReservasConfigComponent implements OnInit {
     if (this.cfg.adelantos.optimoPct < this.cfg.adelantos.minimoPct) {
       this.messages.add({ severity: 'warn', summary: 'Adelantos', detail: 'El adelanto óptimo no puede ser menor que el mínimo.' });
       this.section.set('adelantos');
+      return;
+    }
+    const textos = [this.cfg.condiciones.textoPago, this.cfg.cancelacion.textoCancelacion, this.cfg.condiciones.textoReprogramacion, this.cfg.cancelacion.textoNoShow, this.cfg.condiciones.textoAceptacion];
+    if (textos.some((t) => (t ?? '').length > this.termsMax)) {
+      this.messages.add({ severity: 'warn', summary: 'Textos de condiciones', detail: `Cada texto admite hasta ${this.termsMax} caracteres.` });
+      this.section.set('textos');
       return;
     }
     this.saving.set(true);

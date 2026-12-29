@@ -80,6 +80,8 @@ export interface CashMovementRow {
   category: string;
   createdAt: string;
   user: string | null;
+  /** Anulado (se conserva para auditoría, fuera de los totales). */
+  voided?: boolean;
 }
 
 export interface CashCurrent {
@@ -93,7 +95,7 @@ export interface CashDetailMovement {
   id: string;
   saleId: string | null;
   time: string;
-  type: 'HOSPEDAJE' | 'RENOVACION' | 'PRODUCTO' | 'SERVICIO' | 'INGRESO' | 'EGRESO' | 'DEUDA';
+  type: 'HOSPEDAJE' | 'RENOVACION' | 'PRODUCTO' | 'SERVICIO' | 'INGRESO' | 'EGRESO' | 'DEUDA' | 'RESERVA';
   /** Nivel 1 (CONCEPTO): HOSPEDAJE | PRODUCTOS | SERVICIOS | AJUSTES | PENALIDADES. */
   concepto?: string;
   /** Nivel 2 (TIPO): CHECK-IN, RENOVACIÓN, VENTA DIRECTA, FRIGOBAR, INGRESO, ENTREGA DE VUELTO, … */
@@ -110,6 +112,13 @@ export interface CashDetailMovement {
   unregistered?: boolean;
   room?: string | null;
   stayId?: string | null;
+  /** FASE 2 · movimientos de reservas/anticipos/devoluciones (type RESERVA): se gestionan desde la reserva. */
+  reservationId?: string | null;
+  reservationCode?: string | null;
+  moneySource?: string | null;
+  moneyId?: string | null;
+  direction?: 'IN' | 'OUT';
+  responsable?: string | null;
 }
 
 export interface RegularizacionesResumen {
@@ -155,7 +164,9 @@ export interface CashDetail {
     efectivo: number;
     ajustes: number;
   };
-  methodBar: { byMethod: Record<string, number>; ingresos: number; egresos: number; anulaciones: number; total: number };
+  methodBar: { byMethod: Record<string, number>; ingresos: number; egresos: number; egresosVirtuales?: number; anulaciones: number; anulacionesMovimientos?: number; total: number };
+  /** FASE 2 · recaudación anticipada de reservas/anticipos (− devoluciones) por método; ya incluida en byMethod/total, fuera de ventas de hospedaje. */
+  reservas?: { total: number; ingresos: number; devoluciones: number; count: number; byMethod: Record<string, number> };
   movements: CashDetailMovement[];
   /** Detalle de pagos virtuales para el ticket físico (MEDIO/HORA/MONTO/CLI/CONC/COD + pago mixto). */
   virtualPayments?: CashVirtualPayment[];
@@ -199,6 +210,25 @@ export interface MovementDetail {
   voidReason?: string | null;
   voidedBy?: string | null;
   voidedAt?: string | null;
+  /** FASE 2 · origen del movimiento en reservas (si aplica). */
+  reservation?: {
+    source: 'RESERVA' | 'ANTICIPO' | 'DEVOLUCION'; id: string; reservationId: string | null; code: string; client: string;
+    kind: string; kindLabel: string; amount: number; method: string | null; verification: string | null;
+    receivedBy: string | null; registeredBy: string | null; linkMode: string | null; linkModeLabel: string | null;
+    regularizationReason: string | null; paidAt: string;
+  } | null;
+}
+
+/** FASE 2 · cobros en efectivo de reservas/anticipos registrados por otro usuario, a confirmar por el dueño de la caja. */
+export interface PendingReceiptItem {
+  source: 'RESERVA' | 'ANTICIPO'; id: string; parentId: string; codigo: string; cliente: string; importe: number;
+  medio: string; medioLabel: string; operacion: string | null; observacion: string | null; registradoPor: string | null; fecha: string;
+}
+export interface PendingReceipts {
+  session: { id: string; number: number | null; ownerName: string | null } | null;
+  canConfirm: boolean;
+  items: PendingReceiptItem[];
+  total: number;
 }
 
 export interface MovementHistoryEntry {
@@ -237,6 +267,8 @@ export interface CloseResult {
   session: CashSession;
   summary: CashSummary;
   difference: number;
+  /** FASE 2 · cobros en efectivo de reservas que quedaron sin confirmar (pasan a la bandeja). */
+  pendingReceipts?: number;
 }
 
 export interface SaleItemInput {

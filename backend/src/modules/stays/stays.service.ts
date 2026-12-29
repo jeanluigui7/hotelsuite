@@ -16,6 +16,7 @@ import { wifiService } from '../wifi/wifi.service';
 import { changeCreditsService } from '../change-credits/change-credits.service';
 import { cashRepository } from '../cash/cash.repository';
 import { reservationsRepository } from '../reservations/reservations.repository';
+import { refreshReservationStayMoney } from '../reservations/reservation-money';
 import { salesService } from '../sales/sales.service';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { frigobarReviewService } from '../frigobar-review/frigobar-review.service';
@@ -210,9 +211,12 @@ async function computePending(stayId: string, balanceDue: Prisma.Decimal | numbe
 export const staysService = {
   async checkIn(scope: RequestScope, dto: CheckInDto) {
     const branchId = requireActiveBranch(scope);
-    // Operación con dinero: requiere caja abierta (sin caja solo se verifica/visualiza).
+    // Operación con dinero: requiere caja abierta (sin caja solo se verifica/visualiza). FASE 2 · la llegada
+    // de una reserva totalmente pagada SIN ningún cobro adicional puede confirmarse sin caja (se valida más
+    // abajo, cuando ya se conoce el abono acreditado y los cobros de esta operación).
     const cashOpen = await cashRepository.findOpen(branchId);
-    if (!cashOpen) throw new ConflictError('Debes abrir caja para hacer check-in. Sin caja abierta solo puedes verificar y visualizar.');
+    const NO_CASH_MSG = 'Debes abrir caja para hacer check-in. Sin caja abierta solo puedes verificar y visualizar.';
+    if (!cashOpen && !dto.reservationId) throw new ConflictError(NO_CASH_MSG);
 
     const room = await prisma.room.findUnique({ where: { id: dto.roomId } });
     if (!room || room.branchId !== branchId) throw new NotFoundError('Habitación no encontrada');
@@ -393,6 +397,15 @@ export const staysService = {
     if (dto.sale && payTotal > round2(priceAgreed - (creditPlan?.credit ?? 0) + extrasTotal) + 0.009) {
       throw new ValidationError('El pago excede el total a cobrar en el check-in.');
     }
+    if (!cashOpen) {
+      // FASE 2 · sin caja abierta solo se confirma la llegada si NO hay ningún cobro: tarifa cubierta por el
+      // abono, sin extras, sin pagos y sin venta que registrar (la venta del saldo nace en la caja abierta).
+      const plannedCredit = creditPlan ? round2(Math.min(creditPlan.credit, priceAgreed)) : 0;
+      const tarifaPendiente = round2(priceAgreed - plannedCredit);
+      const willCreateSale = !!dto.sale && (tarifaPendiente > 0.009 || plannedCredit <= 0 || dto.sale.items.length > 0 || dto.sale.payments.length > 0);
+      const chargesMoney = tarifaPendiente > 0.009 || extrasTotal > 0.009 || payTotal > 0.009 || willCreateSale;
+      if (chargesMoney) throw new ConflictError(`${NO_CASH_MSG} (Solo se puede confirmar sin caja la llegada de una reserva totalmente pagada y sin cobros adicionales.)`);
+    }
 
     // Beneficios incluidos en la tarifa: se CONGELAN como StayBenefit (editar la tarifa luego no los
     // altera). La cantidad se resuelve por asignación (× personas) y frecuencia (× noches contratadas).
@@ -526,6 +539,8 @@ export const staysService = {
         }
       }
     }
+    // FASE 2 · «cobrado en estadía»: el saldo de la reserva cobrado en este check-in reduce su saldo/estado.
+    if (dto.reservationId) await refreshReservationStayMoney(dto.reservationId);
     // WhatsApp: bienvenida al huésped + nuevo alquiler (se arman ~60 s después, con pago/vuelto/WiFi).
     waEvents.checkIn({ branchId: created.branchId, stayId: created.id, userId: scope.userId });
     return { ...serialize(created), reservationCreditApplied, saleId, saleError };
@@ -708,6 +723,8 @@ export const staysService = {
       detail: `Check-in anulado · ${guestName || 'Huésped'} · Habitación → ${dto.roomOutcome === 'DISPONIBLE' ? 'Disponible' : 'Limpieza en espera'}${penaltyAmt > 0 ? ` · Penalidad S/ ${penaltyAmt.toFixed(2)}` : ''}${refundable > 0 ? ` · Devolución pendiente S/ ${refundable.toFixed(2)}` : ''}${dto.reason?.trim() ? ` · Motivo: ${dto.reason.trim()}` : ''}`,
       meta: { stayId: id, outcome: dto.roomOutcome, penalty: penaltyAmt, refundable, paid: totalPaid, reason: dto.reason?.trim() || null },
     });
+    // FASE 2 · anular el check-in cambia lo cobrado en estadía de la reserva (si la hay).
+    await refreshReservationStayMoney(stay.reservationId ?? null);
     return serialize((await staysRepository.findById(id)) as StayWithRelations);
   },
 
@@ -1177,6 +1194,8 @@ export const staysService = {
       detail: `${payGuest || 'Huésped'} · S/ ${amount.toFixed(2)} cobrados · ${methodsLabel}`,
       meta: { amount, method: entries[0].method, methods: methodsLabel, reference: entries.find((e) => e.reference)?.reference ?? null, payments: entries, stayId: id },
     });
+    // FASE 2 · si la estancia es de una reserva, el cobro del hospedaje actualiza su saldo («cobrado en estadía»).
+    await refreshReservationStayMoney(stay.reservationId ?? null);
     return serialize(updated as StayWithRelations);
   },
 
@@ -1654,12 +1673,17 @@ export const staysService = {
     const sales = stayIds.length
       ? await prisma.sale.findMany({ where: { stayId: { in: stayIds }, status: { not: 'CANCELLED' } }, include: { payments: true } })
       : [];
-    const pay = new Map<string, { charged: number; paid: number; methods: Set<string> }>();
+    const pay = new Map<string, { charged: number; paid: number; prepaid: number; methods: Set<string> }>();
     for (const sale of sales) {
       if (!sale.stayId) continue;
-      const e = pay.get(sale.stayId) ?? { charged: 0, paid: 0, methods: new Set<string>() };
+      const e = pay.get(sale.stayId) ?? { charged: 0, paid: 0, prepaid: 0, methods: new Set<string>() };
       e.charged = round2(e.charged + Number(sale.total));
-      for (const p of sale.payments) { e.paid = round2(e.paid + Number(p.amount)); e.methods.add(p.method); }
+      // FASE 2 · el prepago de la reserva (método RESERVA, fuera de caja) no es un medio de pago real del
+      // huésped: se muestra aparte (prepaid) y no convierte el método en «MIXTO».
+      for (const p of sale.payments) {
+        if (p.method === 'RESERVA') { e.prepaid = round2(e.prepaid + Number(p.amount)); continue; }
+        e.paid = round2(e.paid + Number(p.amount)); e.methods.add(p.method);
+      }
       pay.set(sale.stayId, e);
     }
 
@@ -1682,10 +1706,10 @@ export const staysService = {
     const now = new Date();
     const items = stays.map((s) => {
       const tipo = s.renewalCount > 0 ? 'RENOVACION' : s.rate?.pernocta || s.durationMinutes >= 1440 ? 'PERNOCTA' : 'ESTADIA_CORTA';
-      const p = pay.get(s.id) ?? { charged: Number(s.priceAgreed), paid: 0, methods: new Set<string>() };
+      const p = pay.get(s.id) ?? { charged: Number(s.priceAgreed), paid: 0, prepaid: 0, methods: new Set<string>() };
       const charged = p.charged > 0 ? p.charged : Number(s.priceAgreed);
-      const owed = round2(charged - p.paid);
-      const method = p.methods.size === 0 ? '' : p.methods.size === 1 ? [...p.methods][0] : 'MIXTO';
+      const owed = round2(charged - p.paid - p.prepaid);
+      const method = p.methods.size === 0 ? (p.prepaid > 0 ? 'RESERVA' : '') : p.methods.size === 1 ? [...p.methods][0] : 'MIXTO';
       const end = s.checkOutAt ?? now;
       const mins = Math.max(0, Math.round((end.getTime() - s.checkInAt.getTime()) / 60000));
       const h = Math.floor(mins / 60); const m = mins % 60;
@@ -1702,6 +1726,7 @@ export const staysService = {
         active: s.status === 'OPEN',
         amount: Number(s.priceAgreed),
         paid: p.paid,
+        prepaid: p.prepaid, // FASE 2 · prepago de la reserva acreditado (no es cobro de caja)
         owed,
         method,
         paymentState: owed > 0.005 ? 'PENDIENTE' : 'PAGADO',

@@ -16,7 +16,11 @@ import { FinanceApiService } from '../services/finance-api.service';
 import type { CashCurrent, CashDetail, CashDetailMovement, CashSessionRow } from '../services/finance.models';
 import { buildCuadreTicket, buildBlindTicket, shiftOf } from '../services/cuadre-ticket';
 import { MovementDialogComponent } from './movement-dialog.component';
+import { PendingReceiptsComponent } from './pending-receipts.component';
 import { RouterLink } from '@angular/router';
+
+/** FASE 2 · categorías de movimientos de reservas/anticipos/devoluciones (se gestionan desde la reserva). */
+const RESERVATION_CATEGORIES = ['RESERVA', 'ANTICIPO', 'DEVOLUCION'];
 
 /** Denominaciones de soles (billetes y monedas) para el conteo de cierre. */
 const DENOMS = [200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05];
@@ -42,6 +46,7 @@ const TYPE_LABEL: Record<string, string> = {
   SERVICIO: 'Servicio',
   INGRESO: 'Ingreso',
   EGRESO: 'Egreso',
+  RESERVA: 'Reserva',
 };
 // Colores de badge por tipo: [fondo, texto]
 const TYPE_COLOR: Record<string, [string, string]> = {
@@ -51,12 +56,13 @@ const TYPE_COLOR: Record<string, [string, string]> = {
   SERVICIO: ['rgba(20,184,166,0.2)', '#2dd4bf'],
   INGRESO: ['rgba(16,185,129,0.18)', '#34d399'],
   EGRESO: ['rgba(248,113,113,0.18)', '#f87171'],
+  RESERVA: ['rgba(139,92,246,0.18)', '#a78bfa'],
 };
 
 @Component({
   selector: 'app-cash',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, SelectModule, TagModule, MovementDialogComponent, RouterLink],
+  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, SelectModule, TagModule, MovementDialogComponent, RouterLink, PendingReceiptsComponent],
   template: `
     <section class="wrap">
       <header class="head">
@@ -73,6 +79,9 @@ const TYPE_COLOR: Record<string, [string, string]> = {
           <button class="btn new" (click)="openOpenDialog()" [disabled]="!!openSession()"><i class="pi pi-plus"></i> Abrir Caja</button>
         </div>
       </header>
+
+      <!-- FASE 2 · efectivo de reservas/anticipos registrado por otro usuario: lo confirma el responsable de la caja. -->
+      @if (openSession()) { <app-pending-receipts (changed)="refreshAll()" /> }
 
       <!-- Banner de ajustes del turno abierto -->
       <div class="ajustes">
@@ -286,7 +295,11 @@ const TYPE_COLOR: Record<string, [string, string]> = {
                   <td class="c"><span class="est" [class.anul]="m.status === 'ANULADO'">{{ m.status }}</span></td>
                   @if (canEdit) {
                     <td class="c nowrap">
-                      @if (m.status === 'NORMAL') {
+                      @if (m.type === 'RESERVA') {
+                        <!-- FASE 2 · movimientos de reservas: se anulan/corrigen desde la reserva, no desde la caja. -->
+                        @if (m.reservationId) { <a class="lnk" [routerLink]="['/operations/reservas', m.reservationId]" title="Anular o corregir desde la reserva">Ir a la reserva</a> }
+                        @else { <span class="muted" title="Se gestiona desde Reservas › Anticipos / Conciliaciones">Reservas</span> }
+                      } @else if (m.status === 'NORMAL') {
                         <button class="lnk red" (click)="anular(m)">Anular</button>
                         <button class="lnk" (click)="openCorrect(m)">Corregir</button>
                       } @else { <span class="muted">—</span> }
@@ -472,8 +485,15 @@ export class CashComponent implements OnInit {
   // Turno abierto (para cabecera / arqueo)
   readonly current = signal<CashCurrent | null>(null);
   readonly openSession = computed(() => this.current()?.session ?? null);
-  readonly adjIn = computed(() => Number(this.current()?.summary?.movementsIn ?? 0));
-  readonly adjOut = computed(() => Number(this.current()?.summary?.movementsOut ?? 0));
+  // FASE 2 · los cobros/devoluciones de reservas y anticipos NO son ajustes (son recaudación de Hospedaje ·
+  // Reserva): se excluyen del banner de AJUSTES. Sin lista de movimientos se usa el resumen (compat).
+  private readonly adjMovs = computed(() => (this.current()?.movements ?? []).filter((m) => !m.voided && !RESERVATION_CATEGORIES.includes(m.category)));
+  readonly adjIn = computed(() => this.current()?.movements
+    ? Math.round(this.adjMovs().filter((m) => m.type === 'IN').reduce((a, m) => a + Number(m.amount), 0) * 100) / 100
+    : Number(this.current()?.summary?.movementsIn ?? 0));
+  readonly adjOut = computed(() => this.current()?.movements
+    ? Math.round(this.adjMovs().filter((m) => m.type === 'OUT' && (m.method || 'CASH') === 'CASH').reduce((a, m) => a + Number(m.amount), 0) * 100) / 100
+    : Number(this.current()?.summary?.movementsOut ?? 0));
   readonly expectedCash = computed(() => Number(this.current()?.summary?.expectedCash ?? 0));
 
   readonly busy = signal(false);
@@ -617,6 +637,18 @@ export class CashComponent implements OnInit {
 
   // ── Cerrar ──
   openCloseDialog(row: CashSessionRow): void {
+    // FASE 2 · aviso (no bloquea): cobros en efectivo de reservas aún sin confirmar pasan a Conciliaciones al cerrar.
+    this.finance.pendingReceipts().subscribe({
+      next: (r) => {
+        const n = r.data?.items.length ?? 0;
+        if (n > 0 && !confirm(`Hay ${n} cobro(s) en efectivo de reservas por confirmar (S/ ${(r.data?.total ?? 0).toFixed(2)}).\n\nNo suman a esta caja: si cierras ahora quedarán en Conciliaciones como «verificado sin caja».\n\n¿Continuar con el cierre?`)) return;
+        this.startClose(row);
+      },
+      error: () => this.startClose(row),
+    });
+  }
+
+  private startClose(row: CashSessionRow): void {
     this.closeTarget = row;
     this.closeNotes = '';
     this.denoms = DENOMS.map((value) => ({ value, qty: 0 }));
@@ -637,7 +669,8 @@ export class CashComponent implements OnInit {
     const denomsSnapshot = this.denoms.map((d) => ({ value: d.value, qty: d.qty || 0 }));
     // Ingresos SOLO en efectivo (Yape/virtuales no entran a esta ficha de conteo).
     const ingresos = this.adjCashIn();
-    const egresos = this.adjOut();
+    // Egresos en EFECTIVO del cajón (incluye devoluciones en efectivo), coherente con «Ingresos en efectivo».
+    const egresos = Number(this.current()?.summary?.movementsOut ?? this.adjOut());
     const bagRef = this.bagRef;
     const brand = this.auth.activeBranch()?.name ?? 'HotelSuite';
     const closedByName = this.auth.user()?.name ?? row?.openedByName ?? 'Recepción';
@@ -726,7 +759,7 @@ export class CashComponent implements OnInit {
     });
   }
 
-  private refreshAll(): void { this.reloadCurrent(); this.reload(); }
+  refreshAll(): void { this.reloadCurrent(); this.reload(); }
 
   // ── Acciones del detalle (Tanda 3) ──
   correctVisible = false;

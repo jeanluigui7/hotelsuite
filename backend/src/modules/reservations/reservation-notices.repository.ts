@@ -40,16 +40,34 @@ export const reservationNoticesRepository = {
     }
   },
 
+  /**
+   * FASE 2 · un aviso que solo tuvo el enlace manual wa.me (sin mensaje real) puede enviarse por el
+   * sistema: se reclama la misma fila. null = ya tiene un envío real (o lo tomó otro proceso).
+   */
+  async reclaimManualLink(key: { reservationId: string; kind: string; dueKey: string }) {
+    const { count } = await prisma.reservationNotice.updateMany({
+      where: { ...key, status: 'ENLACE_ABIERTO', messageId: null },
+      data: { status: 'EN_COLA', via: 'EVOLUTION', auto: true },
+    });
+    return count ? prisma.reservationNotice.findUnique({ where: { reservationId_kind_dueKey: key } }) : null;
+  },
+
   update(id: string, data: Prisma.ReservationNoticeUncheckedUpdateInput) {
     return prisma.reservationNotice.update({ where: { id }, data });
   },
 
-  /** Envío manual: crea o actualiza el registro del aviso (reintento tras un fallo, enlace abierto). */
+  /**
+   * Envío manual: crea o actualiza el registro del aviso (reintento tras un fallo, enlace abierto).
+   * Sin `messageId` (enlace manual) se conserva el vínculo al mensaje real ya registrado.
+   */
   upsertManual(key: { reservationId: string; kind: string; dueKey: string }, data: { branchId: string; status: string; via: string; messageId?: string | null; detail?: string | null; userId: string }) {
     return prisma.reservationNotice.upsert({
       where: { reservationId_kind_dueKey: key },
       create: { ...key, branchId: data.branchId, status: data.status, via: data.via, auto: false, messageId: data.messageId ?? null, detail: data.detail ?? null, createdByUserId: data.userId },
-      update: { status: data.status, via: data.via, auto: false, messageId: data.messageId ?? null, detail: data.detail ?? null, createdByUserId: data.userId },
+      update: {
+        status: data.status, via: data.via, auto: false, detail: data.detail ?? null, createdByUserId: data.userId,
+        ...(data.messageId !== undefined ? { messageId: data.messageId } : {}),
+      },
     });
   },
 
@@ -71,6 +89,18 @@ export const reservationNoticesRepository = {
     });
   },
 
+  /** FASE 2 · instancia Evolution activa (conectada primero; si no, cualquiera): el aviso se registra igual. */
+  async activeInstance(branchId: string) {
+    return (
+      (await this.connectedInstance(branchId)) ??
+      prisma.whatsAppInstance.findFirst({
+        where: { branchId, active: true, provider: 'evolution' },
+        orderBy: { updatedAt: 'desc' },
+        select: { id: true, name: true },
+      })
+    );
+  },
+
   branchName(branchId: string) {
     return prisma.branch.findUnique({ where: { id: branchId }, select: { name: true } });
   },
@@ -84,6 +114,7 @@ export const reservationNoticesRepository = {
         reservation: { branchId, status: { in: ACTIVE }, expectedCheckInAt: { gte: from, lte: to } },
       },
       select: {
+        id: true,
         roomId: true,
         reservation: {
           select: {

@@ -76,6 +76,8 @@ export const MODALIDAD_LABEL: Record<Modalidad, string> = {
 
 export interface ReservaHuesped {
   uid: string;
+  /** FASE 2 · cliente del PMS vinculado (servidor). */
+  guestId?: string | null;
   firstName: string;
   lastName?: string;
   documentType?: string;
@@ -151,7 +153,26 @@ export interface ReservaPago {
   conciliadoAt?: string | null;
   anuladoAt?: string | null;
   motivoAnulacion?: string | null;
+  /** FASE 2 · estado financiero frente a Caja (servidor). */
+  estadoFinanciero?: EstadoFinancieroPago;
+  /** FASE 2 · quién recibió físicamente el dinero. */
+  receivedByName?: string | null;
+  /** FASE 2 · caja en la que quedó (o está por confirmarse). */
+  cashNumber?: number | null;
+  regularizationReason?: string | null;
+  cashLinkMode?: string | null;
 }
+
+/** FASE 2 · estado financiero de un pago de reserva / anticipo frente a Caja. */
+export type EstadoFinancieroPago = 'POR_VERIFICAR' | 'POR_CONFIRMAR_CAJA' | 'VERIFICADO_SIN_CAJA' | 'VINCULADO_CAJA' | 'CONCILIADO' | 'ANULADO';
+export const ESTADO_FINANCIERO_LABEL: Record<EstadoFinancieroPago, string> = {
+  POR_VERIFICAR: 'Por verificar',
+  POR_CONFIRMAR_CAJA: 'Por confirmar en caja',
+  VERIFICADO_SIN_CAJA: 'Verificado sin caja',
+  VINCULADO_CAJA: 'Vinculado a caja',
+  CONCILIADO: 'Conciliado',
+  ANULADO: 'Anulado',
+};
 
 /** R1-B4 · estado de verificación de un pago de reserva o anticipo. */
 export type PagoVerificacion = 'POR_VERIFICAR' | 'VERIFICADO' | 'ANULADO';
@@ -176,10 +197,15 @@ export interface ConciliacionItem {
   verificadoPor: string | null;
   registradoPor: string | null;
   antiguedadHoras: number;
+  /** FASE 2 · POR_CONFIRMAR_CAJA = efectivo esperando la confirmación del dueño de la caja abierta. */
+  estadoCaja?: 'POR_VERIFICAR' | 'POR_CONFIRMAR_CAJA' | 'VERIFICADO_SIN_CAJA';
+  porConfirmar?: { cajaNumero: number | null; responsable: string | null } | null;
+  rechazo?: string | null;
+  recibidoPor?: string | null;
 }
 export interface ConciliacionBandeja {
   items: ConciliacionItem[];
-  resumen: { porVerificar: { n: number; total: number }; sinCaja: { n: number; total: number; efectivo: number; virtual: number }; pendientes: number; devolucionesPendientes?: { n: number; total: number } };
+  resumen: { porVerificar: { n: number; total: number }; sinCaja: { n: number; total: number; efectivo: number; virtual: number }; porConfirmarCaja?: { n: number; total: number }; pendientes: number; devolucionesPendientes?: { n: number; total: number } };
   caja: { abierta: boolean; numero: number | null; propia: boolean; responsable: string | null };
   /** R2-A · devoluciones pendientes (sin egreso de caja hasta ejecutarlas). */
   devoluciones?: DevolucionPendiente[];
@@ -384,12 +410,57 @@ export interface ReservaCondiciones {
   politicaNombre?: string | null;
   politicaVersion?: string | null;
   adelantoRequerido?: number | null;
+  /** Legado: igual a `pago`. */
   plazoPago?: string | null;
   venceTentativaAt?: string | null;
+  /** FASE 2 · textos congelados al contratar (completos). */
+  pago?: string | null;
   cancelacion?: string | null;
+  reprogramacion?: string | null;
   noShow?: string | null;
+  aceptacionTexto?: string | null;
+  /** Estado de la aceptación (se conserva el nombre heredado). */
   aceptacion: 'PENDIENTE' | 'REGISTRADA';
+  aceptacionEstado?: 'PENDIENTE' | 'REGISTRADA';
   aceptacionAt?: string | null;
+  /** Tolerancia de llegada vigente para la reserva y su origen (heredada de Políticas o acuerdo particular). */
+  toleranciaMin?: number | null;
+  toleranciaOrigen?: ToleranciaOrigen;
+  /** true = el valor está congelado en la reserva (false = reserva previa: rige la de Políticas vigente). */
+  toleranciaCongelada?: boolean;
+  /** Tolerancia general de Políticas que correspondió a la reserva (la congelada al crearla). */
+  toleranciaPoliticaMin?: number | null;
+  politica?: { nombre: string; version: string | null; textoCliente: string | null } | null;
+  /** Momento en que se congelaron las políticas (null = reserva anterior a FASE 2). */
+  congeladaAt?: string | null;
+}
+export type ToleranciaOrigen = 'POLITICA' | 'ACUERDO';
+
+/** FASE 2 · datos anticipados para comprobante (informativos; no emiten comprobante electrónico). */
+export type ComprobanteTipo = 'BOLETA' | 'FACTURA' | 'DESPUES';
+export interface ReservaComprobante {
+  tipo: ComprobanteTipo;
+  docType: string | null;
+  docNumber: string | null;
+  nombre: string | null;
+  direccion: string | null;
+}
+
+/** FASE 2 · evento del historial real (GET /reservations/:id/history). */
+export type ReservaHistorialTipo =
+  | 'CREACION' | 'MODIFICACION' | 'CONFIRMACION' | 'PAGO' | 'PAGO_VERIFICADO' | 'PAGO_CONCILIADO' | 'PAGO_ANULADO'
+  | 'ASIGNACION' | 'CANCELACION' | 'DEVOLUCION' | 'REPROGRAMACION' | 'ENVIO' | 'AVISO' | 'WHATSAPP' | 'DOCUMENTO'
+  | 'CHECK_IN' | 'CHECK_OUT' | 'ANULACION_CHECK_IN' | 'CAMBIO_HABITACION' | 'ANTICIPO' | 'OTRO';
+export interface ReservaHistorialItem {
+  id: string;
+  at: string;
+  type: ReservaHistorialTipo;
+  title: string;
+  detail: string | null;
+  userName: string | null;
+  amount: number | null;
+  status: string | null;
+  source: 'BITACORA' | 'DOCUMENTO' | 'WHATSAPP' | 'AVISO';
 }
 
 export interface AdelantoInfo {
@@ -418,10 +489,14 @@ export interface Reserva {
   total: number | null;
   pagado: number | null;
   saldo: number | null;
+  /** FASE 2 · cobrado en la estadía (hospedaje pagado tras el check-in; no forma parte de «pagado»). */
+  cobradoEstadia?: number | null;
   pagos: ReservaPago[];
   pagosProgramados: ReservaPagoProgramado[];
   documentos: ReservaDocumento[];
   condiciones: ReservaCondiciones;
+  /** FASE 2 · datos para comprobante (null = no indicados). */
+  comprobante?: ReservaComprobante | null;
   /** Adelanto mínimo/óptimo de las Políticas y cuánto falta para cada uno (solo reservas reales). */
   adelanto?: AdelantoInfo | null;
   /** Prepago ya acreditado a estancias y el disponible para el próximo check-in. */
@@ -526,10 +601,14 @@ export interface ReservaApiInput {
     adelantoRequerido?: number | null;
     plazoPago?: string | null;
     venceTentativaAt?: string | null;
+    pago?: string | null;
     cancelacion?: string | null;
+    reprogramacion?: string | null;
     noShow?: string | null;
+    aceptacionTexto?: string | null;
     aceptacion: 'PENDIENTE' | 'REGISTRADA';
   };
+  comprobante?: { tipo: ComprobanteTipo; docType?: string | null; docNumber?: string | null; nombre?: string | null; direccion?: string | null };
   notaInterna?: string | null;
   observacionCliente?: string | null;
   toleranciaMin?: number | null;
@@ -578,6 +657,8 @@ export interface ReservasConfigData {
   variasNoches: { permitirSaldo: boolean; nochesMinimas: number; minimoPagadoPct: number };
   pagos: { adelantoPct: number; plazoPagoHoras: number; permitirParcial: boolean; mediosPermitidos: string[] };
   cancelacion: { textoCancelacion: string; penalidadPct: number; ventanaSinPenalidadHoras: number; noShowPenalidadPct: number; textoNoShow: string; requiereMotivo: boolean };
+  /** FASE 2 · textos de condiciones de pago, reprogramación y aceptación (se congelan en cada reserva). */
+  condiciones: { textoPago: string; textoReprogramacion: string; textoAceptacion: string };
   devoluciones: { permitirTotal: boolean; permitirParcial: boolean; permitirSinDevolucion: boolean; permitirReprogramacion: boolean; reprogramacionRequiereAceptacion: boolean };
   repartoAbono: { permitirPersonalizado: boolean };
   /** R1-B4 · medios que por defecto quedan «por verificar». */
@@ -817,4 +898,49 @@ export function habitacionesResumen(res: Reserva): { total: number; asignadas: n
 /** R1-B4 · ¿el medio queda «por verificar» por defecto según las Políticas? */
 export function porVerificarPorDefecto(cfg: ReservasConfigData | null | undefined, medio: string): boolean {
   return !!(cfg?.verificacion as Record<string, boolean> | undefined)?.[medio];
+}
+
+/**
+ * FASE 2 · política de ámbito RESERVA vigente hoy (mismo criterio que el servidor: solo dentro de su
+ * vigencia; las fechas AAAA-MM-DD son locales y `hasta` incluye todo el día). null si ninguna.
+ */
+export function politicaReservaVigente(cfg: ReservasConfigData | null | undefined, now: Date = new Date()): ReservasConfigData['politicas'][number] | null {
+  const t = now.getTime();
+  const at = (s: string, end: boolean): number => {
+    const v = (s ?? '').trim();
+    if (!v) return NaN;
+    return /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T${end ? '23:59:59.999' : '00:00:00'}`).getTime() : new Date(v).getTime();
+  };
+  return (cfg?.politicas ?? []).find((p) => {
+    if (p.ambito !== 'RESERVA') return false;
+    const from = at(p.vigenciaDesde, false);
+    const to = at(p.vigenciaHasta, true);
+    return !(!Number.isNaN(from) && t < from) && !(!Number.isNaN(to) && t > to);
+  }) ?? null;
+}
+
+/** FASE 2 · fecha y hora legibles DD/MM/AAAA HH:mm (hora local). '—' si no hay fecha válida. */
+export function fechaHoraLegible(value: string | Date | null | undefined): string {
+  if (!value) return '—';
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// ── FASE 2 · Bloque A · custodia del efectivo y regularización ──
+/** Caja abierta de la sucursal para avisar al registrar un cobro (de quién es y si es la mía). */
+export interface CajaContexto {
+  open: { id: string; number: number | null; ownerName: string | null; own: boolean } | null;
+}
+export interface RegularizacionCandidato {
+  id: string; fecha: string; concepto: string; importe: number; medio: string; medioLabel: string; operacion: string | null;
+  cajaId: string; cajaNumero: number | null; cajaEstado: string | null; registradoPor: string | null;
+}
+export interface RegularizacionOpciones {
+  pago: { source: 'RESERVA' | 'ANTICIPO'; id: string; codigo: string; cliente: string; importe: number; medio: string; medioLabel: string; fecha: string; efectivo: boolean };
+  candidatos: RegularizacionCandidato[];
+  cajaAbierta: { id: string; numero: number | null; responsable: string | null; propia: boolean } | null;
+  cajasCerradas: { id: string; numero: number | null; estado: string; abiertaAt: string; cerradaAt: string | null; responsable: string | null; sugerida: boolean }[];
+  puedeAprobar: boolean;
 }

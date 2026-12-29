@@ -154,28 +154,6 @@ async function changeVars(changeId: string, userId: string | null | undefined): 
   return { ...base, guest_name: name || 'Huésped', guest_first_name: firstName(g?.firstName) || 'Huésped', room_number: c.room ?? '—', change_amount: money(c.amount) };
 }
 
-async function reservationVars(id: string): Promise<Record<string, string> | null> {
-  const r = await repo.reservation(id);
-  if (!r || r.status !== 'CONFIRMED') return null;
-  const [base, rt, g] = await Promise.all([common(r.branchId, null), repo.roomTypeName(r.roomTypeId), repo.guest(r.guestId)]);
-  const name = r.contactName || r.guestName || [g?.firstName, g?.lastName].filter(Boolean).join(' ') || 'Huésped';
-  const total = Number(r.total ?? 0);
-  const paid = Number(r.paid ?? 0);
-  return {
-    ...base,
-    guest_name: name,
-    guest_first_name: firstName(name),
-    reservation_code: r.code ?? '—',
-    checkin_date: dateTimeText(r.expectedCheckInAt),
-    checkout_date: r.expectedCheckOutAt ? dateTimeText(r.expectedCheckOutAt) : '—',
-    room_type: rt?.name ?? '',
-    guest_count: String(r.adults + r.children),
-    total_price: money(total),
-    paid_amount: money(paid),
-    balance_amount: money(r.balance ?? Math.max(0, total - paid)),
-  };
-}
-
 /** Variables según el origen del mensaje (render diferido). */
 async function varsFor(key: EventKey, ref: Record<string, string>, userId: string | null): Promise<Record<string, string> | null> {
   if (ref.renewal) {
@@ -188,7 +166,11 @@ async function varsFor(key: EventKey, ref: Record<string, string>, userId: strin
     const v = await changeVars(ref.change, userId);
     return v && ref.amt ? { ...v, change_amount: ref.amt } : v;
   }
-  if (ref.reservation) return reservationVars(ref.reservation);
+  if (ref.reservation) {
+    // FASE 2 · cada mensaje de reserva valida su propia condición al armarse (import diferido: evita ciclos).
+    const { reservationEventVars } = await import('../../reservations/reservation-wa-events');
+    return reservationEventVars(key, ref);
+  }
   if (ref.stay) {
     const v = await stayVars(ref.stay, userId);
     if (!v) return null;
@@ -260,29 +242,14 @@ export const waEvents = {
     void this.emitGuest('CHANGE_DELIVERED', i.branchId, i.stayId, `change:${i.changeId}|amt:${money(i.amount)}`, i.userId, 0);
   },
 
+  /**
+   * Compatibilidad: la reserva quedó CONFIRMADA. Delega en los mensajes diferenciados de FASE 2
+   * (confirmada con anticipo o pagada, misma clave idempotente → nunca duplica con el emisor nuevo).
+   */
   reservationConfirmed(i: { branchId: string; reservationId: string; phone: string | null; name?: string | null; guestId?: string | null; userId?: string | null }): void {
-    void (async () => {
-      const cfg = await waEventsConfig.get(i.branchId);
-      if (!this.guestEnabled(cfg, 'RESERVATION_CONFIRMED')) return;
-      const to = normalizePhone(i.phone ?? '');
-      if (!to) return;
-      await waMessagingService.enqueue(
-        {
-          branchId: i.branchId,
-          to,
-          body: null,
-          origin: 'AUTO',
-          eventKey: 'RESERVATION_CONFIRMED',
-          sourceRef: `reservation:${i.reservationId}`,
-          idempotencyKey: `EV:RESERVATION_CONFIRMED:${i.reservationId}`,
-          instanceId: cfg.defaultInstanceId,
-          userId: i.userId ?? null,
-          contactName: i.name ?? null,
-          guestId: i.guestId ?? null,
-        },
-        { deferRenderMs: 0 },
-      );
-    })().catch((err) => logger.warn({ err }, 'wa/events: reserva no notificada'));
+    void import('../../reservations/reservation-wa-events')
+      .then(({ reservationWaEvents }) => reservationWaEvents.onConfirmed(i.reservationId, i.userId ?? null))
+      .catch((err) => logger.warn({ err }, 'wa/events: reserva no notificada'));
   },
 
   /**

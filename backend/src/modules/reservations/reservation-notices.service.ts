@@ -2,7 +2,7 @@ import { logger } from '../../config/logger';
 import { normalizePhone } from '../whatsapp/wa-phone';
 import { waMessagingService } from '../whatsapp/wa-messaging.service';
 import { reservationsConfigService, type ReservasConfigDto } from '../reservations-config/reservations-config.service';
-import { arrivalState, dueKeyOf, dueKinds, LATE_CUTOFF_H, NOTICE_LABEL, toleranceOf, UPCOMING_H, type NoticeKind, type NoticeSubject } from './reservation-notices';
+import { arrivalState, CARD_LOOKBACK_H, dueKeyOf, dueKinds, LATE_CUTOFF_H, NOTICE_LABEL, toleranceOf, UPCOMING_H, type NoticeKind, type NoticeSubject } from './reservation-notices';
 import { reservationNoticesRepository as repo, type NoticeCandidateRow } from './reservation-notices.repository';
 import { noticeText } from './reservation-notify.service';
 import { prepSettings } from './reservation-holds';
@@ -10,6 +10,8 @@ import { prepSettings } from './reservation-holds';
 /** Reserva que se muestra en la card de una habitación (aviso, protección y recuadro de condición). */
 export interface RoomArrival {
   reservationId: string;
+  /** FASE 2 · unidad (ReservationRoom) asignada a esta habitación (para «Confirmar llegada»). */
+  unitId: string;
   codigo: string;
   cliente: string;
   entradaAt: string;
@@ -27,7 +29,8 @@ export interface RoomArrival {
   pctAbonado: number;
   minimoPct: number;
   abonoInsuficiente: boolean;
-  condicion: 'CONFIRMADA' | 'CON_ANTICIPO' | 'TENTATIVA' | 'NO_SHOW';
+  /** LLEGADA_RETRASADA = superó la tolerancia sin ingresar (solo visual; el No show es manual). */
+  condicion: 'CONFIRMADA' | 'CON_ANTICIPO' | 'TENTATIVA' | 'LLEGADA_RETRASADA';
   proteccionDesde: string;
   protegida: boolean;
   proteccionMin: number;
@@ -36,10 +39,12 @@ export interface RoomArrival {
 /**
  * R3 · Avisos automáticos al cliente y estado de llegada de las reservas.
  *
- * - Automático SOLO si la sucursal tiene WhatsApp real (Evolution) conectado: el scheduler reclama el
- *   aviso (fila única por reserva + tipo + entrada) y lo encola; el despachador registra el resultado.
- * - Sin WhatsApp conectado no se envía nada: el aviso queda «por enviar» en el detalle de la reserva y
- *   recepción lo envía con el enlace wa.me (queda registrado y el automático ya no lo repite).
+ * - Automático si la sucursal tiene una instancia de WhatsApp real (Evolution) activa: el scheduler
+ *   reclama el aviso (fila única por reserva + tipo + entrada) y lo encola; el despachador registra el
+ *   resultado. FASE 2: si la instancia está desconectada el aviso igual se REGISTRA (pendiente → fallido,
+ *   reintentable sin duplicar: misma clave idempotente que el envío manual).
+ * - Sin ninguna instancia configurada el aviso queda «por enviar» en el detalle; el enlace wa.me es solo
+ *   un respaldo manual y NO cuenta como enviado.
  */
 const H = 3_600_000;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
@@ -51,12 +56,14 @@ const subjectOf = (c: NoticeCandidateRow): NoticeSubject => ({
 });
 const key = (id: string, kind: string, dueKey: string): string => `${id}|${kind}|${dueKey}`;
 const STATUS_LABEL: Record<string, string> = {
-  ENVIADO: 'Enviado', EN_COLA: 'En cola', FALLIDO: 'Falló', ENLACE_ABIERTO: 'Enlace abierto (entrega no confirmada)', SIN_TELEFONO: 'Sin WhatsApp válido',
+  ENVIADO: 'Enviado', EN_COLA: 'En cola / pendiente', FALLIDO: 'Falló', ENLACE_ABIERTO: 'Enlace manual abierto (no confirma el envío)', SIN_TELEFONO: 'Sin WhatsApp válido',
 };
 
 async function sendAuto(c: NoticeCandidateRow, kind: NoticeKind, cfg: ReservasConfigDto, instanceId: string, hotel: string): Promise<boolean> {
   const dueKey = dueKeyOf(c.expectedCheckInAt);
-  const claimed = await repo.claim({ reservationId: c.id, branchId: c.branchId, kind, dueKey, status: 'EN_COLA', via: 'EVOLUTION', auto: true });
+  const claimed =
+    (await repo.claim({ reservationId: c.id, branchId: c.branchId, kind, dueKey, status: 'EN_COLA', via: 'EVOLUTION', auto: true })) ??
+    (await repo.reclaimManualLink({ reservationId: c.id, kind, dueKey })); // solo hubo enlace manual: no cuenta como enviado
   if (!claimed) return false;
   const to = normalizePhone(c.contactPhone || c.phone || '');
   if (!to) {
@@ -86,13 +93,15 @@ export const reservationNoticesService = {
   async tick(now: Date = new Date()): Promise<{ sent: number }> {
     const cands = await repo.candidates(new Date(now.getTime() - LATE_CUTOFF_H * H), new Date(now.getTime() + 336 * H));
     if (!cands.length) return { sent: 0 };
-    const sent = new Set((await repo.sentFor(cands.map((c) => c.id))).map((s) => key(s.reservationId, s.kind, s.dueKey)));
+    // Un enlace manual wa.me abierto no es un envío: el automático aún puede enviarlo (misma fila, sin duplicar).
+    const sent = new Set((await repo.sentFor(cands.map((c) => c.id))).filter((s) => s.status !== 'ENLACE_ABIERTO').map((s) => key(s.reservationId, s.kind, s.dueKey)));
     const byBranch = new Map<string, NoticeCandidateRow[]>();
     for (const c of cands) byBranch.set(c.branchId, [...(byBranch.get(c.branchId) ?? []), c]);
     let n = 0;
     for (const [branchId, list] of byBranch) {
-      const instance = await repo.connectedInstance(branchId);
-      if (!instance) continue; // sin WhatsApp conectado: queda «por enviar» en el detalle
+      // Conectada o no: el aviso se registra (pendiente/fallido, reintentable). Sin instancia: «por enviar».
+      const instance = await repo.activeInstance(branchId);
+      if (!instance) continue;
       const cfg = await reservationsConfigService.getForBranch(branchId);
       const hotel = (await repo.branchName(branchId))?.name ?? 'el hotel';
       for (const c of list) {
@@ -119,9 +128,11 @@ export const reservationNoticesService = {
     };
     const tol = toleranceOf(c, cfg);
     const dueKey = dueKeyOf(c.expectedCheckInAt);
-    const done = new Set(rows.filter((x) => x.dueKey === dueKey && live(x).status !== 'FALLIDO').map((x) => x.kind));
+    // Un enlace wa.me abierto NO es evidencia de envío: el aviso sigue «por enviar» (solo lo cierra el envío real).
+    const done = new Set(rows.filter((x) => x.dueKey === dueKey && live(x).status !== 'FALLIDO' && live(x).status !== 'ENLACE_ABIERTO').map((x) => x.kind));
     const subj = subjectOf(c);
-    const active = (c.status === 'PENDING' || c.status === 'CONFIRMED') && subj.openUnits > 0 && subj.inStayUnits === 0;
+    // FASE 2 · llegada por unidad: mientras quede una habitación sin ingresar, sigue esperándose.
+    const active = (c.status === 'PENDING' || c.status === 'CONFIRMED') && subj.openUnits > 0;
     return {
       tolerancia: { minutos: tol.min, origen: tol.origen },
       llegada: active ? arrivalState(c.expectedCheckInAt, tol.min, now) : null,
@@ -148,7 +159,8 @@ export const reservationNoticesService = {
     const [cfg, ps] = await Promise.all([reservationsConfigService.getForBranch(branchId), prepSettings(branchId)]);
     const avisoH = cfg.horarios.avisoProximaHoras ?? UPCOMING_H;
     const windowH = Math.max(avisoH, Math.ceil(ps.prepMin / 60));
-    const rows = await repo.arrivalsByRooms(branchId, roomIds, new Date(now.getTime() - LATE_CUTOFF_H * H), new Date(now.getTime() + windowH * H));
+    // FASE 2 · sin corte de 12 h: la unidad activa y sin ingresar sigue en la card (y protegida) hasta su gestión.
+    const rows = await repo.arrivalsByRooms(branchId, roomIds, new Date(now.getTime() - CARD_LOOKBACK_H * H), new Date(now.getTime() + windowH * H));
     if (!rows.length) return out;
     const sorted = [...rows].sort((a, b) => a.reservation.expectedCheckInAt.getTime() - b.reservation.expectedCheckInAt.getTime());
     for (const u of sorted) {
@@ -166,12 +178,12 @@ export const reservationNoticesService = {
       const saldo = r2(Number(r.balance ?? Math.max(0, total - paid)));
       const salida = r.expectedCheckOutAt ?? new Date(entrada + (r.durationMinutes || 1440) * 60_000);
       const condicion: RoomArrival['condicion'] =
-        st.estado === 'TOLERANCIA_AGOTADA' ? 'NO_SHOW'
+        st.estado === 'TOLERANCIA_AGOTADA' ? 'LLEGADA_RETRASADA'
           : r.status === 'CONFIRMED' && saldo <= 0.005 ? 'CONFIRMADA'
             : paid > 0 ? 'CON_ANTICIPO'
               : 'TENTATIVA';
       out.set(u.roomId, {
-        reservationId: r.id, codigo: r.code ?? `R-${r.id.slice(0, 6)}`, cliente: r.contactName ?? r.guestName ?? 'Cliente', entradaAt: r.expectedCheckInAt.toISOString(),
+        reservationId: r.id, unitId: u.id, codigo: r.code ?? `R-${r.id.slice(0, 6)}`, cliente: r.contactName ?? r.guestName ?? 'Cliente', entradaAt: r.expectedCheckInAt.toISOString(),
         toleranciaMin: tol, estado: st.estado, minutosRetraso: st.minutosRetraso, limiteAt: st.limiteAt,
         estadoReserva: r.status === 'CONFIRMED' ? 'CONFIRMADA' : 'TENTATIVA', saldo,
         salidaAt: salida.toISOString(),

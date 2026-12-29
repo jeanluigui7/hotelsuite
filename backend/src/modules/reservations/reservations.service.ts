@@ -17,11 +17,15 @@ import { waEvents } from '../whatsapp/events/wa-events.service';
 import { normalizePhone } from '../whatsapp/wa-phone';
 import { guestsRepository } from '../guests/guests.repository';
 import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
-import { registrationCashSession, resolvePorVerificar } from './payment-verification';
+import { resolveCashCustody, resolvePorVerificar } from './payment-verification';
+import { reservationCashRepository, type NewCashMovement } from './reservation-cash.repository';
+import { financialStateOf } from './reservation-cash-state';
 import { paymentReconciliationRepository } from './payment-reconciliation.repository';
 import { reservationSettlementRepository } from './reservation-settlement.repository';
 import { reservationSettlementService } from './reservation-settlement.service';
 import { reservationRescheduleRepository } from './reservation-reschedule.repository';
+import { reservationWaEvents } from './reservation-wa-events';
+import { buildConditionFields, serializeConditions } from './reservation-conditions';
 
 /**
  * Estado de pago de una reserva frente a las Políticas de reservas:
@@ -93,9 +97,19 @@ const num = (d: Prisma.Decimal | number | null | undefined): number | null => (d
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
 
-interface SerializeCtx { cfg?: ReservasConfigDto; prepagoAplicado?: number }
+interface SerializeCtx {
+  cfg?: ReservasConfigDto;
+  prepagoAplicado?: number;
+  createdByName?: string | null;
+  /** FASE 2 · user names (received by) and cash sessions (number/status) for the payment states. */
+  names?: Map<string, string>;
+  sessions?: Map<string, { number: number | null; status: string; openedByUserId?: string }>;
+  /** FASE 2 · names of the cash owners (openedByUserId → name) for «Por confirmar en caja #N (dueño)». */
+  owners?: Map<string, string>;
+}
 
 function serialize(r: ReservationFull, ctx: SerializeCtx = {}) {
+  const cond = serializeConditions(r, ctx.cfg);
   const rooms = r.rooms.map((h) => ({
     uid: h.id,
     roomTypeId: h.roomTypeId,
@@ -111,7 +125,7 @@ function serialize(r: ReservationFull, ctx: SerializeCtx = {}) {
     guestsCount: h.adults + h.children,
     requisitos: h.attributes.filter((a) => a.kind === 'REQUISITO').map((a) => a.attributeName),
     preferencias: h.attributes.filter((a) => a.kind === 'PREFERENCIA').map((a) => a.attributeName),
-    huespedes: h.guests.map((g) => ({ uid: g.id, firstName: g.firstName, lastName: g.lastName ?? undefined, documentType: g.documentType ?? undefined, documentNumber: g.documentNumber ?? undefined, nationality: g.nationality ?? undefined, phone: g.phone ?? undefined })),
+    huespedes: h.guests.map((g) => ({ uid: g.id, guestId: g.guestId ?? null, firstName: g.firstName, lastName: g.lastName ?? undefined, documentType: g.documentType ?? undefined, documentNumber: g.documentNumber ?? undefined, nationality: g.nationality ?? undefined, phone: g.phone ?? undefined })),
     estadoUnidad: h.unitStatus,
   }));
   const asignadas = rooms.filter((h) => !!h.roomId).length;
@@ -147,28 +161,43 @@ function serialize(r: ReservationFull, ctx: SerializeCtx = {}) {
     total: num(r.total),
     pagado: num(r.paid),
     saldo: num(r.balance),
+    // FASE 2 · cobrado en la estadía (pagos reales del hospedaje tras el check-in; no es parte de «pagado»).
+    cobradoEstadia: num(r.stayPaid) ?? 0,
     adelanto: ctx.cfg ? advanceInfo(Number(r.total ?? 0), Number(r.paid ?? 0), ctx.cfg) : null,
     prepagoAplicado: ctx.prepagoAplicado ?? null,
     prepagoDisponible: ctx.prepagoAplicado != null ? r2(Math.max(0, Number(r.paid ?? 0) - ctx.prepagoAplicado)) : null,
-    pagos: r.payments.map((p) => ({ id: p.id, importe: num(p.amount) ?? 0, medio: p.method, medioLabel: PAYMENT_METHOD_LABELS[p.method] ?? p.method, destino: p.destination ?? undefined, fecha: p.paidAt.toISOString(), operacion: p.reference ?? undefined, observacion: p.note ?? undefined, tipo: p.kind, conciliado: p.conciliated, estado: p.verification, verificadoAt: iso(p.verifiedAt) ?? null, conciliadoAt: iso(p.conciliatedAt) ?? null, anuladoAt: iso(p.voidedAt) ?? null, motivoAnulacion: p.voidReason ?? null })),
+    pagos: r.payments.map((p) => {
+      // FASE 2 · estado financiero frente a Caja + quién recibió el dinero y en qué caja quedó.
+      const sesId = p.cashSessionId ?? (p.cashConfirmState === 'PENDIENTE' ? p.pendingCashSessionId : null);
+      return {
+        id: p.id, importe: num(p.amount) ?? 0, medio: p.method, medioLabel: PAYMENT_METHOD_LABELS[p.method] ?? p.method, destino: p.destination ?? undefined, fecha: p.paidAt.toISOString(), operacion: p.reference ?? undefined, observacion: p.note ?? undefined, tipo: p.kind, conciliado: p.conciliated, estado: p.verification, verificadoAt: iso(p.verifiedAt) ?? null, conciliadoAt: iso(p.conciliatedAt) ?? null, anuladoAt: iso(p.voidedAt) ?? null, motivoAnulacion: p.voidReason ?? null,
+        estadoFinanciero: financialStateOf(p, (id) => ctx.sessions?.get(id)?.status === 'OPEN'),
+        receivedByName: p.receivedByUserId ? ctx.names?.get(p.receivedByUserId) ?? null : null,
+        cashNumber: sesId ? ctx.sessions?.get(sesId)?.number ?? null : null,
+        cashOwnerName: sesId ? ctx.owners?.get(ctx.sessions?.get(sesId)?.openedByUserId ?? '') ?? null : null,
+        regularizationReason: p.regularizationReason ?? null,
+        cashLinkMode: p.cashLinkMode ?? null,
+      };
+    }),
     porVerificar: r2(r.payments.filter((p) => p.verification === 'POR_VERIFICAR').reduce((acc, p) => acc + Number(p.amount), 0)),
     pagosProgramados: r.scheduledPayments.map((s) => ({ id: s.id, vence: iso(s.dueAt) ?? '', modo: s.mode, valor: num(s.value) ?? 0, base: s.base, importeCalculado: num(s.amount) ?? 0 })),
     documentos: r.documents.map((d) => ({ id: d.id, tipo: d.type, version: d.version, vigente: d.current, final: d.final, emitidoAt: d.issuedAt.toISOString() })),
+    // FASE 2 · condiciones congeladas (textos completos, tolerancia con su origen, política) + comprobante.
     condiciones: {
       politicaNombre: r.policyName,
       politicaVersion: r.policyVersion,
       adelantoRequerido: num(r.advanceRequired),
-      plazoPago: r.cancellationTerms ? undefined : undefined,
+      plazoPago: cond.condiciones.pago,
       venceTentativaAt: iso(r.tentativeDueAt),
-      cancelacion: r.cancellationTerms,
-      noShow: r.noShowTerms,
+      ...cond.condiciones,
       aceptacion: r.acceptance,
     },
+    comprobante: cond.comprobante,
     toleranciaMin: r.toleranceMin ?? null,
     notaInterna: r.internalNote ?? r.notes,
     observacionCliente: r.clientNote,
     createdAt: r.createdAt.toISOString(),
-    createdByName: null,
+    createdByName: ctx.createdByName ?? null,
     origin: 'REAL',
     persistencia: 'CONECTADO',
   };
@@ -299,6 +328,7 @@ async function buildInput(
   dto: CreateReservationDto,
   code: string,
   money: { paid: number; status: string; paymentStatus: string; cfg: ReservasConfigDto; priced: PricedUnit[] },
+  existing: ReservationFull | null = null,
 ): Promise<{ input: RichReservationInput; total: number }> {
   const typeIds = [...new Set(dto.habitaciones.map((h) => h.roomTypeId))];
   const types = await prisma.roomType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true } });
@@ -313,22 +343,10 @@ async function buildInput(
   const durationMinutes = Math.max(1, Math.round((dto.salidaAt.getTime() - dto.entradaAt.getTime()) / 60000));
   const primary = dto.habitaciones[0];
 
-  // ETAPA 4B · defaults de política desde la config de la sucursal. El DTO manda; donde el asistente
-  // no fija condiciones, se siembran (y se congelan en la reserva) desde /settings/reservas.
-  const now = new Date();
+  // FASE 2 · condiciones congeladas: al crear se toman de Políticas (solo políticas vigentes); al
+  // editar se conservan las congeladas salvo lo que el asistente cambie (reservation-conditions.ts).
   const cfg = money.cfg;
-  const inRange = (desde: string, hasta: string): boolean => {
-    const t = now.getTime();
-    const from = desde ? new Date(desde).getTime() : NaN;
-    const to = hasta ? new Date(hasta).getTime() : NaN;
-    if (!Number.isNaN(from) && t < from) return false;
-    if (!Number.isNaN(to) && t > to) return false;
-    return true;
-  };
-  const activePolicy =
-    cfg.politicas.find((p) => p.ambito === 'RESERVA' && inRange(p.vigenciaDesde, p.vigenciaHasta)) ??
-    cfg.politicas.find((p) => p.ambito === 'RESERVA') ??
-    null;
+  const conditions = buildConditionFields(cfg, dto, existing);
 
   const reservation: Prisma.ReservationUncheckedCreateInput = {
     branchId,
@@ -357,23 +375,17 @@ async function buildInput(
     total,
     paid,
     balance,
-    policyName: dto.condiciones?.politicaNombre ?? activePolicy?.nombre ?? null,
-    policyVersion: dto.condiciones?.politicaVersion ?? activePolicy?.version ?? null,
+    ...conditions,
     // Adelanto mínimo de las Políticas (se congela en la reserva).
     advanceRequired: pctOf(total, cfg.adelantos.minimoPct),
     // Sin vencimiento obligatorio de tentativas (Políticas 2026-12): solo si recepción lo fija.
     tentativeDueAt: dto.condiciones?.venceTentativaAt ?? null,
-    cancellationTerms: dto.condiciones?.cancelacion ?? (cfg.cancelacion.textoCancelacion || null),
-    noShowTerms: dto.condiciones?.noShow ?? (cfg.cancelacion.textoNoShow || null),
-    acceptance: dto.condiciones?.aceptacion ?? 'PENDIENTE',
     parkingRequired: dto.cochera?.requiere ?? false,
     parkingVehicles: dto.cochera?.vehiculos ?? 0,
     parkingStatus: dto.cochera?.estado ?? 'SOLICITADA',
     parkingPrice: dto.cochera?.precio ?? null,
     parkingPlates: dto.cochera?.placas?.length ? dto.cochera.placas.join(', ') : null,
     internalNote: dto.notaInterna ?? null,
-    // R3 · tolerancia acordada solo si Políticas lo permite; si no, rige la de Políticas.
-    toleranceMin: cfg.tolerancia.acordarPorReserva && dto.toleranciaMin != null ? dto.toleranciaMin : null,
     clientNote: dto.observacionCliente ?? null,
     createdByUserId: scope.userId,
   };
@@ -418,53 +430,51 @@ type PaymentInputDto = AddPaymentDto;
  * queda "pendiente de conciliar". Nunca se borra ni se reescribe al editar la reserva.
  */
 async function registerPayment(scope: RequestScope, branchId: string, resv: ResvRef, p: PaymentInputDto, porVerificar: boolean): Promise<{ total: number; paid: number; conciliated: boolean }> {
-  // R1-B4 · por verificar: no entra a caja ni suma al pagado. Verificado: a la caja abierta si
-  // corresponde (el efectivo solo a la caja de quien la abrió); si no, «verificado sin caja».
-  const open = porVerificar ? null : await registrationCashSession(scope, branchId, p.medio);
-  let cashMovementId: string | null = null;
-  let cashSessionId: string | null = null;
-  if (open) {
-    const mov = await cashRepository.addMovement({
-      cashSessionId: open.id,
-      branchId,
-      type: 'IN',
-      amount: p.importe,
-      concept: `Reserva ${resv.code ?? resv.id.slice(0, 6)} · ${resv.contactName ?? resv.guestName ?? 'Cliente'}`,
-      method: p.medio,
-      reference: p.operacion ?? null,
-      note: p.observacion ?? null,
-      category: 'RESERVA',
-      createdByUserId: scope.userId,
-    });
-    cashMovementId = mov.id;
-    cashSessionId = open.id;
-  }
-  const totals = await reservationsRepository.addPayment(resv.id, {
+  // R1-B4 · por verificar: no entra a caja ni suma al pagado. FASE 2 · verificado: custodia del dinero
+  // (decisión 1): REGISTRO → entra a la caja abierta en la MISMA transacción que el pago; PENDIENTE →
+  // efectivo registrado por quien no es el dueño de la caja: queda por confirmar por el dueño (sin afectar
+  // su efectivo esperado); SIN_CAJA → «verificado sin caja» para la bandeja.
+  const custody = porVerificar ? null : await resolveCashCustody(scope, branchId, p.medio);
+  const into = custody?.mode === 'REGISTRO' ? custody.session : null;
+  const mv: NewCashMovement | null = into
+    ? {
+        cashSessionId: into.id, branchId, amount: p.importe,
+        concept: `Reserva ${resv.code ?? resv.id.slice(0, 6)} · ${resv.contactName ?? resv.guestName ?? 'Cliente'}`,
+        method: p.medio, reference: p.operacion ?? null, note: p.observacion ?? null, category: 'RESERVA', createdByUserId: scope.userId,
+      }
+    : null;
+  const now = new Date();
+  const pending = custody?.mode === 'PENDIENTE' ? custody.session : null;
+  const totals = await reservationCashRepository.createReservationPayment(resv.id, {
     amount: p.importe,
     method: p.medio,
     destination: p.destino ?? null,
     reference: p.operacion ?? null,
     note: p.observacion ?? null,
     kind: 'RECIBIDO',
-    paidAt: p.fecha ?? new Date(),
+    paidAt: p.fecha ?? now,
     createdByUserId: scope.userId,
-    cashMovementId,
-    cashSessionId,
-    conciliated: !!open,
+    cashSessionId: into?.id ?? null,
+    conciliated: !!into,
     verification: porVerificar ? 'POR_VERIFICAR' : 'VERIFICADO',
-    verifiedAt: porVerificar ? null : new Date(),
+    verifiedAt: porVerificar ? null : now,
     verifiedByUserId: porVerificar ? null : scope.userId,
-    conciliatedAt: open ? new Date() : null,
-    conciliatedByUserId: open ? scope.userId : null,
-  });
+    conciliatedAt: into ? now : null,
+    conciliatedByUserId: into ? scope.userId : null,
+    receivedByUserId: custody?.receivedByUserId ?? null,
+    cashLinkMode: into ? 'REGISTRO' : null,
+    pendingCashSessionId: pending?.id ?? null,
+    cashConfirmState: pending ? 'PENDIENTE' : null,
+  }, mv);
+  const owner = pending ? (await cashRepository.userNames([pending.openedByUserId])).get(pending.openedByUserId) ?? 'el responsable de caja' : null;
   void recordActivity(scope, {
     activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: resv.id, reference: `Reserva ${resv.code ?? resv.id.slice(0, 6)}`,
     detail: porVerificar
       ? `Pago registrado POR VERIFICAR S/ ${p.importe.toFixed(2)} (${PAYMENT_METHOD_LABELS[p.medio] ?? p.medio}) · no cuenta para el adelanto hasta verificarlo`
-      : `Pago recibido S/ ${p.importe.toFixed(2)} (${PAYMENT_METHOD_LABELS[p.medio] ?? p.medio})${open ? '' : ' · verificado, pendiente de conciliar con Caja'}`,
-    meta: { reservationId: resv.id, amount: p.importe, method: p.medio, porVerificar, conciliated: !!open, cashSessionId },
+      : `Pago recibido S/ ${p.importe.toFixed(2)} (${PAYMENT_METHOD_LABELS[p.medio] ?? p.medio})${into ? ` · Caja #${into.number ?? ''}` : pending ? ` · efectivo por confirmar por ${owner} (Caja #${pending.number ?? ''})` : ' · verificado sin caja, pendiente de regularizar'}`,
+    meta: { reservationId: resv.id, amount: p.importe, method: p.medio, porVerificar, conciliated: !!into, cashSessionId: into?.id ?? null, cashMovementId: totals.cashMovementId, custody: custody?.mode ?? null, pendingCashSessionId: pending?.id ?? null },
   });
-  return { ...totals, conciliated: !!open };
+  return { total: totals.total, paid: totals.paid, conciliated: !!into };
 }
 
 /** Actualiza el teléfono del cliente vinculado si recepción lo cambió en la reserva. */
@@ -519,7 +529,14 @@ export const reservationsService = {
     // R2-A · recibido (verificado) y gestionado (retenido + devuelto) para no confundir con «pagado».
     const recibido = r2(r.payments.filter((p) => p.verification === 'VERIFICADO').reduce((a, p) => a + Number(p.amount), 0));
     const gestionado = r2(gestiones.reduce((a, g) => a + g.gestionado, 0));
-    return { ...serialize(r, { cfg, prepagoAplicado: applied }), recibido, gestionado, gestiones, reprogramaciones, avisos };
+    const createdByName = r.createdByUserId ? (await cashRepository.userNames([r.createdByUserId])).get(r.createdByUserId) ?? null : null;
+    // FASE 2 · quién recibió cada pago y en qué caja (número/estado) para el estado financiero.
+    const [names, sessions] = await Promise.all([
+      cashRepository.userNames([...new Set(r.payments.map((p) => p.receivedByUserId).filter((x): x is string => !!x))]),
+      reservationCashRepository.sessionsInfo(r.payments.flatMap((p) => [p.cashSessionId, p.pendingCashSessionId]).filter((x): x is string => !!x)),
+    ]);
+    const owners = await cashRepository.userNames([...new Set([...sessions.values()].map((s) => s.openedByUserId).filter(Boolean))]);
+    return { ...serialize(r, { cfg, prepagoAplicado: applied, createdByName, names, sessions, owners }), recibido, gestionado, gestiones, reprogramaciones, avisos };
   },
 
   /**
@@ -563,13 +580,16 @@ export const reservationsService = {
     const branchId = requireActiveBranch(scope);
     const r = await this.getEntity(scope, id);
     const cfg = await reservationsConfigService.getForBranch(branchId);
-    const st = paymentStateOf(Number(r.total ?? 0), Number(r.paid ?? 0), cfg.adelantos.minimoPct);
+    // FASE 2 · el estado de pago considera también lo cobrado en la estadía (stayPaid), sin tocar «pagado».
+    const st = paymentStateOf(Number(r.total ?? 0), r2(Number(r.paid ?? 0) + Number(r.stayPaid ?? 0)), cfg.adelantos.minimoPct);
     const data: Prisma.ReservationUncheckedUpdateInput = { paymentStatus: st };
     const wasActive = r.status === 'PENDING' || r.status === 'CONFIRMED';
     const next = statusForState(st);
     if (wasActive) data.status = next;
     await reservationsRepository.patchHeader(id, data);
     const full = (await reservationsRepository.findById(id))!;
+    // FASE 2 · aviso diferenciado por WhatsApp cuando cambia el estado de pago derivado (nunca lanza).
+    if (r.paymentStatus !== st) void reservationWaEvents.onMoneyStateChanged(id, r.paymentStatus ?? null, st).catch(() => undefined);
     if (wasActive && r.status === 'PENDING' && next === 'CONFIRMED') {
       await reservationsRepository.addDocument(id, 'CONFIRMACION', { final: true, snapshot: await buildDocSnapshot(branchId, full) });
       void recordActivity(scope, {
@@ -615,10 +635,10 @@ export const reservationsService = {
     await reservationsRepository.addDocument(r.id, isConfirmed ? 'CONFIRMACION' : 'TENTATIVA', { final: isConfirmed, snapshot: await buildDocSnapshot(branchId, fullNew) });
     void recordActivity(scope, {
       activity: 'RESERVATION_CREATE', area: 'RESERVAS', entityId: r.id, reference: `Reserva ${code}`,
-      detail: `${dto.contacto.nombre ?? 'Cliente'} · ${dto.habitaciones.length} hab · ${dto.entradaAt.toLocaleString('es-PE')} · ${STATE_LABEL[st]}`,
+      detail: `${dto.contacto.nombre ?? 'Cliente'} · ${dto.habitaciones.length} hab · ${dto.entradaAt.toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short' })} · ${STATE_LABEL[st]}`,
       meta: { reservationId: r.id, code, rooms: dto.habitaciones.length, paymentStatus: st, paid: verifiedSum, porVerificar: r2(paidSum - verifiedSum), total },
     });
-    if (isConfirmed && cfg.notificaciones.confirmacion) notifyConfirmed(branchId, scope.userId, fullNew);
+    void reservationWaEvents.onCreated(r.id); // FASE 2 · mensaje diferenciado (nunca lanza)
     return this.getById(scope, r.id);
   },
 
@@ -647,7 +667,7 @@ export const reservationsService = {
     assertContactPhone(cfg, st, dto.contacto.telefono);
     await linkPeople(dto); // tras validar: un guardado rechazado no registra clientes
     const code = existing.code ?? (dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`);
-    const { input } = await buildInput(branchId, scope, dto, code, { paid, status: statusForState(st), paymentStatus: st, cfg, priced });
+    const { input } = await buildInput(branchId, scope, dto, code, { paid, status: statusForState(st), paymentStatus: st, cfg, priced }, existing);
     const { reservation, ...rest } = input;
     // Conserva la aceptación ya registrada y su fecha si el asistente no la cambia.
     const headerUpdate: Prisma.ReservationUncheckedUpdateInput = { ...reservation, branchId: undefined, createdByUserId: undefined };

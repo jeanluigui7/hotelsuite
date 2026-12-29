@@ -64,20 +64,34 @@ export const cashRepository = {
     const map = new Map<string, number>();
     if (!sessionIds.length) return map;
     const round = (n: number): number => Math.round(n * 100) / 100;
-    const [pays, movs] = await Promise.all([
+    // FASE 2 · money of reservations/advances (cash AND virtual) is collection of the shift; refunds
+    // subtract from it. A movement counts as reservation money by its category or because a reservation
+    // payment/advance/refund is linked to it. Other movements: only virtual INs (cash ones are drawer adjustments).
+    const RESV_CATS = ['RESERVA', 'ANTICIPO', 'DEVOLUCION'];
+    const [pays, movs, lp, la, lr] = await Promise.all([
       prisma.payment.groupBy({
         by: ['cashSessionId'],
         where: { cashSessionId: { in: sessionIds }, sale: { status: { not: 'CANCELLED' } } },
         _sum: { amount: true },
       }),
-      prisma.cashMovement.groupBy({
-        by: ['cashSessionId'],
-        where: { cashSessionId: { in: sessionIds }, type: 'IN', voided: false, method: { notIn: ['CASH'] }, NOT: { method: null } },
-        _sum: { amount: true },
+      prisma.cashMovement.findMany({
+        where: { cashSessionId: { in: sessionIds }, voided: false },
+        select: { id: true, cashSessionId: true, type: true, method: true, category: true, amount: true },
       }),
+      prisma.reservationPayment.findMany({ where: { cashSessionId: { in: sessionIds }, cashMovementId: { not: null } }, select: { cashMovementId: true } }),
+      prisma.advance.findMany({ where: { cashSessionId: { in: sessionIds }, cashMovementId: { not: null } }, select: { cashMovementId: true } }),
+      prisma.reservationRefund.findMany({ where: { cashSessionId: { in: sessionIds }, cashMovementId: { not: null } }, select: { cashMovementId: true } }),
     ]);
+    const linked = new Set([...lp, ...la, ...lr].map((x) => x.cashMovementId).filter((x): x is string => !!x));
     for (const p of pays) if (p.cashSessionId) map.set(p.cashSessionId, round(Number(p._sum.amount ?? 0)));
-    for (const m of movs) if (m.cashSessionId) map.set(m.cashSessionId, round((map.get(m.cashSessionId) ?? 0) + Number(m._sum.amount ?? 0)));
+    for (const m of movs) {
+      const amount = Number(m.amount);
+      const resv = RESV_CATS.includes(m.category ?? '') || linked.has(m.id);
+      let delta = 0;
+      if (resv) delta = m.type === 'IN' ? amount : -amount;
+      else if (m.type === 'IN' && m.method && m.method !== 'CASH') delta = amount;
+      if (delta) map.set(m.cashSessionId, round((map.get(m.cashSessionId) ?? 0) + delta));
+    }
     return map;
   },
 
@@ -116,6 +130,11 @@ export const cashRepository = {
 
   listMovements(cashSessionId: string) {
     return prisma.cashMovement.findMany({ where: { cashSessionId, voided: false }, orderBy: { createdAt: 'asc' } });
+  },
+
+  /** FASE 2 · all movements of the session INCLUDING the voided ones (shown as ANULADO, out of totals). */
+  listMovementsAll(cashSessionId: string) {
+    return prisma.cashMovement.findMany({ where: { cashSessionId }, orderBy: { createdAt: 'asc' } });
   },
 
   /** Movimientos del turno con el nombre del usuario que los registró (para la vista de caja).

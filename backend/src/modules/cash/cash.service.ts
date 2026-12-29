@@ -5,6 +5,8 @@ import { pageMeta, toPrismaPaging, type PaginationParams } from '../../shared/pa
 import { requireActiveBranch } from '../../shared/scope';
 import { prisma } from '../../config/prisma';
 import { cashRepository } from './cash.repository';
+import { RESERVATION_CASH_CATEGORIES, reservationCashRepository } from '../reservations/reservation-cash.repository';
+import { refreshSaleReservationMoney } from '../reservations/reservation-money';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { PAYMENT_METHODS, requiresReference, PAYMENT_REFERENCE_REQUIRED } from '../../shared/payments';
 import { operationsConfigService, commissionSnapshot } from '../operations-config/operations-config.service';
@@ -43,6 +45,17 @@ function snapshotMovement(m: {
     note: m.note ?? null,
     category: m.category ?? null,
   };
+}
+
+/**
+ * FASE 2 · Los movimientos de reservas, anticipos y devoluciones no se anulan/corrigen desde la caja
+ * genérica: hacerlo dejaría el pago de la reserva desalineado. Se gestionan desde la reserva / bandeja
+ * («Anular registro incorrecto» / «Corregir importe o método»).
+ */
+async function assertNotReservationMovement(mov: { id: string; category: string | null }, action: 'anular' | 'corregir'): Promise<void> {
+  if (RESERVATION_CASH_CATEGORIES.includes(mov.category ?? '') || (await reservationCashRepository.isLinked(mov.id))) {
+    throw new ConflictError(`Este movimiento pertenece a una reserva o anticipo: no se puede ${action} desde Caja. Hazlo desde la reserva (Reservas › detalle › Pagos) o desde la bandeja «Conciliaciones y devoluciones».`);
+  }
 }
 
 /** Parsea el JSON de denominaciones del cierre; null si no hay o es inválido. */
@@ -119,6 +132,9 @@ export const cashService = {
     const session = await cashRepository.findOpen(branchId);
     if (!session) throw new NotFoundError('No hay un turno abierto');
     const summary = await sessionSummary(session.id, Number(session.openingAmount));
+    // FASE 2 · cobros en efectivo de reservas aún sin confirmar: no bloquean el cierre (se avisa en la UI);
+    // al cerrar la caja pasan a la bandeja como «verificado sin caja».
+    const pendingReceipts = await reservationCashRepository.countPendingReceipts(session.id);
     const closed = await cashRepository.close(session.id, {
       closingAmount: dto.closingAmount,
       expectedAmount: summary.expectedCash,
@@ -133,11 +149,12 @@ export const cashService = {
       activity: 'CASH_CLOSE', area: 'CAJA', entityId: closed.id,
       reference: `Caja #${closed.number ?? session.number ?? ''}`.trim(),
       detail: `Caja cerrada · Contado S/ ${Number(dto.closingAmount).toFixed(2)} · Cuadre S/ ${difference.toFixed(2)}`,
-      meta: { sessionId: closed.id, number: closed.number ?? session.number, counted: Number(dto.closingAmount), expected: summary.expectedCash, difference },
+      meta: { sessionId: closed.id, number: closed.number ?? session.number, counted: Number(dto.closingAmount), expected: summary.expectedCash, difference, pendingReceipts },
     });
     return {
       session: closed,
       summary,
+      pendingReceipts,
       // Cuadre = contado − esperado A ENTREGAR (esperado del cajón − caja base). El contado
       // (closingAmount) NO incluye la base; el esperado sí. Igual que el ticket de cuadre.
       difference,
@@ -384,8 +401,24 @@ export const cashService = {
       const session = await cashRepository.findById(m.cashSessionId);
       assertCashVisibleToRole(scope, session?.auditStatus);
       const history = await this.buildHistory(m.id);
+      // FASE 2 · origen en reservas: código, pago/anticipo/devolución, quién recibió el dinero y cómo se vinculó a caja.
+      const link = (await reservationCashRepository.linksForMovements([m.id])).get(m.id) ?? null;
+      const linkNames = link ? await cashRepository.userNames([link.receivedByUserId, link.createdByUserId].filter((x): x is string => !!x)) : new Map<string, string>();
+      const LINK_MODE: Record<string, string> = { REGISTRO: 'Registrado en caja al cobrar', CONFIRMACION: 'Confirmado por el responsable de caja', VINCULO: 'Vinculado a un movimiento existente', CONCILIACION: 'Conciliado en caja abierta', HISTORICO: 'Regularizado en la caja original' };
+      const KIND: Record<string, string> = { ANTICIPO_RESERVA: 'Anticipo de reserva', ABONO: 'Abono adicional', ANTICIPO: 'Anticipo', DEVOLUCION: 'Devolución' };
+      const reservation = link
+        ? {
+            source: link.source, id: link.id, reservationId: link.reservationId, code: link.code, client: link.client,
+            kind: link.kind, kindLabel: KIND[link.kind] ?? link.kind, amount: link.amount, method: link.method, verification: link.verification,
+            receivedBy: link.receivedByUserId ? linkNames.get(link.receivedByUserId) ?? null : null,
+            registeredBy: link.createdByUserId ? linkNames.get(link.createdByUserId) ?? null : null,
+            linkMode: link.cashLinkMode, linkModeLabel: link.cashLinkMode ? LINK_MODE[link.cashLinkMode] ?? link.cashLinkMode : null,
+            regularizationReason: link.regularizationReason, paidAt: link.paidAt,
+          }
+        : null;
       return {
         kind: 'MOVEMENT' as const,
+        reservation,
         id: m.id,
         time: m.createdAt,
         type: m.type,
@@ -496,6 +529,8 @@ export const cashService = {
       });
       await cashRepository.markAdjusted(target.id);
     }
+    // FASE 2 · si la deuda es de una estancia de reserva, actualiza su «cobrado en estadía» y su saldo.
+    await refreshSaleReservationMoney(result.saleId);
     return { ...result, sessionId: target.id, mode };
   },
 
@@ -582,13 +617,14 @@ export const cashService = {
     const mov = await cashRepository.findMovement(id);
     if (!mov || mov.branchId !== branchId) throw new NotFoundError('Movimiento no encontrado');
     if (mov.voided) throw new ConflictError('El movimiento está anulado; no puede corregirse');
+    await assertNotReservationMovement(mov, 'corregir');
     const before = snapshotMovement(mov);
     const data: { type?: string; amount?: number; concept?: string; method?: string; reference?: string | null; note?: string | null; category?: string } = {
       type: dto.type, amount: dto.amount, concept: dto.concept, category: dto.category,
     };
-    // Si pasa a egreso, el método vuelve a efectivo (el método solo aplica a ingresos).
-    if (dto.type === 'OUT') data.method = 'CASH';
-    else if (dto.method !== undefined) data.method = dto.method;
+    // FASE 2 · se conserva el método del movimiento salvo que se cambie explícitamente (antes, pasar a
+    // egreso forzaba efectivo y corrompía devoluciones/egresos virtuales).
+    if (dto.method !== undefined) data.method = dto.method;
     if (dto.reference !== undefined) data.reference = dto.reference.trim() || null;
     if (dto.note !== undefined) data.note = dto.note.trim() || null;
     const updated = await cashRepository.updateMovement(id, data);
@@ -614,6 +650,7 @@ export const cashService = {
     const mov = await cashRepository.findMovement(id);
     if (!mov || mov.branchId !== branchId) throw new NotFoundError('Movimiento no encontrado');
     if (mov.voided) throw new ConflictError('El movimiento ya está anulado');
+    await assertNotReservationMovement(mov, 'anular');
     await cashRepository.voidMovement(id, scope.userId, reason?.trim() || null);
     await cashRepository.createIntervention({
       branchId,
@@ -643,7 +680,7 @@ export const cashService = {
 
     const [sales, movements] = await Promise.all([
       cashRepository.sessionSales(id),
-      cashRepository.listMovements(id),
+      cashRepository.listMovementsAll(id), // FASE 2 · incluye anulados (se muestran como ANULADO)
     ]);
     // Cobros recibidos en este turno de ventas de OTRO turno (deudas previas, ej. renovación de ayer
     // pagada hoy): ya suman en el total por método, pero sin fila propia en los movimientos.
@@ -716,6 +753,9 @@ export const cashService = {
       id: string; saleId: string | null; time: Date; type: string; concepto: string; tipo: string; guest: string | null; description: string;
       amount: number; method: string; status: 'NORMAL' | 'ANULADO'; verify?: string | null; unregistered?: boolean; courtesy?: boolean; modality?: string;
       room?: string | null; stayId?: string | null;
+      // FASE 2 · movimientos de reservas/anticipos/devoluciones (acciones redirigen a la reserva).
+      reservationId?: string | null; reservationCode?: string | null; moneySource?: string | null; moneyId?: string | null;
+      direction?: 'IN' | 'OUT'; responsable?: string | null;
     }[] = [];
     // Desglose por categoría y método basado en PAGOS reales (distribuye pagos mixtos por peso de
     // cada categoría en la venta) → el total por método SIEMPRE cuadra con el total de la categoría.
@@ -840,21 +880,66 @@ export const cashService = {
     let movInCash = 0; // ingresos que entran al CAJÓN (efectivo) → afectan el cuadre
     let movOut = 0;
     let movOutVirtual = 0; // R2-A · egresos virtuales (devoluciones): no salen del cajón
+    let voidedMovs = 0; // FASE 2 · movimientos anulados (visibles como ANULADO, fuera de los totales)
     const virtualMovs: { method: string; amount: number }[] = []; // ingresos virtuales (Yape/etc.)
+    // FASE 2 · recaudación anticipada de reservas/anticipos (y sus devoluciones) por método. NO es venta de
+    // hospedaje (no entra a cards.ventasHospedaje ni a categories): el check-in acredita ese dinero con un
+    // pago RESERVA fuera de caja, así que no se cuenta dos veces. Suma al total por método/recaudado y el
+    // efectivo cuenta UNA vez en el esperado (vía byMethod.CASH, no en «ajustes»).
+    const reservas = { total: 0, ingresos: 0, devoluciones: 0, count: 0, byMethod: {} as Record<string, number> };
+    const resvLinks = await reservationCashRepository.linksForMovements(movements.map((m) => m.id));
+    const resvUserIds = new Set<string>();
+    for (const m of movements) if (m.createdByUserId) resvUserIds.add(m.createdByUserId);
+    for (const l of resvLinks.values()) { if (l.receivedByUserId) resvUserIds.add(l.receivedByUserId); if (l.createdByUserId) resvUserIds.add(l.createdByUserId); }
+    const resvNames = resvUserIds.size ? await cashRepository.userNames([...resvUserIds]) : new Map<string, string>();
+    const RESV_KIND_LABEL: Record<string, string> = { ANTICIPO_RESERVA: 'Anticipo de reserva', ABONO: 'Abono adicional', ANTICIPO: 'Anticipo', DEVOLUCION: 'Devolución' };
+    const CAT_KIND: Record<string, string> = { RESERVA: 'Pago de reserva', ANTICIPO: 'Anticipo', DEVOLUCION: 'Devolución' };
     for (const m of movements) {
       const amount = Number(m.amount);
       const mMethod = m.method ?? 'CASH';
-      if (m.type === 'IN') {
+      const concept = m.concept || '';
+      const roomM = concept.match(/hab\.?\s*([^\s,;–-]+)/i);
+      const link = resvLinks.get(m.id);
+      const isResv = !!link || RESERVATION_CASH_CATEGORIES.includes(m.category ?? '');
+      if (isResv) {
+        // Concepto HOSPEDAJE · Tipo RESERVA (nunca AJUSTES/INGRESO). Descripción: anticipo / abono adicional /
+        // devolución + código + cliente + responsable (quien recibió o entregó el dinero).
+        const kindLabel = link ? RESV_KIND_LABEL[link.kind] : CAT_KIND[m.category ?? ''] ?? 'Reserva';
+        const respId = link?.receivedByUserId ?? link?.createdByUserId ?? m.createdByUserId;
+        const resp = respId ? resvNames.get(respId) ?? null : null;
+        const description = link
+          ? `${kindLabel} ${link.code} · ${link.client}${resp ? ` · Resp.: ${resp}` : ''}`
+          : `${kindLabel} · ${cleanDesc(concept)}${resp ? ` · Resp.: ${resp}` : ''}`;
+        if (m.voided) {
+          voidedMovs = round(voidedMovs + amount);
+        } else {
+          const signed = m.type === 'IN' ? amount : -amount;
+          reservas.total = round(reservas.total + signed);
+          reservas.byMethod[mMethod] = round((reservas.byMethod[mMethod] ?? 0) + signed);
+          if (m.type === 'IN') reservas.ingresos = round(reservas.ingresos + amount);
+          else reservas.devoluciones = round(reservas.devoluciones + amount);
+          reservas.count++;
+        }
+        feed.push({
+          id: m.id, saleId: null, time: m.createdAt, type: 'RESERVA', concepto: 'HOSPEDAJE', tipo: 'RESERVA', guest: link?.client ?? null,
+          description, amount, method: mMethod, status: m.voided ? 'ANULADO' : 'NORMAL', room: null,
+          reservationId: link?.reservationId ?? null, reservationCode: link?.code ?? null, moneySource: link?.source ?? (m.category ?? null), moneyId: link?.id ?? null,
+          direction: m.type === 'IN' ? 'IN' : 'OUT', responsable: resp,
+        });
+        continue;
+      }
+      const isOut = m.type !== 'IN';
+      const ajTipo = /entrega de vuelto/i.test(concept) ? 'ENTREGA DE VUELTO' : /vuelto/i.test(concept) ? 'VUELTO PENDIENTE' : isOut ? 'EGRESO' : 'INGRESO';
+      if (m.voided) {
+        // Anulado: visible para trazabilidad, fuera de todos los totales.
+        voidedMovs = round(voidedMovs + amount);
+      } else if (m.type === 'IN') {
         if (mMethod === 'CASH') movInCash = round(movInCash + amount);
         else virtualMovs.push({ method: mMethod, amount }); // no es efectivo del cajón
       } else {
         if (mMethod === 'CASH') movOut = round(movOut + amount); // egresos en efectivo: restan del cajón
         else movOutVirtual = round(movOutVirtual + amount);
       }
-      const concept = m.concept || '';
-      const roomM = concept.match(/hab\.?\s*([^\s,;–-]+)/i);
-      const isOut = m.type !== 'IN';
-      const ajTipo = /entrega de vuelto/i.test(concept) ? 'ENTREGA DE VUELTO' : /vuelto/i.test(concept) ? 'VUELTO PENDIENTE' : isOut ? 'EGRESO' : 'INGRESO';
       feed.push({
         id: m.id,
         saleId: null,
@@ -866,7 +951,7 @@ export const cashService = {
         description: cleanDesc(concept),
         amount,
         method: mMethod, // método real del movimiento (antes se forzaba a Efectivo)
-        status: 'NORMAL',
+        status: m.voided ? 'ANULADO' : 'NORMAL',
         room: roomM ? roomM[1] : null,
       });
     }
@@ -984,6 +1069,9 @@ export const cashService = {
     // Los ingresos VIRTUALES registrados como movimiento (ej. FRIOBAR por Yape) suman a su método,
     // no al efectivo (así el total por método está completo y no inflan el cuadre de caja).
     for (const v of virtualMovs) byMethod[v.method] = round((byMethod[v.method] ?? 0) + v.amount);
+    // FASE 2 · reservas/anticipos (efectivo y virtual) suman a su método; las devoluciones restan del suyo.
+    // El efectivo de reservas entra al esperado UNA vez por byMethod.CASH (ya no está en ingresos/ajustes).
+    for (const [mth, amt] of Object.entries(reservas.byMethod)) byMethod[mth] = round((byMethod[mth] ?? 0) + amt);
     cards.efectivo = byMethod['CASH'] ?? 0;
     const total = round(Object.values(byMethod).reduce((a, b) => a + b, 0));
 
@@ -1023,7 +1111,8 @@ export const cashService = {
         auditObservation: session.auditObservation,
       },
       cards,
-      methodBar: { byMethod, ingresos: movInCash, egresos: movOut, egresosVirtuales: movOutVirtual, anulaciones, total },
+      methodBar: { byMethod, ingresos: movInCash, egresos: movOut, egresosVirtuales: movOutVirtual, anulaciones, anulacionesMovimientos: voidedMovs, total },
+      reservas, // FASE 2 · recaudación anticipada de reservas/anticipos (− devoluciones), por método; ya incluida en byMethod/total
       movements: feed,
       virtualPayments,
       interventions,

@@ -1105,8 +1105,8 @@ model Reservation {
   policyVersion      String?
   advanceRequired    Decimal?  @db.Decimal(10, 2)
   tentativeDueAt     DateTime?
-  cancellationTerms  String?
-  noShowTerms        String?
+  cancellationTerms  String?   @db.NVarChar(Max)
+  noShowTerms        String?   @db.NVarChar(Max)
   acceptance         String    @default("PENDIENTE") // PENDIENTE | REGISTRADA
   acceptanceAt       DateTime?
   // Cochera
@@ -1116,6 +1116,19 @@ model Reservation {
   parkingPrice       Decimal?  @db.Decimal(10, 2)
   parkingPlates      String? // CSV simple
   toleranceMin       Int? // R3 · tolerancia de llegada acordada (null = la de Políticas)
+  // FASE 2 · datos anticipados para comprobante (solo informativos: NO disparan emisión electrónica).
+  invoiceType        String? // BOLETA | FACTURA | DESPUES
+  invoiceDocType     String?
+  invoiceDocNumber   String?
+  invoiceName        String?
+  invoiceAddress     String?
+  // FASE 2 · condiciones congeladas al contratar (cambios posteriores de Políticas no las alteran).
+  paymentTerms       String?   @db.NVarChar(Max)
+  rescheduleTerms    String?   @db.NVarChar(Max)
+  acceptanceText     String?   @db.NVarChar(Max)
+  policySnapshot     String?   @db.NVarChar(Max) // JSON: políticas vigentes al crear la reserva
+  // FASE 2 · cobrado en estadía: pagos reales de las estadías de la reserva (sin el crédito del prepago).
+  stayPaid           Decimal?  @db.Decimal(10, 2)
   // Notas
   internalNote       String?
   clientNote         String?
@@ -1339,69 +1352,86 @@ model ReservationGuest {
 
 /// Pago recibido a nivel de reserva (NO mueve caja todavía — eso es ETAPA 3).
 model ReservationPayment {
-  id                  String    @id @default(uuid())
-  reservationId       String
-  amount              Decimal   @db.Decimal(10, 2)
-  method              String
-  destination         String?
-  reference           String?
-  note                String?
-  kind                String    @default("RECIBIDO") // RECIBIDO | ANTICIPO_APLICADO
-  advanceId           String?
-  paidAt              DateTime  @default(now())
-  createdByUserId     String?
+  id                    String    @id @default(uuid())
+  reservationId         String
+  amount                Decimal   @db.Decimal(10, 2)
+  method                String
+  destination           String?
+  reference             String?
+  note                  String?
+  kind                  String    @default("RECIBIDO") // RECIBIDO | ANTICIPO_APLICADO
+  advanceId             String?
+  paidAt                DateTime  @default(now())
+  createdByUserId       String?
   // ETAPA 3 · enlace a caja real: si hay turno abierto el pago genera un CashMovement IN y queda
   // conciliado; sin turno abierto se registra igual y queda "pendiente de conciliar" (conciliated=false).
-  cashMovementId      String?
-  cashSessionId       String?
-  conciliated         Boolean   @default(false)
+  cashMovementId        String?
+  cashSessionId         String?
+  conciliated           Boolean   @default(false)
   // R1-B4 · verificación y conciliación manual. Solo VERIFICADO suma al pagado/adelanto mínimo.
-  verification        String    @default("VERIFICADO") // POR_VERIFICAR | VERIFICADO | ANULADO
-  verifiedAt          DateTime?
-  verifiedByUserId    String?
-  conciliatedAt       DateTime?
-  conciliatedByUserId String?
-  voidedAt            DateTime?
-  voidedByUserId      String?
-  voidReason          String?
+  verification          String    @default("VERIFICADO") // POR_VERIFICAR | VERIFICADO | ANULADO
+  verifiedAt            DateTime?
+  verifiedByUserId      String?
+  conciliatedAt         DateTime?
+  conciliatedByUserId   String?
+  voidedAt              DateTime?
+  voidedByUserId        String?
+  voidReason            String?
+  // FASE 2 · custodia del efectivo y vínculo con caja.
+  receivedByUserId      String? // quién recibió físicamente el dinero (puede diferir de quien registra)
+  cashLinkMode          String? // REGISTRO | CONFIRMACION | VINCULO | CONCILIACION | HISTORICO
+  pendingCashSessionId  String? // caja cuyo dueño debe confirmar la recepción física del efectivo
+  cashConfirmState      String? // PENDIENTE | CONFIRMADO | RECHAZADO
+  cashConfirmedAt       DateTime?
+  cashConfirmedByUserId String?
+  regularizationReason  String?
 
   reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([reservationId])
+  @@index([pendingCashSessionId])
 }
 
 /// Anticipo de un cliente sin reserva definida (saldo a favor que luego se aplica).
 model Advance {
-  id                  String    @id @default(uuid())
-  branchId            String
-  code                String? // A-0001
-  clientName          String
-  phone               String?
-  amount              Decimal   @db.Decimal(10, 2) // importe recibido
-  applied             Decimal   @default(0) @db.Decimal(10, 2) // importe aplicado a reservas
-  status              String    @default("POR_APLICAR") // POR_APLICAR | PARCIAL | APLICADO
-  method              String?
-  destination         String?
-  reference           String?
-  note                String?
-  createdByUserId     String?
+  id                    String    @id @default(uuid())
+  branchId              String
+  code                  String? // A-0001
+  clientName            String
+  phone                 String?
+  amount                Decimal   @db.Decimal(10, 2) // importe recibido
+  applied               Decimal   @default(0) @db.Decimal(10, 2) // importe aplicado a reservas
+  status                String    @default("POR_APLICAR") // POR_APLICAR | PARCIAL | APLICADO
+  method                String?
+  destination           String?
+  reference             String?
+  note                  String?
+  createdByUserId       String?
   // ETAPA 3 · enlace a caja real al recibir el anticipo (igual criterio que ReservationPayment).
-  cashMovementId      String?
-  cashSessionId       String?
-  conciliated         Boolean   @default(false)
+  cashMovementId        String?
+  cashSessionId         String?
+  conciliated           Boolean   @default(false)
   // R1-B4 · verificación y conciliación manual. Un anticipo POR_VERIFICAR no se puede aplicar.
-  verification        String    @default("VERIFICADO") // POR_VERIFICAR | VERIFICADO | ANULADO
-  verifiedAt          DateTime?
-  verifiedByUserId    String?
-  conciliatedAt       DateTime?
-  conciliatedByUserId String?
-  voidedAt            DateTime?
-  voidedByUserId      String?
-  voidReason          String?
+  verification          String    @default("VERIFICADO") // POR_VERIFICAR | VERIFICADO | ANULADO
+  verifiedAt            DateTime?
+  verifiedByUserId      String?
+  conciliatedAt         DateTime?
+  conciliatedByUserId   String?
+  voidedAt              DateTime?
+  voidedByUserId        String?
+  voidReason            String?
+  // FASE 2 · custodia del efectivo y vínculo con caja.
+  receivedByUserId      String? // quién recibió físicamente el dinero (puede diferir de quien registra)
+  cashLinkMode          String? // REGISTRO | CONFIRMACION | VINCULO | CONCILIACION | HISTORICO
+  pendingCashSessionId  String? // caja cuyo dueño debe confirmar la recepción física del efectivo
+  cashConfirmState      String? // PENDIENTE | CONFIRMADO | RECHAZADO
+  cashConfirmedAt       DateTime?
+  cashConfirmedByUserId String?
+  regularizationReason  String?
   // R2-B · saldo a favor generado al reprogramar una reserva (sin nuevo ingreso en caja).
-  sourceReservationId String?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  sourceReservationId   String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   @@index([branchId])
 }

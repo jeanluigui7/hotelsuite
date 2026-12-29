@@ -6,9 +6,11 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { cashRepository } from '../cash/cash.repository';
 import { reservationsConfigService, type ReservasConfigDto } from '../reservations-config/reservations-config.service';
 import { canApprove } from './payment-verification';
+import { reservationWaEvents } from './reservation-wa-events';
 import { reservationsRepository, type ReservationFull } from './reservations.repository';
 import { reservationSettlementRepository as repo, REFUND_ALREADY, type RefundMovement } from './reservation-settlement.repository';
 import type { ExecuteRefundDto, SettleReservationDto, SettlementKind } from './reservations.schema';
+import { frozenTexts, parsePolicySnapshot } from './reservation-conditions';
 
 /**
  * R2-A · Gestión del dinero al cancelar una reserva (total o por habitación), registrar No show o
@@ -157,7 +159,9 @@ async function buildProposal(scope: RequestScope, r: ReservationFull, cfg: Reser
   const pen = penaltyFor(kind, cfg, horasParaIngreso);
   const penalidad = { pct: pen.pct, base: full ? totalActual : targetPrice, motivo: pen.motivo };
   const retencionSugerida = proposedRetention({ penalidad }, importeSugerido);
-  const politicaTexto = kind === 'NO_SHOW' ? (r.noShowTerms || cfg.cancelacion.textoNoShow || null) : (r.cancellationTerms || cfg.cancelacion.textoCancelacion || null);
+  // FASE 2 · texto congelado en la reserva (completo); reservas previas sin texto → el de Políticas vigente.
+  const terms = frozenTexts(r, parsePolicySnapshot(r.policySnapshot));
+  const politicaTexto = kind === 'NO_SHOW' ? (terms.noShow || cfg.cancelacion.textoNoShow || null) : (terms.cancelacion || cfg.cancelacion.textoCancelacion || null);
 
   return {
     target,
@@ -264,10 +268,17 @@ export const reservationSettlementService = {
 
     const full = p.alcance === 'TOTAL';
     const unitsJson = JSON.stringify(p.unidades.filter((u) => u.gestionada).map((u) => ({ id: u.id, label: u.label, price: u.precio, abono: u.abonoAsignado })));
+    // FASE 2 · la política de la reserva es la CONGELADA al contratar (si existe); los % aplicados siguen
+    // siendo los de la propuesta (sin cambio en la lógica de penalidades).
+    const frozen = parsePolicySnapshot(r.policySnapshot);
     const policySnapshot = JSON.stringify({
       penalidadPct: cfg.cancelacion.penalidadPct, ventanaSinPenalidadHoras: cfg.cancelacion.ventanaSinPenalidadHoras,
       noShowPenalidadPct: cfg.cancelacion.noShowPenalidadPct, devoluciones: cfg.devoluciones, repartoPersonalizado: cfg.repartoAbono.permitirPersonalizado,
       texto: p.politicaTexto, horasParaIngreso: p.horasParaIngreso,
+      fuente: frozen && !frozen.parcial ? 'RESERVA' : 'VIGENTE',
+      politicaReserva: frozen?.politica ?? (r.policyName ? { nombre: r.policyName, version: r.policyVersion } : null),
+      condicionesContratadas: frozen?.cancelacion ?? null,
+      congeladaAt: frozen && !frozen.parcial ? frozen.frozenAt : null,
     });
     const res = await repo.apply({
       reservationId: id, branchId, userId: scope.userId, unitIds: target.map((u) => u.id),
@@ -292,11 +303,14 @@ export const reservationSettlementService = {
       detail: `${KIND_LABEL[dto.tipo]} · ${hab}${dinero} · ${TREATMENT_LABEL[treatment]}${exceptions.length ? ' · EXCEPCIÓN aprobada' : ''} · Motivo: ${motivo}`,
       meta: { reservationId: id, settlementId: res.settlementId, refundId: res.refundId, cashMovementId: res.cashMovementId, kind: dto.tipo, scope: p.alcance, affected, retained: retener, refund: devolver, treatment, exception: exceptions },
     });
+    // FASE 2 · aviso al cliente desde el servidor (plantilla de WhatsApp › Mensajes; idempotente por gestión).
+    const whatsapp = await reservationWaEvents.onSettled(id, res.settlementId, dto.tipo, scope.userId);
     return {
       settlementId: res.settlementId,
       refundId: res.refundId,
       devolucion: devolver > EPS ? (refund?.movement ? 'REALIZADA' : 'PENDIENTE') : null,
       notificar: cfg.notificaciones.cancelacion,
+      whatsapp,
     };
   },
 

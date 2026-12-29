@@ -4,6 +4,7 @@ import { authenticate } from '../../middlewares/auth.middleware';
 import { tenant } from '../../middlewares/tenant.middleware';
 import { requirePermission } from '../../middlewares/rbac.middleware';
 import { cashController } from './cash.controller';
+import { reservationCashController } from '../reservations/reservation-cash.controller';
 
 export const cashRouter = Router();
 
@@ -20,6 +21,11 @@ cashRouter.put('/cash/movements/:id', requirePermission('finance', 'edit'), asyn
 cashRouter.delete('/cash/movements/:id', requirePermission('finance', 'edit'), asyncHandler(cashController.deleteMovement));
 cashRouter.post('/cash/sessions/:id/reopen', requirePermission('finance', 'edit'), asyncHandler(cashController.reopen));
 cashRouter.post('/cash/sessions/:id/audit', requirePermission('finance', 'edit'), asyncHandler(cashController.auditAction));
+
+// FASE 2 · efectivo de reservas/anticipos registrado por otro usuario: lo confirma (o rechaza) el dueño de la caja.
+cashRouter.get('/cash/pending-receipts', requirePermission('finance', 'view'), asyncHandler(reservationCashController.pendingReceipts));
+cashRouter.post('/cash/pending-receipts/:source/:id/confirm', requirePermission('finance', 'create'), asyncHandler(reservationCashController.confirmReceipt));
+cashRouter.post('/cash/pending-receipts/:source/:id/reject', requirePermission('finance', 'create'), asyncHandler(reservationCashController.rejectReceipt));
 
 // Detalle del turno para el modal de caja (Finanzas).
 cashRouter.get('/cash/sessions/:id/detail', requirePermission('finance', 'view'), asyncHandler(cashController.detail));

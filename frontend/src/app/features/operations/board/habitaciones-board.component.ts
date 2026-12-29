@@ -24,6 +24,10 @@ import { docLabel, natLabel } from '../services/operations.models';
 import type { ActiveStay, CheckoutSummary, FaultCatalogCategory, FaultSeverity, Maintenance, ReportFaultLine, ReservaProxima, RoomMapItem } from '../services/operations.models';
 import { AnulacionService } from '../../../shared/anulacion/anulacion.service';
 import { CheckInDialogComponent } from '../habitaciones/check-in-dialog.component';
+import { ReservasGestionDialogComponent } from '../reservas/reservas-gestion-dialog.component';
+import { ReservasReprogramarDialogComponent } from '../reservas/reservas-reprogramar-dialog.component';
+import type { Reserva } from '../reservas/reservas.model';
+import { ReservaAsignarDialogComponent } from './reserva-asignar-dialog.component';
 import { VentaProductosComponent } from './venta-productos.component';
 import { ServiciosPenalidadesComponent } from './servicios-penalidades.component';
 import { FolioEstanciaComponent } from './folio-estancia.component';
@@ -53,7 +57,7 @@ interface FaultLineUI {
   // OnPush: evita que eventos ajenos (polls/HTTP/overlays de otras partes) re-rendericen este
   // tablero enorme. El reloj interno (nowTick, 1 s, señal) garantiza refresco ≤1 s de todo el estado.
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, DecimalPipe, NgClass, NgTemplateOutlet, FormsModule, ButtonModule, SelectModule, InputTextModule, InputNumberModule, DatePickerModule, TooltipModule, DialogModule, CheckInDialogComponent, VentaProductosComponent, ServiciosPenalidadesComponent, FolioEstanciaComponent, FrigobarRepositionComponent, FrigobarInspectionComponent, FrigobarInventoryComponent, WaButtonComponent],
+  imports: [DatePipe, DecimalPipe, NgClass, NgTemplateOutlet, FormsModule, ButtonModule, SelectModule, InputTextModule, InputNumberModule, DatePickerModule, TooltipModule, DialogModule, CheckInDialogComponent, VentaProductosComponent, ServiciosPenalidadesComponent, FolioEstanciaComponent, FrigobarRepositionComponent, FrigobarInspectionComponent, FrigobarInventoryComponent, WaButtonComponent, ReservasGestionDialogComponent, ReservasReprogramarDialogComponent, ReservaAsignarDialogComponent],
   template: `
     <section class="board">
       <header class="top">
@@ -98,7 +102,10 @@ interface FaultLineUI {
                     <span class="cc-type">{{ abbr(r.roomType.name) }}</span>
                     @if (menuRoomId() === r.id) {
                       <div class="cc-pop" (click)="$event.stopPropagation()">
-                        @if (r.status === 'FREE' || r.status === 'RESERVADA') { <button (click)="act(r, 'checkin')"><i class="pi pi-sign-in"></i> Registrar</button> }
+                        @if (r.status === 'FREE' || r.status === 'RESERVADA') {
+                          @if (showRegistrar(r)) { <button (click)="act(r, 'checkin')"><i class="pi pi-sign-in"></i> Registrar</button> }
+                          @if (arrivalOf(r)) { <button (click)="act(r, 'llegada')"><i class="pi pi-user-plus"></i> Confirmar llegada</button> }
+                        }
                         @if (r.status === 'OCCUPIED') {
                           <button (click)="act(r, 'folio')"><i class="pi pi-search"></i> Ver folio</button>
                           <button (click)="act(r, 'renovar')"><i class="pi pi-refresh"></i> Renovar</button>
@@ -205,7 +212,7 @@ interface FaultLineUI {
               </div>
             </article>
           } @else {
-            <article class="card" [style.background]="st(r).gradient">
+            <article class="card" [class.has-resv]="!!r.reservaProxima && isReservadaView(r)" [style.background]="st(r).gradient">
               <button class="ra-menu" (click)="toggleActions(r.id, $event)" pTooltip="Acciones de habitación" tooltipPosition="left"><i class="pi pi-ellipsis-h"></i></button>
               @if (actionsRoomId() === r.id) {
                 <div class="ra-pop" (click)="$event.stopPropagation()">
@@ -255,7 +262,9 @@ interface FaultLineUI {
                     @if (r.blocked) {
                       <button class="cta sm reg" disabled pTooltip="Habitación bloqueada por falla crítica" style="opacity:.6;cursor:not-allowed"><i class="pi pi-lock"></i> Bloqueada</button>
                     } @else {
-                      <button class="cta sm reg" (click)="openCheckIn(r)"><i class="pi pi-sign-in"></i> Registrar</button>
+                      <!-- Fase 2 · con reserva: CONFIRMADA (pagada) → solo «Confirmar llegada»; el resto → ambos. -->
+                      @if (showRegistrar(r)) { <button class="cta sm reg" (click)="openCheckIn(r)"><i class="pi pi-sign-in"></i> Registrar</button> }
+                      @if (arrivalOf(r); as rp) { <button class="cta sm arr" (click)="openConfirmArrival(r, rp)" [attr.aria-label]="'Confirmar llegada de la reserva ' + rp.codigo"><i class="pi pi-user-plus"></i> Confirmar llegada</button> }
                     }
                   }
                   @if (isAdminProfile()) { <button class="cta sm light" (click)="openEdit(r)"><i class="pi pi-pencil"></i> Editar</button> }
@@ -282,7 +291,7 @@ interface FaultLineUI {
     <ng-template #resvChip let-rp="rp" let-full="full">
       @if (full) {
         <button type="button" class="rbox" [ngClass]="'c-' + rp.condicion" (click)="goReserva(rp.reservationId); $event.stopPropagation()" [attr.aria-label]="'Ver reserva ' + rp.codigo">
-          <span class="rbox-h"><i class="pi" [ngClass]="condIcon(rp)"></i><b>RESERVA - {{ condLabel(rp) }}</b></span>
+          <span class="rbox-h"><i class="pi" [ngClass]="condIcon(rp)"></i><b>RESERVA {{ rp.condicion === 'LLEGADA_RETRASADA' ? '–' : '-' }} {{ condLabel(rp) }}</b></span>
           <span class="rbox-who">{{ rp.codigo }} · {{ rp.cliente }}</span>
           <dl class="rbox-dl">
             <div><dt>Entrada</dt><dd>{{ rp.entradaAt | date: 'dd/MM HH:mm' }}</dd></div>
@@ -296,7 +305,7 @@ interface FaultLineUI {
             @if (rp.condicion === 'TENTATIVA') {
               <div><dt>Pendiente de pago</dt><dd>S/ {{ rp.saldo | number: '1.2-2' }}</dd></div>
             }
-            @if (rp.condicion === 'NO_SHOW') {
+            @if (rp.condicion === 'LLEGADA_RETRASADA') {
               <div><dt>Desde la entrada</dt><dd>{{ minLabel(rp.minutosRetraso) }}@if (rp.toleranciaMin) { <small> (tol. {{ rp.toleranciaMin }} min)</small> }</dd></div>
               @if (rp.pagado > 0) {
                 <div><dt>Abonado</dt><dd>S/ {{ rp.pagado | number: '1.2-2' }}</dd></div>
@@ -306,16 +315,16 @@ interface FaultLineUI {
           </dl>
           @if (rp.condicion === 'CON_ANTICIPO' && rp.abonoInsuficiente) { <span class="rbox-warn"><i class="pi pi-exclamation-triangle"></i> ABONO INSUFICIENTE</span> }
           @if (rp.estado === 'EN_TOLERANCIA') { <span class="rbox-note"><i class="pi pi-clock"></i> Retraso {{ rp.minutosRetraso }} min · tolerancia hasta {{ rp.limiteAt | date: 'HH:mm' }}</span> }
-          @if (rp.condicion === 'NO_SHOW') { <span class="rbox-note">No se presentó tras la tolerancia · decide No show o seguir esperando</span> }
+          @if (rp.condicion === 'LLEGADA_RETRASADA') { <span class="rbox-note">Superó la tolerancia sin ingresar · la reserva sigue vigente (el No show es manual)</span> }
         </button>
       } @else {
         <button type="button" class="rsv" [class.tol]="rp.estado === 'EN_TOLERANCIA'" [class.out]="rp.estado === 'TOLERANCIA_AGOTADA'" (click)="goReserva(rp.reservationId); $event.stopPropagation()" [attr.aria-label]="'Ver reserva ' + rp.codigo">
           <span class="rsv-h"><i class="pi" [class.pi-calendar]="rp.estado === 'PROXIMA'" [class.pi-clock]="rp.estado === 'EN_TOLERANCIA'" [class.pi-exclamation-triangle]="rp.estado === 'TOLERANCIA_AGOTADA'"></i>
-            <b>{{ rp.estado === 'PROXIMA' ? 'RESERVA PRÓXIMA' : rp.estado === 'EN_TOLERANCIA' ? 'RETRASO ' + rp.minutosRetraso + ' MIN' : 'TOLERANCIA AGOTADA' }}</b></span>
+            <b>{{ rp.estado === 'PROXIMA' ? 'RESERVA PRÓXIMA' : rp.estado === 'EN_TOLERANCIA' ? 'RETRASO ' + rp.minutosRetraso + ' MIN' : 'LLEGADA RETRASADA' }}</b></span>
           <small>Entrada {{ rp.entradaAt | date: 'dd/MM HH:mm' }} · {{ rp.codigo }} · {{ rp.cliente }}@if (rp.estadoReserva === 'TENTATIVA') { · tentativa }</small>
           @if (rp.estado === 'PROXIMA') { <small>Se reserva desde las {{ rp.proteccionDesde | date: 'HH:mm' }} (alquileres previos deben salir antes)</small> }
           @if (rp.estado === 'EN_TOLERANCIA') { <small>Tolerancia hasta {{ rp.limiteAt | date: 'HH:mm' }}</small> }
-          @if (rp.estado === 'TOLERANCIA_AGOTADA') { <small>{{ rp.minutosRetraso }} min tarde · decide No show o seguir esperando</small> }
+          @if (rp.estado === 'TOLERANCIA_AGOTADA') { <small>{{ rp.minutosRetraso }} min tarde · superó la tolerancia (el No show es manual)</small> }
         </button>
       }
     </ng-template>
@@ -325,7 +334,22 @@ interface FaultLineUI {
       <button class="ra-i" (click)="actOn(r, 'cambiar')" [disabled]="!r.activeStay || !canChangeRoom()"><i class="pi pi-arrow-right-arrow-left"></i> Cambiar habitación</button>
       <button class="ra-i" (click)="actOn(r, 'reportar')"><i class="pi pi-exclamation-triangle"></i> Reportar falla</button>
       <button class="ra-i" (click)="actOn(r, 'verfallas')"><i class="pi pi-list"></i> Ver fallas</button>
-      <button class="ra-i" (click)="actOn(r, 'reserva')"><i class="pi pi-calendar"></i> Gestionar reserva</button>
+      @if (r.reservaProxima; as rp) {
+        <!-- Fase 2 · acciones sobre la reserva asignada a la habitación (según permisos y estado). -->
+        <button class="ra-i" (click)="actOn(r, 'reserva')"><i class="pi pi-calendar"></i> Gestionar reserva <span class="px rv">{{ rp.codigo }}</span></button>
+        @if (canOperateResv()) {
+          <button class="ra-i" (click)="actOn(r, 'resv-reprogramar')"><i class="pi pi-calendar-clock"></i> Reprogramar reserva</button>
+          <button class="ra-i" (click)="actOn(r, 'resv-cambiar')"><i class="pi pi-arrows-h"></i> Cambiar habitación de la reserva</button>
+          @if (resvCancelable(rp)) {
+            <button class="ra-i dg" (click)="actOn(r, 'resv-cancelar')"><i class="pi pi-times-circle"></i> Cancelar reserva</button>
+          }
+          @if (resvNoShowAllowed(rp)) {
+            <button class="ra-i dg" (click)="actOn(r, 'resv-noshow')"><i class="pi pi-user-minus"></i> Marcar No show</button>
+          }
+        }
+      } @else {
+        <button class="ra-i" (click)="actOn(r, 'reserva')"><i class="pi pi-calendar"></i> Gestionar reserva</button>
+      }
       <button class="ra-i" (click)="actOn(r, 'limpieza')"><i class="pi pi-sparkles"></i> Solicitar limpieza</button>
       <button class="ra-i" (click)="actOn(r, 'revision')"><i class="pi pi-verified"></i> Programar revisión / limpieza profunda</button>
       @if (r.activeStay) {
@@ -347,7 +371,11 @@ interface FaultLineUI {
       <button class="ra-i prox" disabled><i class="pi pi-phone"></i> Llamar a la habitación <span class="px">No disponible</span></button>
     </ng-template>
 
-    <app-check-in-dialog [(visible)]="checkInVisible" [room]="selectedRoom" (done)="reload()" />
+    <app-check-in-dialog [(visible)]="checkInVisible" [reservationId]="checkInResvId" [reservationUnitId]="checkInUnitId" [room]="selectedRoom" (done)="reload()" />
+    <!-- Fase 2 · gestión de la reserva desde el ⋯ de la card (mismos modales que el detalle). -->
+    <app-reservas-gestion-dialog (done)="reload()" />
+    <app-reservas-reprogramar-dialog (done)="reload()" />
+    <app-reserva-asignar-dialog (done)="reload()" />
 
     <!-- Entregar vuelto pendiente (saldo de la estancia) -->
     <p-dialog [(visible)]="vueltoDeliverVisible" [modal]="true" [style]="{ width: '380px' }" header="💰 Entregar vuelto">
@@ -1025,7 +1053,7 @@ interface FaultLineUI {
       .rbox.c-CONFIRMADA { background: #bbf7d0; color: #052e16; border-color: #4ade80; }
       .rbox.c-CON_ANTICIPO { background: #bae6fd; color: #082f49; border-color: #38bdf8; }
       .rbox.c-TENTATIVA { background: #fef08a; color: #422006; border-color: #facc15; }
-      .rbox.c-NO_SHOW { background: #d1d5db; color: #111827; border-color: #9ca3af; }
+      .rbox.c-LLEGADA_RETRASADA { background: #d1d5db; color: #111827; border-color: #9ca3af; }
       .rbox-h { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; letter-spacing: 0.04em; }
       .rbox-who { font-size: 0.74rem; font-weight: 600; opacity: 0.85; }
       .rbox-dl { margin: 0; display: grid; gap: 0.1rem; }
@@ -1057,6 +1085,20 @@ interface FaultLineUI {
       .cta.light { background: rgba(255,255,255,0.95); color: #0b1018; }
       .cta.reg { background: #10b981; color: #04130d; }
       .cta.reg:hover { filter: brightness(1.08); }
+      /* Fase 2 · «Confirmar llegada» (reserva): lavanda sobre la card morada, distinto de Registrar/Editar. */
+      .cta.arr { background: #ddd6fe; color: #3b0764; border: 1px solid #c4b5fd; }
+      .cta.arr:hover { filter: brightness(1.06); }
+      /* Fase 2 · card con recuadro de reserva: sin alto mínimo ni cuerpo expandido (menos espacio vacío). */
+      .card.has-resv { min-height: 0; gap: 0.35rem; }
+      .grid.real .card.has-resv { min-height: 0; }
+      .card.has-resv .rc-body { flex: 0 0 auto; flex-direction: row; gap: 0.45rem; }
+      .card.has-resv .rc-body > i { font-size: 1.15rem; }
+      .card.has-resv .caption { font-size: 0.92rem; }
+      .card.has-resv .rc-line { margin: 0.15rem 0; }
+      .card.has-resv .rbox { margin: 0.2rem 0; }
+      .card.has-resv .rc-foot { padding-top: 0.35rem; }
+      .card.has-resv .rc-acts { flex-wrap: wrap; justify-content: flex-end; }
+      .ra-i .px.rv { color: #5b21b6; background: #ede9fe; }
       .cta.trash { background: rgba(0,0,0,0.28); color: #fecaca; border: 1px solid rgba(239,68,68,0.5); }
       .cta.trash:hover { background: #ef4444; color: #fff; }
       /* En el pie las acciones miden por contenido (no 100%) para no desbordar la card */
@@ -1674,15 +1716,20 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   /** Click en la tarjeta compacta: acción principal según estado. */
   compactClick(r: RoomMapItem): void {
     if (this.menuRoomId()) { this.menuRoomId.set(null); return; }
-    if (r.status === 'FREE' || r.status === 'RESERVADA') this.openCheckIn(r);
-    else if (r.status === 'OCCUPIED') this.openFolio(r);
+    if (r.status === 'FREE' || r.status === 'RESERVADA') {
+      // Reserva pagada (CONFIRMADA): la acción principal es «Confirmar llegada», no un alquiler nuevo.
+      const rp = this.arrivalOf(r);
+      if (rp && !this.showRegistrar(r)) this.openConfirmArrival(r, rp);
+      else this.openCheckIn(r);
+    } else if (r.status === 'OCCUPIED') this.openFolio(r);
   }
 
   /** Acciones del menú (⋮) de la tarjeta compacta. */
-  act(r: RoomMapItem, action: 'checkin' | 'folio' | 'renovar' | 'ticket' | 'checkout' | 'edit' | 'delete' | 'vuelto'): void {
+  act(r: RoomMapItem, action: 'checkin' | 'llegada' | 'folio' | 'renovar' | 'ticket' | 'checkout' | 'edit' | 'delete' | 'vuelto'): void {
     this.menuRoomId.set(null);
     switch (action) {
       case 'checkin': this.openCheckIn(r); break;
+      case 'llegada': { const rp = this.arrivalOf(r); if (rp) this.openConfirmArrival(r, rp); break; }
       case 'folio': this.openFolio(r); break;
       case 'renovar': this.openRenovar(r); break;
       case 'ticket': this.ticket(r); break;
@@ -1709,7 +1756,8 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
     r: RoomMapItem,
     action:
       | 'cambiar' | 'reportar' | 'verfallas' | 'reserva' | 'limpieza' | 'revision'
-      | 'ropa' | 'penalidad' | 'anular-checkin' | 'anular-renov' | 'nota' | 'historial',
+      | 'ropa' | 'penalidad' | 'anular-checkin' | 'anular-renov' | 'nota' | 'historial'
+      | 'resv-reprogramar' | 'resv-cambiar' | 'resv-cancelar' | 'resv-noshow',
   ): void {
     this.actionsRoomId.set(null);
     this.menuRoomId.set(null);
@@ -1720,7 +1768,16 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
         this.openChange(r); break;
       case 'reportar': this.openMantFor(r); break;
       case 'verfallas': this.openFaults(r); break;
-      case 'reserva': void this.router.navigate(['/operations/reservas']); break;
+      case 'reserva':
+        if (r.reservaProxima) this.goReserva(r.reservaProxima.reservationId);
+        else void this.router.navigate(['/operations/reservas']);
+        break;
+      case 'resv-reprogramar':
+      case 'resv-cambiar':
+      case 'resv-cancelar':
+      case 'resv-noshow':
+        this.resvAction(r, action);
+        break;
       case 'limpieza': this.requestCleaning(r); break;
       case 'revision': void this.router.navigate(['/operations/revision-periodica']); break;
       case 'ropa':
@@ -1993,7 +2050,7 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
     return r.status === 'FREE' && !!r.reservaProxima?.protegida;
   }
   condLabel(rp: ReservaProxima): string {
-    return rp.condicion === 'CONFIRMADA' ? 'CONFIRMADA' : rp.condicion === 'CON_ANTICIPO' ? 'CON ANTICIPO' : rp.condicion === 'TENTATIVA' ? 'TENTATIVA' : 'NO SHOW';
+    return rp.condicion === 'CONFIRMADA' ? 'CONFIRMADA' : rp.condicion === 'CON_ANTICIPO' ? 'CON ANTICIPO' : rp.condicion === 'TENTATIVA' ? 'TENTATIVA' : 'LLEGADA RETRASADA';
   }
   condIcon(rp: ReservaProxima): string {
     return rp.condicion === 'CONFIRMADA' ? 'pi-check-circle' : rp.condicion === 'CON_ANTICIPO' ? 'pi-wallet' : rp.condicion === 'TENTATIVA' ? 'pi-hourglass' : 'pi-user-minus';
@@ -2427,9 +2484,109 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** «Registrar»: alquiler nuevo e independiente (walk-in). Valida conflictos con reservas en el servidor. */
   openCheckIn(r: RoomMapItem): void {
-    this.selectedRoom = r;
+    this.checkInResvId = null;
+    this.checkInUnitId = null;
+    // Copia: fuerza a que el modal se reinicialice aunque sea la misma card (sin datos de una reserva previa).
+    this.selectedRoom = { ...r };
     this.checkInVisible = true;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Fase 2 · «Confirmar llegada» y gestión de la reserva desde la card.
+  // ─────────────────────────────────────────────────────────────────────────
+  /** Reserva cuyo recuadro muestra la card (libre/reservada dentro del margen de protección). */
+  checkInResvId: string | null = null;
+  checkInUnitId: string | null = null;
+  @ViewChild(ReservasGestionDialogComponent) private gestionDlg?: ReservasGestionDialogComponent;
+  @ViewChild(ReservasReprogramarDialogComponent) private reprogramarDlg?: ReservasReprogramarDialogComponent;
+  @ViewChild(ReservaAsignarDialogComponent) private asignarDlg?: ReservaAsignarDialogComponent;
+  private readonly resvLoading = signal(false);
+
+  /** La card muestra el recuadro de la reserva y la habitación puede recibirla: se ofrece «Confirmar llegada». */
+  arrivalOf(r: RoomMapItem): ReservaProxima | null {
+    if (r.status !== 'FREE' && r.status !== 'RESERVADA') return null;
+    const rp = r.reservaProxima;
+    return rp && this.isReservadaView(r) ? rp : null;
+  }
+  /** «Registrar» se oculta solo si la reserva está CONFIRMADA (totalmente pagada): ahí corresponde confirmar la llegada. */
+  showRegistrar(r: RoomMapItem): boolean {
+    const rp = this.arrivalOf(r);
+    return !rp || rp.condicion !== 'CONFIRMADA';
+  }
+  /** Unidad (ReservationRoom) de la reserva en esta habitación, si el mapa la informa. */
+  private unitIdOf(rp: ReservaProxima): string | null {
+    return (rp as ReservaProxima & { unitId?: string | null }).unitId ?? null;
+  }
+  /** Mismo modal de check-in en modo reserva: tarifa/precio pactados, abono acreditado, huéspedes asignados. */
+  openConfirmArrival(r: RoomMapItem, rp: ReservaProxima): void {
+    this.checkInResvId = rp.reservationId;
+    this.checkInUnitId = this.unitIdOf(rp);
+    this.selectedRoom = { ...r };
+    this.checkInVisible = true;
+  }
+  /** Operaciones sobre reservas: mismo permiso que el módulo Reservas (el servidor valida igual). */
+  canOperateResv(): boolean { return this.auth.can('operations', 'edit'); }
+  private resvInStay(rp: ReservaProxima): boolean {
+    return rp.estadoReserva === 'EN_ESTADIA' || rp.estadoReserva === 'IN_STAY';
+  }
+  resvCancelable(rp: ReservaProxima): boolean { return !this.resvInStay(rp); }
+  /** No show definitivo (manual): tras la hora de entrada y si está CONFIRMADA o recibió dinero. */
+  resvNoShowAllowed(rp: ReservaProxima): boolean {
+    if (this.resvInStay(rp)) return false;
+    const paso = Date.now() >= new Date(rp.entradaAt).getTime();
+    return paso && (rp.estadoReserva === 'CONFIRMADA' || (rp.pagado ?? 0) > 0.009);
+  }
+
+  /** Carga la reserva completa y abre el modal existente que corresponde. */
+  private resvAction(r: RoomMapItem, action: 'resv-reprogramar' | 'resv-cambiar' | 'resv-cancelar' | 'resv-noshow'): void {
+    const rp = r.reservaProxima;
+    if (!rp) return;
+    if (!this.canOperateResv()) { this.noPerm(); return; }
+    if (this.resvLoading()) return;
+    this.resvLoading.set(true);
+    this.ops.reservationGet(rp.reservationId).subscribe({
+      next: (res) => {
+        this.resvLoading.set(false);
+        const resv = res.data as unknown as Reserva | undefined;
+        if (!resv) { this.toast.add({ severity: 'error', summary: 'Reserva', detail: 'No se encontró la reserva.' }); return; }
+        const enEstadia = resv.estadoReserva === 'EN_ESTADIA' || resv.habitaciones.some((h) => h.estadoUnidad === 'EN_ESTADIA');
+        const abierta = resv.estadoReserva === 'TENTATIVA' || resv.estadoReserva === 'CONFIRMADA';
+        if (action === 'resv-cambiar') {
+          const own = this.unitIdOf(rp);
+          const unit = resv.habitaciones.find((h) => own && h.uid === own) ?? resv.habitaciones.find((h) => h.roomId === r.id && (h.estadoUnidad === 'RESERVADA' || h.estadoUnidad === 'ASIGNADA'));
+          if (!abierta || !unit || (unit.estadoUnidad !== 'RESERVADA' && unit.estadoUnidad !== 'ASIGNADA')) {
+            this.toast.add({ severity: 'warn', summary: 'Cambiar habitación', detail: 'Esta habitación de la reserva ya no admite cambios (ingresó, se canceló o finalizó).' });
+            return;
+          }
+          this.asignarDlg?.open(resv, unit);
+        } else if (action === 'resv-reprogramar') {
+          if (!abierta || enEstadia) { this.toast.add({ severity: 'warn', summary: 'Reprogramar', detail: 'Solo se reprograman reservas tentativas o confirmadas sin habitaciones en estadía.' }); return; }
+          this.reprogramarDlg?.open(resv);
+        } else {
+          if (!abierta || enEstadia) {
+            this.toast.add({ severity: 'warn', summary: 'Reserva', detail: 'La reserva tiene habitaciones en estadía o ya no está vigente: gestiónala desde su detalle.' });
+            return;
+          }
+          if (action === 'resv-noshow') {
+            const paso = Date.now() >= new Date(resv.entradaAt).getTime();
+            if (!paso || !(resv.estadoReserva === 'CONFIRMADA' || (resv.pagado ?? 0) > 0.009)) {
+              this.toast.add({ severity: 'warn', summary: 'No show', detail: 'El No show solo procede tras la hora de entrada y si la reserva está confirmada o recibió dinero.' });
+              return;
+            }
+            this.gestionDlg?.open(resv, 'NO_SHOW');
+          } else {
+            this.gestionDlg?.open(resv, 'CANCELACION_CLIENTE');
+          }
+        }
+        this.cdr.markForCheck();
+      },
+      error: (e: HttpErrorResponse) => {
+        this.resvLoading.set(false);
+        this.toast.add({ severity: 'error', summary: 'Reserva', detail: e.error?.error?.message ?? 'No se pudo cargar la reserva.' });
+      },
+    });
   }
 
   /** Abre el detalle de reposición pendiente de frigobar (parcial; no bloquea el alquiler). */
@@ -2469,6 +2626,7 @@ export class HabitacionesBoardComponent implements OnInit, OnDestroy {
   /** Abre el check-in en modo "Registrar" (sin habitación fijada); el foco va al documento. */
   openCheckInBlank(): void {
     this.selectedRoom = null; // que el binding [room] no reinicialice con una habitación
+    this.checkInResvId = null; this.checkInUnitId = null;
     this.checkInDlg?.openBlank();
   }
 

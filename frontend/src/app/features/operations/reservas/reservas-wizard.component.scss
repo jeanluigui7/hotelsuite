@@ -272,3 +272,31 @@
 .doc-src { display: flex; align-items: center; gap: 0.4rem; margin: 0.35rem 0 0; font-size: 0.8rem; padding: 0.4rem 0.6rem; border-radius: 8px; }
 .doc-src.ok { background: rgba(16, 185, 129, 0.12); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
 .doc-src.warn { background: rgba(245, 158, 11, 0.12); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+
+/* FASE 2 · condiciones congeladas, tolerancia explícita y comprobante */
+.ta {
+  width: 100%;
+  font: inherit;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--p-inputtext-border-color, #cbd5e1);
+  border-radius: 6px;
+  background: var(--p-inputtext-background, #fff);
+  color: var(--p-text-color, #0f172a);
+  resize: vertical;
+}
+.ta[readonly] { background: var(--p-content-hover-background, #f1f5f9); color: var(--p-text-muted-color, #475569); }
+.cond-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0.6rem 1rem; margin: 0.5rem 0; }
+.cond-text { white-space: pre-line; margin: 0.25rem 0 0.5rem; }
+.tol-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--p-content-border-color, #e2e8f0);
+  background: var(--p-content-hover-background, #f8fafc);
+}
+.row-actions { display: flex; gap: 0.5rem; margin: 0.25rem 0; }
+.cond-rev { margin: 0.25rem 0 0; padding-left: 1.1rem; white-space: pre-line; }
+.cond-rev li { margin: 0.15rem 0; }

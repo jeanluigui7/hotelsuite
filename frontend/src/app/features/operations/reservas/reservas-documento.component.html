@@ -1,11 +1,11 @@
-<p-dialog [visible]="visible" (visibleChange)="visible = $event; visibleChange.emit($event)" [modal]="true" [style]="{ width: '1200px', maxWidth: '96vw' }" [header]="'Documento de reserva'" [dismissableMask]="true">
-  @if (reserva; as r) {
+<p-dialog [visible]="visible()" (visibleChange)="visible.set($event)" [modal]="true" [style]="{ width: '1200px', maxWidth: '96vw' }" [header]="'Documento de reserva'" [dismissableMask]="true">
+  @if (reserva(); as r) {
     <div class="doc-toolbar">
       <div class="left">
-        @if (definitivo) {
-          <span class="design-badge def"><i class="pi pi-verified"></i> Documento definitivo@if (docVersion) { · v{{ docVersion }} }</span>
+        @if (definitivo()) {
+          <span class="design-badge def"><i class="pi pi-verified"></i> Documento definitivo@if (docVersion()) { · v{{ docVersion() }} }</span>
         } @else {
-          <span class="design-badge"><i class="pi pi-palette"></i> Vista previa de diseño</span>
+          <span class="design-badge"><i class="pi pi-eye"></i> Vista previa (estado actual)</span>
         }
         <p-select [options]="formatoOpts" optionLabel="label" optionValue="value" [ngModel]="formato()" (ngModelChange)="formato.set($event)" styleClass="fmt" />
       </div>
@@ -19,95 +19,167 @@
 
     <div class="doc-stage" [class.ticket]="formato() === 'TICKET'">
       <article #sheet class="doc-sheet" [class.ticket]="formato() === 'TICKET'">
+        <!-- Membrete -->
         <header class="doc-top">
           <div class="brand">
-            @if (hotel().logoUrl) { <img [src]="hotel().logoUrl" alt="logo" class="logo" /> }
+            @if (logo()) { <img [src]="logo()" alt="logo" class="logo" /> }
             <div>
               <h2>{{ hotel().nombre || 'Hospedaje' }}</h2>
-              <p class="muted">
-                {{ hotel().legalName }}@if (hotel().ruc) { · RUC {{ hotel().ruc }} }<br />
-                {{ hotel().direccion }}<br />
-                @if (hotel().telefono) { Tel. {{ hotel().telefono }} } @if (hotel().email) { · {{ hotel().email }} }
+              <p class="muted small">
+                @if (hotel().legalName) { {{ hotel().legalName }} }@if (hotel().ruc) { · RUC {{ hotel().ruc }} }<br />
+                @if (hotel().direccion) { {{ hotel().direccion }}<br /> }
+                @if (hotel().telefono) { Tel. {{ hotel().telefono }} }@if (hotel().email) { · {{ hotel().email }} }
               </p>
             </div>
           </div>
           <div class="doc-meta">
-            <span class="badge">{{ tipo === 'CONFIRMACION' ? 'CONFIRMADA' : 'TENTATIVA' }}</span>
+            <span [class]="'badge ' + sello().tone">{{ sello().label }}</span>
             <div class="code">{{ r.codigo }}</div>
-            <div class="muted small">Emitido {{ today | date: 'dd/MM/yyyy HH:mm' }}</div>
+            <div class="muted small">{{ emision().label }} {{ fecha(emision().at) }}</div>
           </div>
         </header>
 
-        <h1 class="doc-title">{{ titulo() }}</h1>
+        <h1 class="doc-title" [class.pending]="!confirmada() && variante() !== 'CERRADA'" [class.closed]="variante() === 'CERRADA'">{{ titulo() }}</h1>
 
-        @if (tipo === 'TENTATIVA') {
-          <div class="callout">
-            <strong>Estado: tentativa.</strong>
-            @if (r.condiciones.venceTentativaAt) { Cupo mantenido hasta el {{ r.condiciones.venceTentativaAt | date: 'dd/MM/yyyy HH:mm' }}. }
-            @if (r.condiciones.adelantoRequerido) { Para confirmar, registrar el adelanto de {{ moneda() }} {{ r.condiciones.adelantoRequerido | number: '1.2-2' }} antes del vencimiento. }
-            Situación de pago: {{ r.estadoPago === 'PAGADO' ? 'pagado' : r.estadoPago === 'PARCIAL' ? 'pago parcial' : 'sin pago' }}.
-          </div>
+        <!-- Condición de la reserva -->
+        @switch (variante()) {
+          @case ('TENTATIVA') {
+            <div class="state pending">
+              <strong>Reserva NO confirmada.</strong> El cupo se mantiene de forma provisional y no está garantizado.
+              @if (r.condiciones.venceTentativaAt) { Se mantiene hasta el <b>{{ fecha(r.condiciones.venceTentativaAt) }}</b>. }
+              @if ((faltaMinimo() ?? 0) > 0) {
+                Para confirmarla se requiere un abono mínimo de <b>{{ moneda() }} {{ imp(faltaMinimo()) }}</b>@if (r.condiciones.venceTentativaAt) { antes de esa fecha }.
+              }
+            </div>
+          }
+          @case ('ABONO_INSUFICIENTE') {
+            <div class="state warn">
+              <strong>Pendiente de confirmación.</strong> Se recibió un abono de {{ moneda() }} {{ imp(r.pagado) }}, menor al adelanto mínimo requerido.
+              @if ((faltaMinimo() ?? 0) > 0) { Faltan <b>{{ moneda() }} {{ imp(faltaMinimo()) }}</b> para alcanzar el mínimo y confirmar la reserva. }
+              @if (r.condiciones.venceTentativaAt) { Plazo: {{ fecha(r.condiciones.venceTentativaAt) }}. }
+            </div>
+          }
+          @case ('CON_ANTICIPO') {
+            <div class="state info">
+              <strong>Reserva confirmada con anticipo.</strong> Saldo pendiente: <b>{{ moneda() }} {{ imp(r.saldo) }}</b>, a cancelar según las condiciones de pago.
+            </div>
+          }
+          @case ('PAGADA') {
+            <div class="state ok"><strong>Reserva confirmada y pagada en su totalidad.</strong></div>
+          }
+          @case ('CERRADA') {
+            <div class="state danger"><strong>Esta reserva no está vigente.</strong> Documento solo informativo.</div>
+          }
+          @default {
+            <div class="state ok"><strong>Reserva confirmada.</strong></div>
+          }
         }
 
+        <!-- Responsable y estadía -->
         <section class="doc-cols">
           <div>
-            <h3>Cliente</h3>
-            <p>{{ r.contacto.nombre }}<br />
-              <span class="muted small">@if (r.contacto.documentNumber) { {{ r.contacto.documentType }} {{ r.contacto.documentNumber }}<br /> } {{ r.contacto.telefono }} @if (r.contacto.email) { · {{ r.contacto.email }} }</span>
-            </p>
+            <h3>Responsable de la reserva</h3>
+            <p><b>{{ r.contacto.nombre }}</b></p>
+            @if (r.contacto.documentNumber) { <p class="muted small">{{ r.contacto.documentType }} {{ r.contacto.documentNumber }}</p> }
+            @if (r.contacto.telefono || r.contacto.email) {
+              <p class="muted small">{{ r.contacto.telefono }}@if (r.contacto.telefono && r.contacto.email) { · }{{ r.contacto.email }}</p>
+            }
           </div>
           <div>
             <h3>Estadía</h3>
-            <p>Entrada: <b>{{ r.entradaAt | date: 'dd/MM/yyyy HH:mm' }}</b><br />Salida: <b>{{ r.salidaAt | date: 'dd/MM/yyyy HH:mm' }}</b></p>
+            <div class="kv"><span>Ingreso</span><b class="nowrap">{{ fecha(r.entradaAt) }}</b></div>
+            <div class="kv"><span>Salida</span><b class="nowrap">{{ fecha(r.salidaAt) }}</b></div>
+            <div class="kv"><span>Duración</span><span>{{ duracion() }} · {{ r.modalidad === 'HORAS' ? 'por horas' : 'pernoctación' }}</span></div>
+            @if (tolerancia(); as t) {
+              <div class="kv"><span>Tolerancia de llegada</span><span>{{ t.min }} min</span></div>
+              <p class="muted small">Tolerancia según {{ t.origen }}.</p>
+            }
           </div>
         </section>
 
-        <h3>Habitaciones</h3>
-        <table>
-          <thead><tr><th>Tipo</th><th>Atributos garantizados</th><th>Número</th><th class="right">Precio</th></tr></thead>
-          <tbody>
-            @for (h of r.habitaciones; track h.uid) {
-              <tr>
-                <td>{{ h.roomTypeName }}</td>
-                <td class="muted">{{ h.requisitos.length ? h.requisitos.join(', ') : '—' }}</td>
-                <td>{{ h.roomNumber ? ('Hab. ' + h.roomNumber) : 'Por asignar' }}</td>
-                <td class="right">{{ h.precio != null ? (moneda() + ' ' + (h.precio | number: '1.2-2')) : '—' }}</td>
-              </tr>
-            }
-          </tbody>
-        </table>
-
+        <!-- Habitaciones -->
+        <h3>Habitaciones solicitadas ({{ r.habitaciones.length }})</h3>
+        @for (h of r.habitaciones; track h.uid; let i = $index) {
+          <div class="room">
+            <div class="room-head">
+              <span>{{ i + 1 }}. {{ h.roomTypeName || 'Habitación' }} · {{ h.roomNumber ? ('Hab. ' + h.roomNumber) : 'N.º por asignar' }}</span>
+              @if (h.precio != null) { <span class="nowrap">{{ moneda() }} {{ imp(h.precio) }}</span> }
+            </div>
+            <p class="line small">
+              Huéspedes:
+              @if (huespedesDe(h).length) { {{ huespedesDe(h).join(', ') }} } @else { <i>Por confirmar al ingreso</i> }
+              <span class="muted">({{ h.guestsCount }} {{ h.guestsCount === 1 ? 'persona' : 'personas' }})</span>
+            </p>
+            @if (h.requisitos.length) { <p class="line small"><b>Atributos garantizados:</b> {{ h.requisitos.join(', ') }}</p> }
+            @if (h.preferencias.length) { <p class="line small muted">Preferencias (sujetas a disponibilidad): {{ h.preferencias.join(', ') }}</p> }
+            @if (h.noches && h.precioNoche != null) { <p class="line small muted">{{ h.noches }} noche(s) × {{ moneda() }} {{ imp(h.precioNoche) }}</p> }
+          </div>
+        }
         @if (r.cochera.requiere) {
-          <p class="muted small">Cochera: {{ r.cochera.vehiculos }} vehículo(s) · {{ r.cochera.estado === 'CONFIRMADA' ? 'confirmada' : 'solicitada' }}.</p>
+          <p class="muted small">Cochera: {{ r.cochera.vehiculos }} vehículo(s) · {{ r.cochera.estado === 'CONFIRMADA' ? 'confirmada' : 'solicitada (sujeta a disponibilidad)' }}@if (r.cochera.placas.length) { · Placa(s): {{ r.cochera.placas.join(', ') }} }.</p>
         }
 
-        <div class="hr"></div>
-        <section class="doc-totals">
-          <div><span>Precio total</span><b>{{ r.total != null ? (moneda() + ' ' + (r.total | number: '1.2-2')) : '—' }}</b></div>
-          <div><span>Pagos recibidos</span><b>{{ r.pagado != null ? (moneda() + ' ' + (r.pagado | number: '1.2-2')) : '—' }}</b></div>
-          <div><span>Saldo</span><b>{{ r.saldo != null ? (moneda() + ' ' + (r.saldo | number: '1.2-2')) : '—' }}</b></div>
-        </section>
-
-        @if (tipo === 'CONFIRMACION') {
-          <p class="muted small">Habitaciones y atributos comprometidos según el detalle anterior. Instrucciones de llegada: presentarse en recepción con documento de identidad.</p>
+        <!-- Pagos -->
+        <h3>Pagos recibidos</h3>
+        @if (pagosRecibidos().length) {
+          <table>
+            <thead><tr><th>Fecha</th><th>Medio</th><th class="hide-t">Operación</th><th class="right">Importe</th></tr></thead>
+            <tbody>
+              @for (p of pagosRecibidos(); track p.id) {
+                <tr>
+                  <td class="nowrap">{{ fecha(p.fecha) }}</td>
+                  <td>{{ medioLabel(p) }}@if (p.tipo === 'ANTICIPO_APLICADO') { <span class="muted"> (saldo a favor)</span> }</td>
+                  <td class="hide-t">{{ p.operacion || '—' }}</td>
+                  <td class="right nowrap">{{ moneda() }} {{ imp(p.importe) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        } @else {
+          <p class="muted small">Aún no se registran pagos verificados.</p>
         }
+        @if (pagosPorVerificar().length) {
+          <p class="muted small">
+            Pagos por verificar (no se consideran recibidos hasta su verificación):
+            @for (p of pagosPorVerificar(); track p.id; let last = $last) { {{ fecha(p.fecha) }} · {{ medioLabel(p) }} · {{ moneda() }} {{ imp(p.importe) }}@if (!last) { ; } }
+          </p>
+        }
+        <div class="totals">
+          <div class="kv"><span>Precio total</span><b>{{ r.total != null ? (moneda() + ' ' + imp(r.total)) : '—' }}</b></div>
+          <div class="kv"><span>Pagos recibidos</span><b>{{ r.pagado != null ? (moneda() + ' ' + imp(r.pagado)) : '—' }}</b></div>
+          <div class="kv grand"><span>Saldo</span><b>{{ r.saldo != null ? (moneda() + ' ' + imp(r.saldo)) : '—' }}</b></div>
+        </div>
 
-        @if (r.condiciones.cancelacion || r.condiciones.noShow || r.condiciones.politicaNombre) {
-          <h3>Condiciones</h3>
+        <!-- Instrucciones de ingreso -->
+        <h3>Instrucciones de ingreso</h3>
+        <ul class="cond">
+          <li>Presentar documento de identidad al ingresar (titular y huéspedes).</li>
+          @if (tolerancia(); as t) { <li>Se espera su llegada hasta {{ t.min }} minutos después de la hora de ingreso indicada.</li> }
+          @if (r.condiciones.politica?.textoCliente) { <li>{{ r.condiciones.politica?.textoCliente }}</li> }
+        </ul>
+
+        <!-- Condiciones congeladas -->
+        @if (condiciones().length || politicaLabel()) {
+          <h3>Condiciones aplicables</h3>
+          @if (politicaLabel()) { <p class="small muted">Política: {{ politicaLabel() }}@if (r.condiciones.congeladaAt) { · vigente al {{ fecha(r.condiciones.congeladaAt) }} }</p> }
           <ul class="cond">
-            @if (r.condiciones.politicaNombre) { <li>Política: {{ r.condiciones.politicaNombre }}</li> }
-            @if (r.condiciones.cancelacion) { <li>Cancelación: {{ r.condiciones.cancelacion }}</li> }
-            @if (r.condiciones.noShow) { <li>No presentación: {{ r.condiciones.noShow }}</li> }
+            @for (c of condiciones(); track c.label) { <li><b>{{ c.label }}:</b> {{ c.texto }}</li> }
           </ul>
+          @if (r.condiciones.aceptacion === 'REGISTRADA' || r.condiciones.aceptacionEstado === 'REGISTRADA') {
+            <p class="small muted">Aceptación del cliente registrada@if (r.condiciones.aceptacionAt) { el {{ fecha(r.condiciones.aceptacionAt) }} }.</p>
+          }
         }
 
         @if (r.observacionCliente) {
           <h3>Observaciones</h3>
-          <p>{{ r.observacionCliente }}</p>
+          <p class="pre">{{ r.observacionCliente }}</p>
         }
 
-        <footer class="doc-foot muted small">
-          Este documento es una {{ tipo === 'CONFIRMACION' ? 'confirmación de reserva' : 'constancia de reserva tentativa' }} y no reemplaza una boleta o factura.
+        @if (cfg()?.documentos?.textoLegal) { <p class="small muted pre" style="margin-top: 10px">{{ cfg()?.documentos?.textoLegal }}</p> }
+
+        <div class="legend">{{ leyenda }}</div>
+        <footer class="doc-foot">
+          @if (cfg()?.documentos?.pie) { {{ cfg()?.documentos?.pie }} } @else { Gracias por su preferencia. }
         </footer>
       </article>
     </div>
@@ -116,14 +188,14 @@
 
 <!-- Enviar documento -->
 <p-dialog [(visible)]="enviarDialog" [modal]="true" [style]="{ width: '560px' }" header="Enviar documento">
-  @if (reserva; as r) {
+  @if (reserva(); as r) {
     <div class="grid">
       <div class="fld"><label>Canal</label><p-select [options]="canalOpts" optionLabel="label" optionValue="value" [(ngModel)]="canal" styleClass="w-full" /></div>
       <div class="fld"><label>Destinatario</label><input pInputText [value]="destinatario()" readonly /></div>
     </div>
     <div class="fld"><label>Documento</label><input pInputText [value]="titulo() + ' · ' + r.codigo" readonly /></div>
     <div class="fld"><label>Mensaje</label><textarea rows="6" [(ngModel)]="mensaje" class="ta"></textarea></div>
-    <p class="warn-line"><i class="pi pi-info-circle"></i> Se abrirá {{ canal === 'CORREO' ? 'tu correo' : 'WhatsApp' }} con el mensaje listo. <b>Primero descarga el PDF</b> y adjúntalo antes de enviar. El intento queda registrado en la bitácora (no es un envío automático).</p>
+    <p class="warn-line"><i class="pi pi-info-circle"></i> Se abrirá {{ canal === 'CORREO' ? 'tu correo' : 'WhatsApp' }} con el mensaje listo. <b>Primero descarga el PDF</b> y adjúntalo antes de enviar. El intento queda registrado en la bitácora (no es un envío automático ni evidencia de entrega).</p>
   }
   <ng-template pTemplate="footer">
     <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="enviarDialog = false" />

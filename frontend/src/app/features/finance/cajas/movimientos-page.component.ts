@@ -2,7 +2,7 @@ import { Component, OnInit, computed, effect, inject, signal } from '@angular/co
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
 import { DialogModule } from 'primeng/dialog';
 import { InputNumberModule } from 'primeng/inputnumber';
@@ -27,7 +27,7 @@ interface VAuditGroup { method: string; code: string | null; amount: number; gro
 interface VAudit { esperado: { byMethod: Record<string, number>; total: number; grossByMethod?: Record<string, number>; grossTotal?: number; commissionTotal?: number }; groups: VAuditGroup[]; summary: { verifiedAmount: number; verifiedOps: number; pendingAmount: number; sinCodigoCount: number; duplicateCount: number; enRevisionCount: number; noExisteCount?: number; difference: number }; }
 
 const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta', TRANSFER: 'Transferencia', YAPE: 'Yape', PLIN: 'Plin', OTHER: 'Otros', WALLET: 'Yape/Plin (hasta ago-2026)', MIXTO: 'Mixto', PENDIENTE: 'Pendiente', NO_APLICA: 'No aplica' };
-const TYPE_LABEL: Record<string, string> = { HOSPEDAJE: 'Hospedaje', RENOVACION: 'Pago Renovación', PRODUCTO: 'Venta Producto', SERVICIO: 'Servicio', INGRESO: 'Ingreso', EGRESO: 'Egreso', DEUDA: 'Deuda' };
+const TYPE_LABEL: Record<string, string> = { HOSPEDAJE: 'Hospedaje', RENOVACION: 'Pago Renovación', PRODUCTO: 'Venta Producto', SERVICIO: 'Servicio', INGRESO: 'Ingreso', EGRESO: 'Egreso', DEUDA: 'Deuda', RESERVA: 'Reserva' };
 const TYPE_COLOR: Record<string, [string, string]> = {
   HOSPEDAJE: ['rgba(59,130,246,0.18)', '#60a5fa'], RENOVACION: ['rgba(245,158,11,0.2)', '#f59e0b'], PRODUCTO: ['rgba(245,158,11,0.2)', '#fbbf24'],
   SERVICIO: ['rgba(20,184,166,0.2)', '#2dd4bf'], INGRESO: ['rgba(16,185,129,0.18)', '#34d399'], EGRESO: ['rgba(248,113,113,0.18)', '#f87171'],
@@ -68,7 +68,7 @@ function tipoOf(m: { tipo?: string; type: string }): string { return m.tipo || m
 @Component({
   selector: 'app-cash-movements-page',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, SelectModule, DatePickerModule],
+  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, SelectModule, DatePickerModule, RouterLink],
   template: `
     <section class="wrap">
       @if (loading()) { <p class="muted">Cargando…</p> }
@@ -131,6 +131,11 @@ function tipoOf(m: { tipo?: string; type: string }): string { return m.tipo || m
           <div class="mc blue"><span>Hospedaje</span><strong>S/ {{ d.cards.ventasHospedaje | number: '1.2-2' }}</strong></div>
           <div class="mc brown"><span>Productos</span><strong>S/ {{ d.cards.ventasProductos | number: '1.2-2' }}</strong></div>
           <div class="mc teal"><span>Servicios / Penalidades</span><strong>S/ {{ d.cards.serviciosOtros | number: '1.2-2' }}</strong></div>
+          @if (d.reservas && d.reservas.count > 0) {
+            <!-- FASE 2 · recaudación anticipada de reservas (no es venta de hospedaje: al check-in se acredita sin volver a contarse). -->
+            <div class="mc purple" title="Anticipos y abonos de reservas cobrados en este turno, menos devoluciones"><span>Reservas / anticipos</span><strong>S/ {{ d.reservas.total | number: '1.2-2' }}</strong>
+              @if (d.reservas.devoluciones > 0) { <em>+{{ d.reservas.ingresos | number: '1.2-2' }} · −{{ d.reservas.devoluciones | number: '1.2-2' }} dev.</em> } @else { <em>{{ d.reservas.count }} movimiento(s)</em> }</div>
+          }
           <button class="mc red clickable" (click)="deudasVisible = true" [disabled]="!(d.deudas?.length)">
             <span>Deudas pendientes @if (d.deudas?.length) { <i class="pi pi-external-link"></i> }</span>
             <strong>S/ {{ d.cards.deudasPendientes | number: '1.2-2' }}</strong>
@@ -240,7 +245,10 @@ function tipoOf(m: { tipo?: string; type: string }): string { return m.tipo || m
                       @if (canEdit) { <button class="lnk green" (click)="openRegularize(m)">Regularizar</button> }
                     } @else {
                       <button class="lnk" (click)="verMovimiento(m)">Ver</button>
-                      @if (canEdit && m.status === 'NORMAL') {
+                      @if (m.type === 'RESERVA') {
+                        <!-- FASE 2 · pagos de reservas: se anulan/corrigen desde la reserva (con autorización y motivo), no aquí. -->
+                        @if (m.reservationId) { <a class="lnk" [routerLink]="['/operations/reservas', m.reservationId]" title="Anular o corregir desde la reserva">Ver reserva</a> }
+                      } @else if (canEdit && m.status === 'NORMAL') {
                         <button class="lnk red" (click)="anular(m)">Anular</button>
                         <button class="lnk" (click)="openCorrect(m)">Corregir</button>
                       }
@@ -375,6 +383,23 @@ function tipoOf(m: { tipo?: string; type: string }): string { return m.tipo || m
                 <div class="vrow"><span>{{ methodLabel(p.method) }} @if (p.code) { · cód. {{ p.code }} }</span><b>S/ {{ p.amount | number:'1.2-2' }}</b></div>
                 @if (p.commission) { <div class="vrow sub"><span>↳ Cobrado en POS (neto + comisión {{ p.commissionPct }}%)</span><b>S/ {{ p.grossCharged | number:'1.2-2' }}</b></div> }
               }
+            }
+          } @else if (x.reservation) {
+            @if (x.reservation; as rv) {
+              <!-- FASE 2 · movimiento generado por una reserva/anticipo/devolución -->
+              <div class="vrow"><span>Concepto / Tipo</span><b>Hospedaje · Reserva</b></div>
+              <div class="vrow"><span>Operación</span><b>{{ rv.kindLabel }}</b></div>
+              <div class="vrow"><span>Reserva</span><b>{{ rv.code || '—' }} · {{ rv.client || '—' }}</b></div>
+              <div class="vrow"><span>Monto</span><b [class.neg]="x.type === 'OUT'">{{ x.type === 'OUT' ? '-' : '' }}S/ {{ x.amount | number:'1.2-2' }}</b></div>
+              <div class="vrow"><span>Método</span><b>{{ methodLabel(rv.method || x.method || 'CASH') }}</b></div>
+              @if (x.reference) { <div class="vrow"><span>N° operación</span><b>{{ x.reference }}</b></div> }
+              <div class="vrow"><span>Registrado por</span><b>{{ rv.registeredBy || '—' }}</b></div>
+              <div class="vrow"><span>Recibido por (responsable)</span><b>{{ rv.receivedBy || '—' }}</b></div>
+              @if (rv.linkModeLabel) { <div class="vrow"><span>Vínculo con caja</span><b>{{ rv.linkModeLabel }}</b></div> }
+              @if (rv.regularizationReason) { <div class="vrow"><span>Motivo de regularización</span><b>{{ rv.regularizationReason }}</b></div> }
+              <div class="vrow"><span>Estado</span><b [class.neg]="x.status === 'ANULADO'">{{ x.status }}</b></div>
+              @if (x.status === 'ANULADO') { <div class="vrow"><span>Anulado por</span><b>{{ x.voidedBy || '—' }} · {{ x.voidReason || 's/motivo' }}</b></div> }
+              @if (rv.reservationId) { <div class="vrow"><span></span><b><a class="lnk" [routerLink]="['/operations/reservas', rv.reservationId]">Ir a la reserva (anular / corregir)</a></b></div> }
             }
           } @else {
             <div class="vrow"><span>Tipo</span><b>{{ x.type === 'IN' ? 'Ingreso' : 'Egreso' }}</b></div>

@@ -21,9 +21,11 @@ import {
   ORIGEN_LABEL,
   PAGO_ESTADO_META,
   RESERVA_ESTADO_META,
+  fechaHoraLegible,
   habitacionesResumen,
   type Reserva,
 } from './reservas.model';
+import { LLEGADA_LABEL, UNIDAD_ESTADO_LABEL, accionesReserva, duracionLegible, type ReservaAcciones } from './reservas-acciones';
 
 type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos' | 'conciliacion';
 
@@ -112,28 +114,41 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos' | 'conciliacion'
       }
     </section>
 
-    <!-- Resumen rápido de la reserva (el detalle completo con pestañas llega en la siguiente tanda) -->
-    <p-dialog [(visible)]="detailVisible" [modal]="true" position="right" [style]="{ width: '440px', height: '100%' }" [header]="selected()?.codigo ?? 'Reserva'">
+    <!-- Panel lateral del calendario: resumen de la reserva + acciones compatibles con su estado -->
+    <p-dialog [(visible)]="detailVisible" [modal]="true" position="right" [style]="{ width: '460px', maxWidth: '100vw', height: '100%' }" [header]="selected() ? 'Reserva ' + selected()!.codigo : 'Reserva'">
       @if (selected(); as r) {
         <div class="detail">
           @if (r.origin === 'DEMO') { <span class="demo-chip">DEMO</span> }
-          <div class="tags">
-            <p-tag [value]="estadoMeta[r.estadoReserva].label" [severity]="estadoMeta[r.estadoReserva].severity" />
-            <p-tag [value]="pagoMeta[r.estadoPago].label" [severity]="pagoMeta[r.estadoPago].severity" />
-            <p-tag [value]="asignMeta[r.estadoAsignacion].label" [severity]="asignMeta[r.estadoAsignacion].severity" />
-          </div>
+          @if (panelLoading()) { <p class="muted small"><i class="pi pi-spin pi-spinner"></i> Cargando detalle…</p> }
           <h3>{{ r.contacto.nombre }}</h3>
-          <p class="muted small">{{ r.contacto.telefono }} · {{ origenLabel[r.origen] }} · {{ modalidadLabel[r.modalidad] }}</p>
-          <div class="kv"><span>Entrada</span><b>{{ r.entradaAt | date: 'dd/MM/yy HH:mm' }}</b></div>
-          <div class="kv"><span>Salida</span><b>{{ r.salidaAt | date: 'dd/MM/yy HH:mm' }}</b></div>
-          <div class="kv"><span>Habitaciones</span><b>{{ resumen(r).total }} · {{ resumen(r).tipos }}</b></div>
+          <p class="muted small">{{ r.contacto.tipo === 'EMPRESA' ? 'Empresa' : 'Persona' }}@if (r.contacto.documentNumber) { · {{ r.contacto.documentType || 'Doc.' }} {{ r.contacto.documentNumber }} }@if (r.contacto.telefono) { · {{ r.contacto.telefono }} } · {{ origenLabel[r.origen] }}</p>
 
-          <h4>Habitaciones</h4>
+          <div class="sp-split">
+            <div class="sp-card">
+              <span class="sp-lbl">Estado operativo</span>
+              <p-tag [value]="estadoMeta[r.estadoReserva].label" [severity]="estadoMeta[r.estadoReserva].severity" />
+              @if (llegada(r); as ll) { <span class="sp-ll" [attr.data-ll]="ll.estado">{{ ll.estado === 'TOLERANCIA_AGOTADA' ? 'LLEGADA RETRASADA' : ll.label }}@if (ll.minutos > 0) { · {{ ll.minutos }} min }</span> }
+            </div>
+            <div class="sp-card">
+              <span class="sp-lbl">Condición financiera</span>
+              <p-tag [value]="pagoMeta[r.estadoPago].label" [severity]="pagoMeta[r.estadoPago].severity" />
+            </div>
+          </div>
+
+          <h4>Horarios</h4>
+          <div class="kv"><span>Modalidad</span><b>{{ modalidadLabel[r.modalidad] }}</b></div>
+          <div class="kv"><span>Entrada</span><b>{{ fecha(r.entradaAt) }}</b></div>
+          <div class="kv"><span>Salida</span><b>{{ fecha(r.salidaAt) }}</b></div>
+          <div class="kv"><span>Duración</span><b>{{ duracion(r) }}</b></div>
+          @if (tolerancia(r); as t) { <div class="kv"><span>Tolerancia</span><b>{{ t }}</b></div> }
+
+          <h4>Habitaciones y huéspedes</h4>
           @for (h of r.habitaciones; track h.uid) {
             <div class="room">
-              <b>{{ h.roomTypeName }}</b> — {{ h.roomNumber ? ('Hab. ' + h.roomNumber) : 'Por asignar' }}
-              @if (h.requisitos.length) { <div class="muted small">Obligatorio: {{ h.requisitos.join(', ') }}</div> }
-              @if (h.preferencias.length) { <div class="muted small">Preferencia: {{ h.preferencias.join(', ') }}</div> }
+              <b>{{ h.roomTypeName || 'Tipo' }}</b> — {{ h.roomNumber ? ('Hab. ' + h.roomNumber) : 'Por asignar' }} <span class="muted small">· {{ unidadLabel[h.estadoUnidad] || h.estadoUnidad }}</span>
+              @if (h.requisitos.length) { <div class="small">Garantizados: {{ h.requisitos.join(', ') }}</div> }
+              @if (h.preferencias.length) { <div class="muted small">Preferencias (sujetas a disponibilidad): {{ h.preferencias.join(', ') }}</div> }
+              <div class="muted small">Huéspedes: @if (h.huespedes.length) { @for (g of h.huespedes; track g.uid; let last = $last) { {{ g.firstName }} {{ g.lastName }}{{ last ? '' : ', ' }} } } @else { por confirmar al ingreso }</div>
             </div>
           }
 
@@ -142,10 +157,20 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos' | 'conciliacion'
             <p class="pend-pill"><i class="pi pi-link"></i> Pagos y saldo pendientes de conexión.</p>
           } @else {
             <div class="kv"><span>Total</span><b>S/ {{ r.total | number: '1.2-2' }}</b></div>
-            <div class="kv"><span>Pagado</span><b>S/ {{ r.pagado | number: '1.2-2' }}</b></div>
-            <div class="kv"><span>Saldo</span><b>S/ {{ r.saldo | number: '1.2-2' }}</b></div>
+            <div class="kv"><span>Abonado</span><b>S/ {{ (r.pagado ?? 0) | number: '1.2-2' }}</b></div>
+            @if ((r.porVerificar ?? 0) > 0) { <div class="kv"><span>Por verificar</span><b>S/ {{ r.porVerificar | number: '1.2-2' }}</b></div> }
+            <div class="kv"><span>Saldo</span><b>S/ {{ (r.saldo ?? 0) | number: '1.2-2' }}</b></div>
           }
 
+          @if (panelAcciones(r); as ac) {
+            <div class="sp-actions">
+              @if (ac.checkin) { <p-button label="Confirmar llegada" icon="pi pi-sign-in" size="small" (onClick)="goAccion(r, 'checkin')" /> }
+              @if (ac.pago) { <p-button label="Registrar pago" icon="pi pi-wallet" size="small" severity="secondary" (onClick)="goAccion(r, 'pago')" /> }
+              @if (ac.reprogramar) { <p-button label="Reprogramar" icon="pi pi-calendar" size="small" severity="secondary" (onClick)="goAccion(r, 'reprogramar')" /> }
+              @if (ac.cancelar) { <p-button label="Cancelar" icon="pi pi-times-circle" size="small" severity="danger" [outlined]="true" (onClick)="goAccion(r, 'cancelar')" /> }
+              @if (ac.noshow) { <p-button label="Marcar No show" icon="pi pi-user-minus" size="small" severity="danger" [text]="true" (onClick)="goAccion(r, 'noshow')" /> }
+            </div>
+          }
         </div>
       }
       <ng-template pTemplate="footer">
@@ -164,6 +189,14 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos' | 'conciliacion'
       .detail .kv { display: flex; justify-content: space-between; padding: 0.2rem 0; border-bottom: 1px dashed var(--p-content-border-color, #334155); font-size: 0.88rem; }
       .detail .room { padding: 0.35rem 0; border-bottom: 1px solid var(--p-content-border-color, #334155); font-size: 0.86rem; }
       .detail .note { margin-top: 1rem; display: flex; gap: 0.35rem; }
+      .sp-split { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin: 0.7rem 0 0.2rem; }
+      .sp-card { border: 1px solid var(--p-content-border-color, #334155); border-radius: 10px; padding: 0.5rem 0.6rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem; }
+      .sp-lbl { font-size: 0.72rem; color: var(--p-text-muted-color, #94a3b8); text-transform: uppercase; letter-spacing: 0.03em; }
+      .sp-ll { font-size: 0.72rem; font-weight: 700; padding: 0.05rem 0.4rem; border-radius: 999px; border: 1px solid currentColor; }
+      .sp-ll[data-ll='PROXIMA'] { color: #2563eb; }
+      .sp-ll[data-ll='EN_TOLERANCIA'] { color: #d97706; }
+      .sp-ll[data-ll='TOLERANCIA_AGOTADA'] { color: #64748b; background: rgba(100, 116, 139, 0.15); }
+      .sp-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 1rem; padding-top: 0.8rem; border-top: 1px solid var(--p-content-border-color, #334155); }
     `,
   ],
   styleUrls: ['./reservas.styles.scss'],
@@ -183,6 +216,11 @@ export class ReservasShellComponent implements OnInit {
   demo = false;
 
   readonly canCreate = this.auth.can('operations', 'create');
+  readonly canEdit = this.auth.can('operations', 'edit');
+  readonly panelLoading = signal(false);
+  readonly unidadLabel = UNIDAD_ESTADO_LABEL;
+  readonly fecha = fechaHoraLegible;
+  readonly duracion = duracionLegible;
 
   readonly estadoMeta = RESERVA_ESTADO_META;
   readonly pagoMeta = PAGO_ESTADO_META;
@@ -230,17 +268,43 @@ export class ReservasShellComponent implements OnInit {
     this.store.setSource(this.demo ? 'DEMO' : 'REAL');
   }
 
+  /** Panel lateral: muestra la fila del listado y trae el detalle completo (huéspedes, atributos, llegada). */
   openDetail(r: Reserva): void {
     this.selected.set(r);
     this.detailVisible = true;
+    if (r.origin === 'DEMO') return;
+    this.panelLoading.set(true);
+    this.ops.reservationGet(r.id).subscribe({
+      next: (res) => { this.panelLoading.set(false); if (res.data && this.selected()?.id === r.id) this.selected.set(res.data as Reserva); },
+      error: () => this.panelLoading.set(false),
+    });
+  }
+  panelAcciones(r: Reserva): ReservaAcciones {
+    return accionesReserva(r, { edit: this.canEdit });
+  }
+  llegada(r: Reserva): { estado: string; label: string; minutos: number } | null {
+    const ll = r.avisos?.llegada;
+    if (!ll || !(r.estadoReserva === 'TENTATIVA' || r.estadoReserva === 'CONFIRMADA')) return null;
+    return { estado: ll.estado, label: LLEGADA_LABEL[ll.estado] ?? ll.estado, minutos: ll.minutosRetraso };
+  }
+  tolerancia(r: Reserva): string | null {
+    const min = r.condiciones?.toleranciaMin ?? r.avisos?.tolerancia.minutos ?? null;
+    if (min == null) return null;
+    const acuerdo = r.condiciones?.toleranciaOrigen ? r.condiciones.toleranciaOrigen === 'ACUERDO' : r.avisos?.tolerancia.origen === 'RESERVA';
+    return `${min ? min + ' min' : 'Sin tolerancia'} · ${acuerdo ? 'acuerdo particular' : 'heredada de Políticas'}`;
+  }
+  /** Abre el detalle y ejecuta la acción allí (el detalle vuelve a validar estado y permisos). */
+  goAccion(r: Reserva, accion: 'checkin' | 'pago' | 'reprogramar' | 'cancelar' | 'noshow'): void {
+    this.detailVisible = false;
+    this.router.navigate(['/operations/reservas', r.id], { queryParams: { accion } });
   }
 
   onAction(a: ReservaAction): void {
     if (a.type === 'ver') { this.openDetail(a.reserva); return; }
     if (a.type === 'modificar') { this.router.navigate(['/operations/reservas', a.reserva.id, 'editar']); return; }
-    // El resto de acciones viven en el detalle; abrimos el detalle (y auto-abrimos el modal que aplique).
-    const accion = a.type === 'pago' || a.type === 'cancelar' || a.type === 'checkin' ? a.type : null;
-    this.router.navigate(['/operations/reservas', a.reserva.id], accion ? { queryParams: { accion } } : {});
+    // El resto de acciones viven en el detalle: se abre con ?accion= y el detalle ejecuta el modal que aplique.
+    if (a.type === 'documentos') { this.router.navigate(['/operations/reservas', a.reserva.id], { queryParams: { accion: 'documentos' } }); return; }
+    this.router.navigate(['/operations/reservas', a.reserva.id], { queryParams: { accion: a.type } });
   }
 
   goDetalle(id: string): void {

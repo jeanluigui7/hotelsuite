@@ -9,8 +9,23 @@
 
 export type EventAudience = 'GUEST' | 'INTERNAL';
 
-export type GuestEventKey =
+/** FASE 2 · mensajes diferenciados de reserva (se emiten desde el servidor al concretar cada operación). */
+export type ReservationEventKey =
+  | 'RESERVATION_TENTATIVE'
+  | 'RESERVATION_INSUFFICIENT'
   | 'RESERVATION_CONFIRMED'
+  | 'RESERVATION_PAID'
+  | 'RESERVATION_RESCHEDULED'
+  | 'RESERVATION_CANCELLED'
+  | 'RESERVATION_NOSHOW';
+
+export const RESERVATION_EVENT_KEYS: readonly ReservationEventKey[] = [
+  'RESERVATION_TENTATIVE', 'RESERVATION_INSUFFICIENT', 'RESERVATION_CONFIRMED', 'RESERVATION_PAID',
+  'RESERVATION_RESCHEDULED', 'RESERVATION_CANCELLED', 'RESERVATION_NOSHOW',
+];
+
+export type GuestEventKey =
+  | ReservationEventKey
   | 'CHECKIN_WELCOME'
   | 'RENEWAL_CONFIRMED'
   | 'ROOM_CHANGE'
@@ -135,6 +150,39 @@ const STAY_SAMPLE: Record<string, string> = {
   ...LOYALTY_SAMPLE,
 };
 
+// ── Variables de reserva (FASE 2) ──
+// guest_name / guest_first_name se conservan por compatibilidad (= responsable de la reserva).
+const RESV_VARS = [
+  'hotel_name', 'guest_name', 'guest_first_name', 'responsible_name', 'guest_names', 'guest_count', 'reservation_code',
+  'checkin_date', 'checkin_time', 'checkin_readable', 'checkout_date', 'checkout_time', 'duration', 'room_type',
+  'total_price', 'paid_amount', 'balance_amount', 'minimum_amount', 'missing_amount', 'tolerance_info', 'id_reminder', 'conditions',
+] as const;
+const RESV_SAMPLE: Record<string, string> = {
+  hotel_name: 'RIZZOS HOSPEDAJE',
+  guest_name: 'Ana Torres',
+  guest_first_name: 'Ana',
+  responsible_name: 'Ana Torres',
+  guest_names: 'Ana Torres, Luis Ramos',
+  guest_count: '2',
+  reservation_code: 'R-0042',
+  checkin_date: '24/12/2026 3:00 p. m.',
+  checkin_time: '3:00 p. m.',
+  checkin_readable: 'El jueves 24 de diciembre, a las 3:00 p. m.',
+  checkout_date: '25/12/2026 12:00 p. m.',
+  checkout_time: '12:00 p. m.',
+  duration: '1 noche',
+  room_type: 'Doble, Matrimonial',
+  total_price: '300.00',
+  paid_amount: '105.00',
+  balance_amount: '195.00',
+  minimum_amount: '105.00',
+  missing_amount: '0.00',
+  tolerance_info: '⏰ Tolerancia de llegada: 15 min (hasta las 3:15 p. m.)',
+  id_reminder: '🪪 Recuerde presentar su documento de identidad al ingresar.',
+  conditions: '📋 Condiciones: Cancelación sin penalidad hasta 24 h antes del ingreso.',
+};
+const REFUND_SAMPLE = '💵 Devolución registrada: S/ 70.00 (pendiente; le avisaremos cuando se realice).\n📌 Retenido según las condiciones de la reserva: S/ 35.00.';
+
 const LOYALTY_BASE_VARS = ['hotel_name', 'guest_name', 'guest_first_name', 'date', ...LOYALTY_VARS] as const;
 const LOYALTY_BASE_SAMPLE: Record<string, string> = {
   hotel_name: 'RIZZOS HOSPEDAJE', guest_name: 'Juan Pérez García', guest_first_name: 'Juan', date: '17/12/2026 10:15 p. m.', ...LOYALTY_SAMPLE,
@@ -252,26 +300,152 @@ Te confirmamos la entrega de tu vuelto de *S/ {change_amount}* (habitación {roo
 Gracias por tu preferencia. 😊`,
     sample: { hotel_name: 'RIZZOS HOSPEDAJE', guest_name: 'Juan Pérez García', guest_first_name: 'Juan', room_number: '204', change_amount: '10.00', staff_name: 'María López', date: '17/12/2026 11:40 p. m.' },
   },
+  // ───────────── Reservas (FASE 2) — al contacto responsable; nunca es un check-in ─────────────
+  {
+    key: 'RESERVATION_TENTATIVE',
+    audience: 'GUEST',
+    title: 'Reserva tentativa',
+    description: 'Al registrar una reserva sin abono. Aclara que aún NO está confirmada e indica el adelanto mínimo.',
+    variables: RESV_VARS,
+    template: `¡Hola, {guest_first_name}! 📝
+
+Registramos tu reserva *{reservation_code}* en *{hotel_name}* como *TENTATIVA*: aún no está confirmada.
+
+🛏️ Habitación: {room_type}
+📅 Llegada: {checkin_readable}
+📅 Salida: {checkout_date}
+⏱️ Duración: {duration}
+💰 Total: S/ {total_price}
+
+Para confirmarla, realiza un adelanto mínimo de *S/ {minimum_amount}*. Mientras tanto la habitación no queda garantizada.
+{conditions}
+
+Cualquier consulta, escríbenos por este medio. 😊`,
+    sample: { ...RESV_SAMPLE, paid_amount: '0.00', balance_amount: '300.00', missing_amount: '105.00' },
+  },
+  {
+    key: 'RESERVATION_INSUFFICIENT',
+    audience: 'GUEST',
+    title: 'Reserva con abono insuficiente',
+    description: 'Cuando la reserva recibe un abono menor al adelanto mínimo: sigue pendiente de confirmación e indica cuánto falta.',
+    variables: RESV_VARS,
+    template: `¡Hola, {guest_first_name}! 💳
+
+Recibimos tu abono de *S/ {paid_amount}* para la reserva *{reservation_code}* en *{hotel_name}*.
+
+Tu reserva sigue *PENDIENTE DE CONFIRMACIÓN*: el adelanto mínimo es S/ {minimum_amount}.
+➡️ Faltan *S/ {missing_amount}* para confirmarla.
+
+🛏️ Habitación: {room_type}
+📅 Llegada: {checkin_readable}
+💰 Total: S/ {total_price}
+
+Si ya realizaste el pago, envíanos el comprobante por este medio.`,
+    sample: { ...RESV_SAMPLE, paid_amount: '50.00', balance_amount: '250.00', missing_amount: '55.00' },
+  },
   {
     key: 'RESERVATION_CONFIRMED',
     audience: 'GUEST',
-    title: 'Confirmación de reserva',
-    description: 'Se envía al contacto de la reserva cuando pasa a CONFIRMADA (no es un check-in).',
-    variables: ['hotel_name', 'guest_name', 'guest_first_name', 'reservation_code', 'checkin_date', 'checkout_date', 'room_type', 'guest_count', 'total_price', 'paid_amount', 'balance_amount'],
-    template: `¡Hola, {guest_first_name}! 📅
+    title: 'Reserva confirmada con anticipo',
+    description: 'Cuando la reserva alcanza el adelanto mínimo y queda CONFIRMADA con saldo pendiente (no es un check-in).',
+    variables: RESV_VARS,
+    template: `¡Hola, {guest_first_name}! ✅
 
 Tu reserva *{reservation_code}* en *{hotel_name}* está *CONFIRMADA*.
 
-🛏️ Tipo: {room_type}
-👥 Personas: {guest_count}
-📅 Llegada: {checkin_date}
+👤 Responsable: {responsible_name}
+🛏️ Habitación: {room_type}
+👥 Huéspedes: {guest_names}
+📅 Llegada: {checkin_readable}
 📅 Salida: {checkout_date}
+⏱️ Duración: {duration}
 💰 Total: S/ {total_price}
-✅ Pagado: S/ {paid_amount}
-⏳ Saldo: S/ {balance_amount}
+✅ Abonado: S/ {paid_amount}
+⏳ Saldo a pagar al llegar: S/ {balance_amount}
+{tolerance_info}
 
-Te esperamos. 😊`,
-    sample: { hotel_name: 'RIZZOS HOSPEDAJE', guest_name: 'Ana Torres', guest_first_name: 'Ana', reservation_code: 'R-0042', checkin_date: '24/12/2026 3:00 p. m.', checkout_date: '25/12/2026 12:00 p. m.', room_type: 'Doble', guest_count: '2', total_price: '150.00', paid_amount: '50.00', balance_amount: '100.00' },
+{id_reminder}
+{conditions}
+
+¡Te esperamos! 😊`,
+    sample: RESV_SAMPLE,
+  },
+  {
+    key: 'RESERVATION_PAID',
+    audience: 'GUEST',
+    title: 'Reserva confirmada y pagada',
+    description: 'Cuando la reserva queda pagada en su totalidad.',
+    variables: RESV_VARS,
+    template: `¡Hola, {guest_first_name}! 🎉
+
+Tu reserva *{reservation_code}* en *{hotel_name}* está *CONFIRMADA Y PAGADA* en su totalidad (S/ {total_price}).
+
+🛏️ Habitación: {room_type}
+👥 Huéspedes: {guest_names}
+📅 Llegada: {checkin_readable}
+📅 Salida: {checkout_date}
+⏱️ Duración: {duration}
+{tolerance_info}
+
+{id_reminder}
+
+¡Te esperamos! 😊`,
+    sample: { ...RESV_SAMPLE, paid_amount: '300.00', balance_amount: '0.00' },
+  },
+  {
+    key: 'RESERVATION_RESCHEDULED',
+    audience: 'GUEST',
+    title: 'Reserva reprogramada',
+    description: 'Al reprogramar la reserva (con nueva fecha o pendiente de fecha con saldo a favor).',
+    variables: [...RESV_VARS, 'previous_checkin', 'reschedule_info'],
+    template: `¡Hola, {guest_first_name}! 🔄
+
+Tu reserva *{reservation_code}* en *{hotel_name}* fue *REPROGRAMADA*.
+
+📅 Fecha anterior: {previous_checkin}
+📅 Nueva llegada: {checkin_readable}
+📅 Salida: {checkout_date}
+🛏️ Habitación: {room_type}
+💰 Total: S/ {total_price}
+✅ Abonado: S/ {paid_amount}
+⏳ Saldo: S/ {balance_amount}
+{reschedule_info}
+{tolerance_info}
+
+Cualquier consulta, escríbenos por este medio. 😊`,
+    sample: { ...RESV_SAMPLE, previous_checkin: '20/12/2026 3:00 p. m.', reschedule_info: '' },
+  },
+  {
+    key: 'RESERVATION_CANCELLED',
+    audience: 'GUEST',
+    title: 'Reserva cancelada',
+    description: 'Al registrar la cancelación (total o de algunas habitaciones), con lo devuelto, retenido o pendiente según la gestión.',
+    variables: [...RESV_VARS, 'cancellation_info', 'refund_info'],
+    template: `Hola, {guest_first_name}.
+
+Te escribimos de *{hotel_name}* sobre tu reserva *{reservation_code}* (llegada {checkin_date}).
+
+❌ {cancellation_info}
+{refund_info}
+{conditions}
+
+Si deseas hospedarte con nosotros en otra fecha, con gusto te ayudamos a registrar una nueva reserva.`,
+    sample: { ...RESV_SAMPLE, cancellation_info: 'Tu reserva quedó cancelada a tu solicitud.', refund_info: REFUND_SAMPLE },
+  },
+  {
+    key: 'RESERVATION_NOSHOW',
+    audience: 'GUEST',
+    title: 'No show (no se presentó)',
+    description: 'Solo cuando recepción registra el No show definitivo (nunca por el aviso de llegada retrasada del tablero).',
+    variables: [...RESV_VARS, 'refund_info'],
+    template: `Hola, {guest_first_name}.
+
+Te escribimos de *{hotel_name}*. Registramos que no se presentó la llegada de tu reserva *{reservation_code}* programada para el {checkin_date}, por lo que la reserva quedó cerrada como *NO SHOW* según las condiciones de no presentación.
+{refund_info}
+{conditions}
+
+Cualquier consulta, escríbenos por este medio.`,
+    sample: { ...RESV_SAMPLE, refund_info: '📌 Retenido según las condiciones de la reserva: S/ 105.00.', conditions: '📋 Condiciones: El No show retiene el adelanto.' },
   },
 
   // ───────────── Fidelización (Club RIZZOS) — preparados, sin disparador ─────────────
@@ -459,6 +633,27 @@ Saldo disponible: {loyalty_balance} puntos`),
 ];
 
 export const EVENT_BY_KEY: ReadonlyMap<string, EventDef> = new Map(EVENT_CATALOG.map((e) => [e.key, e]));
+
+/**
+ * Título y plantilla predeterminados ANTERIORES de RESERVATION_CONFIRMED: si la configuración guardada
+ * los conserva sin cambios, se actualizan a los nuevos (los personalizados se respetan).
+ */
+export const LEGACY_RESERVATION_CONFIRMED = {
+  title: 'Confirmación de reserva',
+  template: `¡Hola, {guest_first_name}! 📅
+
+Tu reserva *{reservation_code}* en *{hotel_name}* está *CONFIRMADA*.
+
+🛏️ Tipo: {room_type}
+👥 Personas: {guest_count}
+📅 Llegada: {checkin_date}
+📅 Salida: {checkout_date}
+💰 Total: S/ {total_price}
+✅ Pagado: S/ {paid_amount}
+⏳ Saldo: S/ {balance_amount}
+
+Te esperamos. 😊`,
+};
 
 export function eventDef(key: string): EventDef | null {
   return EVENT_BY_KEY.get(key) ?? null;

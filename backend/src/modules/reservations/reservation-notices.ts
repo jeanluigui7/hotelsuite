@@ -20,8 +20,13 @@ export const NOTICE_LABEL: Record<NoticeKind, string> = {
 
 const H = 3_600_000;
 const MIN = 60_000;
-/** Pasadas estas horas desde la entrada ya no se avisa retraso ni se muestra en la tarjeta. */
+/** Pasadas estas horas desde la entrada ya no se envía el aviso de retraso al cliente. */
 export const LATE_CUTOFF_H = 12;
+/**
+ * FASE 2 · la tarjeta / protección de la habitación sigue mostrando la reserva retrasada mientras siga
+ * activa y sin gestionar (sin corte de 12 h); solo se consulta hasta este margen hacia atrás.
+ */
+export const CARD_LOOKBACK_H = 48;
 /** Horizonte de «reserva próxima» en la tarjeta de la habitación. */
 export const UPCOMING_H = 12;
 
@@ -56,19 +61,25 @@ export function dueKinds(r: NoticeSubject, cfg: ReservasConfigDto, now: Date = n
   };
   if (n.recordatorio && inWindow(n.recordatorioHorasAntes)) out.push('RECORDATORIO');
   if (n.pagoPendiente && (r.paymentStatus === 'SIN_PAGO' || r.paymentStatus === 'ABONO_INSUFICIENTE') && inWindow(n.pagoPendienteHorasAntes)) out.push('PAGO_PENDIENTE');
-  if (n.retraso && r.inStayUnits === 0 && t >= entrada + n.retrasoAvisoMin * MIN && t < entrada + LATE_CUTOFF_H * H) out.push('RETRASO');
+  // FASE 2 · el aviso de retraso solo sale SUPERADA la tolerancia acordada (y el tiempo configurado).
+  const tol = toleranceOf(r, cfg).min;
+  if (n.retraso && r.inStayUnits === 0 && t >= entrada + n.retrasoAvisoMin * MIN && t > entrada + tol * MIN && t < entrada + LATE_CUTOFF_H * H) out.push('RETRASO');
   return out;
 }
 
 export type ArrivalState = 'PROXIMA' | 'EN_TOLERANCIA' | 'TOLERANCIA_AGOTADA';
 
-/** Estado de llegada para la tarjeta de la habitación; null si está fuera del horizonte. */
+/**
+ * Estado de llegada para la tarjeta de la habitación; null si está fuera del horizonte.
+ * FASE 2 · TOLERANCIA_AGOTADA recién al SUPERAR el límite (estricto: entrada + tolerancia < ahora) y sin
+ * corte por horas: la reserva activa sin gestionar sigue visible hasta que recepción decida (No show
+ * manual, confirmar llegada, reprogramar…). Nunca cancela, cobra, devuelve ni libera nada.
+ */
 export function arrivalState(entrada: Date, toleranceMin: number, now: Date = new Date(), upcomingH: number = UPCOMING_H): { estado: ArrivalState; minutosRetraso: number; limiteAt: string } | null {
   const t = now.getTime();
   const e = entrada.getTime();
-  const limite = new Date(e + toleranceMin * MIN);
+  const limite = new Date(e + Math.max(0, toleranceMin) * MIN);
   if (t < e) return t >= e - upcomingH * H ? { estado: 'PROXIMA', minutosRetraso: 0, limiteAt: limite.toISOString() } : null;
-  if (t >= e + LATE_CUTOFF_H * H) return null;
   const late = Math.floor((t - e) / MIN);
-  return { estado: toleranceMin > 0 && late <= toleranceMin ? 'EN_TOLERANCIA' : 'TOLERANCIA_AGOTADA', minutosRetraso: late, limiteAt: limite.toISOString() };
+  return { estado: t > limite.getTime() ? 'TOLERANCIA_AGOTADA' : 'EN_TOLERANCIA', minutosRetraso: late, limiteAt: limite.toISOString() };
 }

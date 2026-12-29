@@ -109,6 +109,8 @@ export interface RoomMapItem {
 /** Reserva asignada que se muestra en la card (aviso próximo, protección y condición). */
 export interface ReservaProxima {
   reservationId: string;
+  /** FASE 2 · unidad (ReservationRoom) asignada a esta habitación (Confirmar llegada). */
+  unitId: string;
   codigo: string;
   cliente: string;
   entradaAt: string;
@@ -126,7 +128,8 @@ export interface ReservaProxima {
   pctAbonado: number;
   minimoPct: number;
   abonoInsuficiente: boolean;
-  condicion: 'CONFIRMADA' | 'CON_ANTICIPO' | 'TENTATIVA' | 'NO_SHOW';
+  /** LLEGADA_RETRASADA: superó la tolerancia sin ingresar (solo visual; el No show es una acción manual). */
+  condicion: 'CONFIRMADA' | 'CON_ANTICIPO' | 'TENTATIVA' | 'LLEGADA_RETRASADA';
   proteccionDesde: string;
   /** Desde entrada − margen de protección: la habitación libre se muestra RESERVADA. */
   protegida: boolean;

@@ -5,7 +5,10 @@ import { prisma } from '../../config/prisma';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { normalizePhone } from '../whatsapp/wa-phone';
 import { waMessagingService } from '../whatsapp/wa-messaging.service';
+import { waRepository } from '../whatsapp/wa.repository';
+import type { ReservationEventKey } from '../whatsapp/events/wa-events.catalog';
 import type { NotifyReservationDto } from './reservations.schema';
+import { reservationEventKey, reservationSourceRef, reservationWaEvents, waStatusOf, type ReservationOp } from './reservation-wa-events';
 import { reservationSettlementRepository } from './reservation-settlement.repository';
 import { reservationRescheduleRepository } from './reservation-reschedule.repository';
 import { reservationNoticesRepository } from './reservation-notices.repository';
@@ -16,10 +19,13 @@ import { reservationsConfigService } from '../reservations-config/reservations-c
  * R1-B3 · Aviso al cliente después de resolver un conflicto de alquiler con su reserva
  * (reasignada, sin número o cancelada). Se envía SOLO cuando el cambio ya quedó registrado.
  *
- * - Si la sucursal tiene una instancia de WhatsApp real (Evolution) conectada, se envía automático y se
- *   registra el estado REAL devuelto por el proveedor (enviado / falló / en cola de reintento).
- * - Si no, se devuelve el enlace wa.me con el mensaje armado: recepción lo abre y envía desde su
- *   WhatsApp; la bitácora registra "enlace abierto" (honesto: no es una entrega confirmada).
+ * - FASE 2 · el mensaje SIEMPRE se registra en WhatsApp (WaMessage): conectado se envía y se registra el
+ *   estado REAL; desconectado queda pendiente (reintentos) y luego fallido, reintentable sin duplicar
+ *   (clave idempotente estable por reserva + evento + operación; un fallido se reintenta en el mismo registro).
+ * - Cancelación / No show / reprogramación usan la plantilla de WhatsApp › Mensajes y la MISMA clave que el
+ *   envío automático del servidor: pedirlo a mano nunca genera un segundo mensaje.
+ * - El enlace wa.me es solo un respaldo manual: la bitácora registra «enlace manual abierto» y NO cuenta
+ *   como envío.
  */
 
 export type NotifyResult =
@@ -104,7 +110,11 @@ export function noticeText(kind: NoticeKind, d: NoticeTextData): string {
     const falta = d.faltaMinimo > 0.009 ? ` Para confirmarla falta un adelanto de S/ ${d.faltaMinimo.toFixed(2)}.` : ' Para confirmarla falta registrar el adelanto.';
     return `${saludo}, le escribimos de ${d.hotel}. ${ref.charAt(0).toUpperCase() + ref.slice(1)} aún no está confirmada.${falta} Si ya realizó el pago, por favor envíenos el comprobante por este medio.`;
   }
-  const limite = d.toleranceMin > 0 ? ` Mantendremos su reserva hasta las ${hourFmt(new Date(d.entrada.getTime() + d.toleranceMin * 60_000))}.` : '';
+  // FASE 2 · nunca promete una hora ya pasada: superada la tolerancia, la reserva queda pendiente de confirmación.
+  const limitAt = new Date(d.entrada.getTime() + Math.max(0, d.toleranceMin) * 60_000);
+  const limite = d.toleranceMin > 0 && limitAt.getTime() > Date.now()
+    ? ` Mantendremos su reserva hasta las ${hourFmt(limitAt)}.`
+    : ' Su reserva se mantiene pendiente de confirmación; comuníquese con recepción.';
   return `${saludo}, le escribimos de ${d.hotel}. Lo esperábamos a las ${hourFmt(d.entrada)} por ${ref} y aún no registramos su llegada. ¿Sigue en camino?${limite} Por favor confírmenos por este medio.`;
 }
 
@@ -117,6 +127,13 @@ const EVENT_LABEL: Record<NotifyReservationDto['evento'], string> = {
   RECORDATORIO: 'recordatorio de llegada', PAGO_PENDIENTE: 'pago pendiente', RETRASO: 'retraso',
 };
 
+/** FASE 2 · eventos de la plantilla (WhatsApp › Mensajes) que cubren un aviso manual: misma clave que el automático. */
+const TEMPLATE_EVENT: Partial<Record<NotifyReservationDto['evento'], ReservationEventKey>> = {
+  CANCELADA: 'RESERVATION_CANCELLED', CANCELACION_CLIENTE: 'RESERVATION_CANCELLED', CANCELACION_HOSPEDAJE: 'RESERVATION_CANCELLED', TENTATIVA_VENCIDA: 'RESERVATION_CANCELLED',
+  NO_SHOW: 'RESERVATION_NOSHOW', REPROGRAMADA: 'RESERVATION_RESCHEDULED', REPROGRAMADA_SIN_FECHA: 'RESERVATION_RESCHEDULED',
+};
+const CANCEL_KINDS = ['CANCELACION_CLIENTE', 'CANCELACION_HOSPEDAJE', 'TENTATIVA_VENCIDA'];
+
 export const reservationNotifyService = {
   async notify(scope: RequestScope, id: string, dto: NotifyReservationDto): Promise<NotifyResult> {
     const branchId = requireActiveBranch(scope);
@@ -128,26 +145,45 @@ export const reservationNotifyService = {
     const branch = await prisma.branch.findUnique({ where: { id: branchId }, select: { name: true } });
     const unit = dto.unitId ? r.rooms.find((u) => u.id === dto.unitId) ?? null : null;
     const who = r.contactName || r.guestName;
+    const tplKey = TEMPLATE_EVENT[dto.evento] ?? null;
     let sInfo: SettlementInfo = null;
-    if (dto.settlementId) {
+    let settlementId: string | null = dto.settlementId ?? null;
+    if (settlementId || tplKey === 'RESERVATION_CANCELLED' || tplKey === 'RESERVATION_NOSHOW') {
       const [sets, refunds] = await reservationSettlementRepository.listByReservation(id);
-      const s = sets.find((x) => x.id === dto.settlementId);
+      // Sin id explícito (p. ej. el conflicto de alquiler): la última gestión del tipo que corresponde.
+      const s = settlementId
+        ? sets.find((x) => x.id === settlementId)
+        : [...sets].reverse().find((x) => (tplKey === 'RESERVATION_NOSHOW' ? x.kind === 'NO_SHOW' : CANCEL_KINDS.includes(x.kind)));
       if (s) {
+        settlementId = s.id;
         const rf = refunds.filter((x) => x.settlementId === s.id);
         sInfo = { scope: s.scope, units: s.units, refund: Number(s.refund), refundDone: rf.length > 0 && rf.every((x) => x.status === 'REALIZADA') };
+      } else {
+        settlementId = null;
       }
     }
     let rInfo: RescheduleInfo = null;
-    if (dto.rescheduleId) {
-      const x = await reservationRescheduleRepository.findReschedule(dto.rescheduleId);
+    let rescheduleId: string | null = dto.rescheduleId ?? null;
+    if (!rescheduleId && tplKey === 'RESERVATION_RESCHEDULED') rescheduleId = (await reservationRescheduleRepository.listByReservation(id)).at(-1)?.id ?? null;
+    if (rescheduleId) {
+      const x = await reservationRescheduleRepository.findReschedule(rescheduleId);
       if (x && x.reservationId === id) {
         const code = x.advanceId ? (await reservationRescheduleRepository.findAdvanceCodes([x.advanceId]))[0]?.code ?? null : null;
         rInfo = { fromIn: x.fromCheckIn, toIn: x.toCheckIn, paid: Number(x.paid), toAdvance: Number(x.toAdvance), advanceCode: code };
+      } else {
+        rescheduleId = null;
       }
     }
-    // Sin fecha: la referencia es la fecha original (la reserva ya quedó cerrada con esa fecha).
+    const dueKey = dueKeyOf(r.expectedCheckInAt);
     const isNotice = NOTICE_EVENTS.has(dto.evento);
+
+    // Texto + clave idempotente ESTABLE por (reserva, evento, operación): el reenvío nunca duplica.
     let texto: string;
+    let idemKey: string;
+    let eventKey: string | null = null;
+    let sourceRef = `reservation:${id}`;
+    const op: ReservationOp = tplKey === 'RESERVATION_RESCHEDULED' ? { reschedule: rescheduleId ?? undefined } : { settlement: settlementId ?? undefined };
+    const rendered = tplKey && (op.settlement || op.reschedule) ? await reservationWaEvents.render(tplKey, id, op) : null;
     if (isNotice) {
       const c = await reservationNoticesRepository.findCandidate(id);
       const cfg = await reservationsConfigService.getForBranch(branchId);
@@ -156,14 +192,22 @@ export const reservationNotifyService = {
         who, code: r.code, entrada: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel',
         saldo: Number(c?.balance ?? 0), faltaMinimo: Math.max(0, Number(c?.advanceRequired ?? 0) - paid), toleranceMin: toleranceOf({ toleranceMin: c?.toleranceMin ?? null }, cfg).min,
       });
+      idemKey = `RESV_NOTICE:${id}:${dto.evento}:${dueKey}`; // la misma que el envío automático
+    } else if (tplKey && rendered) {
+      texto = rendered.texto;
+      idemKey = reservationEventKey(tplKey, id, op); // la misma que el envío automático de la operación
+      eventKey = tplKey;
+      sourceRef = reservationSourceRef(id, op);
     } else {
       texto = buildText(dto.evento, { code: r.code, who, from: r.expectedCheckInAt, hotel: branch?.name ?? 'el hotel' }, unit, sInfo, rInfo);
+      const opRef = settlementId ?? rescheduleId ?? (unit ? `${unit.id}:${unit.roomNumber ?? 'sin-numero'}` : '-');
+      idemKey = `RESV_NOTIFY:${id}:${dto.evento}:${opRef}`;
     }
     // R3 · el aviso queda registrado (evita que el envío automático lo repita).
     // (Prisma no ejecuta la consulta hasta que se espera: siempre con await.)
-    const recordNotice = async (status: string, via: string, messageId?: string | null, detail?: string | null): Promise<void> => {
+    const recordNotice = async (status: string, via: string, messageId?: string, detail?: string | null): Promise<void> => {
       if (!isNotice) return;
-      await reservationNoticesRepository.upsertManual({ reservationId: id, kind: dto.evento, dueKey: dueKeyOf(r.expectedCheckInAt) }, { branchId, status, via, messageId, detail, userId: scope.userId });
+      await reservationNoticesRepository.upsertManual({ reservationId: id, kind: dto.evento, dueKey }, { branchId, status, via, messageId, detail, userId: scope.userId });
     };
     const ref = `Reserva ${r.code ?? id.slice(0, 6)}`;
     const to = normalizePhone(r.contactPhone || r.phone || '');
@@ -179,36 +223,44 @@ export const reservationNotifyService = {
     const waLink = `https://wa.me/${to}?text=${encodeURIComponent(texto)}`;
     const masked = `•••${to.slice(-3)}`;
 
-    // El navegador confirma que abrió el enlace wa.me (solo se registra la intención).
+    // El navegador abrió el enlace wa.me: respaldo MANUAL, nunca evidencia de envío.
     if (dto.modo === 'ENLACE_ABIERTO') {
-      log(`Aviso de ${EVENT_LABEL[dto.evento]} por WhatsApp a ${masked} (enlace abierto; entrega no confirmada)`, { via: 'WA_ME', estado: 'ENLACE_ABIERTO' });
+      log(`Aviso de ${EVENT_LABEL[dto.evento]}: enlace manual de WhatsApp abierto a ${masked} (respaldo manual; no confirma el envío)`, { via: 'WA_ME', estado: 'ENLACE_MANUAL_ABIERTO' });
       await recordNotice('ENLACE_ABIERTO', 'WA_ME');
       return { estado: 'REGISTRADO', via: 'WA_ME', detalle: null, texto, waLink: null };
     }
 
+    // FASE 2 · siempre se registra en WhatsApp (conectado o no): pendiente → fallido, reintentable sin duplicar.
     const instance = await prisma.whatsAppInstance.findFirst({
       where: { branchId, active: true, status: 'CONNECTED', provider: 'evolution' },
       orderBy: { lastConnectedAt: 'desc' },
     });
-    if (!instance) return { estado: 'ENLACE', via: 'WA_ME', detalle: null, texto, waLink };
-
-    const msg = await waMessagingService.enqueue(
-      {
-        branchId, to, body: texto, origin: 'AUTO', instanceId: instance.id,
-        sourceRef: `reservation:${id}`, idempotencyKey: `RESV_NOTIFY:${id}:${dto.evento}:${dto.unitId ?? '-'}:${Date.now()}`,
-        userId: scope.userId, contactName: who, guestId: r.guestId,
-      },
-      { waitForDispatch: true },
-    );
-    const estado: 'ENVIADO' | 'FALLIDO' | 'EN_COLA' = msg.status === 'SENT' || msg.status === 'DELIVERED' || msg.status === 'READ' ? 'ENVIADO' : msg.status === 'FAILED' ? 'FALLIDO' : 'EN_COLA';
-    const detalle = estado === 'ENVIADO' ? null : msg.lastError ?? null;
+    let key = idemKey;
+    let existing = await waRepository.findByIdempotencyKey(key);
+    if (existing?.status === 'CANCELLED') {
+      // El automático se canceló (evento apagado / ya no aplicaba): el pedido manual explícito usa su propia clave.
+      key = `${idemKey}:MANUAL`;
+      existing = await waRepository.findByIdempotencyKey(key);
+    }
+    const msg = existing
+      ? existing.status === 'FAILED' ? await waMessagingService.retry(existing, scope.userId) : existing
+      : await waMessagingService.enqueue(
+          {
+            branchId, to, body: texto, origin: 'AUTO', instanceId: instance?.id ?? null, eventKey, sourceRef,
+            idempotencyKey: key, userId: scope.userId, contactName: who, guestId: r.guestId,
+          },
+          { waitForDispatch: true },
+        );
+    const st = waStatusOf(msg, !!instance, texto, waLink);
+    const estado: 'ENVIADO' | 'FALLIDO' | 'EN_COLA' = st.estado === 'ENVIADO' ? 'ENVIADO' : st.estado === 'FALLIDO' ? 'FALLIDO' : 'EN_COLA';
+    const detalle = estado === 'ENVIADO' ? null : st.detalle;
     log(
       estado === 'ENVIADO'
-        ? `Aviso de ${EVENT_LABEL[dto.evento]} enviado por WhatsApp (${instance.name}) a ${masked}`
-        : `Aviso de ${EVENT_LABEL[dto.evento]} por WhatsApp a ${masked}: ${estado === 'FALLIDO' ? 'falló' : 'en cola de reintento'}${detalle ? ` · ${detalle}` : ''}`,
-      { via: 'EVOLUTION', estado, messageId: msg.id },
+        ? `Aviso de ${EVENT_LABEL[dto.evento]} enviado por WhatsApp${instance ? ` (${instance.name})` : ''} a ${masked}${existing ? ' (ya registrado; sin duplicar)' : ''}`
+        : `Aviso de ${EVENT_LABEL[dto.evento]} por WhatsApp a ${masked}: ${estado === 'FALLIDO' ? 'falló' : instance ? 'en cola' : 'pendiente (sin conexión)'}${detalle ? ` · ${detalle}` : ''}`,
+      { via: 'EVOLUTION', estado, messageId: msg.id, reintento: existing?.status === 'FAILED' },
     );
     await recordNotice(estado, 'EVOLUTION', msg.id, detalle);
-    return { estado, via: 'EVOLUTION', detalle, texto, waLink: estado === 'ENVIADO' ? null : waLink };
+    return { estado, via: 'EVOLUTION', detalle, texto: st.texto, waLink: estado === 'ENVIADO' ? null : waLink };
   },
 };

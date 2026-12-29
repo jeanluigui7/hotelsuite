@@ -9,6 +9,7 @@ import { holdKindOf } from './reservation-holds';
 import { priceUnits, reservationNights } from './reservation-pricing';
 import { reservationRescheduleRepository as repo } from './reservation-reschedule.repository';
 import { reservationSettlementRepository } from './reservation-settlement.repository';
+import { reservationWaEvents } from './reservation-wa-events';
 import { reservationsRepository, type ReservationFull } from './reservations.repository';
 import { paymentStateOf, reservationsService } from './reservations.service';
 import type { CreateReservationDto, RescheduleDatedDto, RescheduleOpenDto, ReschedulePreviewQuery } from './reservations.schema';
@@ -187,7 +188,9 @@ export const reservationRescheduleService = {
       detail: `Reprogramada: ${limaFmt(r.expectedCheckInAt)} → ${limaFmt(dto.entradaAt)} · total S/ ${p.totalAntes.toFixed(2)} → S/ ${p.totalNuevo.toFixed(2)} · pagos conservados${res.advanceCode ? ` · excedente S/ ${p.excedente.toFixed(2)} a saldo a favor ${res.advanceCode}` : ''}${c.release ? ' · números de habitación liberados' : ''}${dto.aceptacionCliente ? ' · aceptada por el cliente' : ''}${exception ? ' · EXCEPCIÓN aprobada' : ''} · Motivo: ${motivo}`,
       meta: { reservationId: id, rescheduleId: res.rescheduleId, from: r.expectedCheckInAt.toISOString(), to: dto.entradaAt.toISOString(), totalBefore: p.totalAntes, totalAfter: p.totalNuevo, advanceId: res.advanceId, excess: p.excedente },
     });
-    return { rescheduleId: res.rescheduleId, anticipo: res.advanceCode ? { codigo: res.advanceCode, importe: p.excedente } : null, notificar: cfg.notificaciones.reprogramacion };
+    // FASE 2 · aviso al cliente desde el servidor (idempotente por reprogramación).
+    const whatsapp = await reservationWaEvents.onRescheduled(id, res.rescheduleId, scope.userId);
+    return { rescheduleId: res.rescheduleId, anticipo: res.advanceCode ? { codigo: res.advanceCode, importe: p.excedente } : null, notificar: cfg.notificaciones.reprogramacion, whatsapp };
   },
 
   async previewOpen(scope: RequestScope, id: string) {
@@ -227,6 +230,7 @@ export const reservationRescheduleService = {
       detail: `Reprogramación sin fecha: reserva cerrada y habitaciones liberadas · abono S/ ${res.amount.toFixed(2)} pasa a saldo a favor ${res.advanceCode ?? ''} (sin nuevo ingreso en caja)${dto.aceptacionCliente ? ' · aceptada por el cliente' : ''}${exception ? ' · EXCEPCIÓN aprobada' : ''} · Motivo: ${motivo}`,
       meta: { reservationId: id, rescheduleId: res.rescheduleId, settlementId: res.settlementId, advanceId: res.advanceId, amount: res.amount },
     });
-    return { rescheduleId: res.rescheduleId, settlementId: res.settlementId, anticipo: { codigo: res.advanceCode, importe: res.amount }, notificar: cfg.notificaciones.reprogramacion };
+    const whatsapp = await reservationWaEvents.onRescheduled(id, res.rescheduleId, scope.userId);
+    return { rescheduleId: res.rescheduleId, settlementId: res.settlementId, anticipo: { codigo: res.advanceCode, importe: res.amount }, notificar: cfg.notificaciones.reprogramacion, whatsapp };
   },
 };

@@ -16,6 +16,8 @@ import type {
 } from './reservas.model';
 
 type Modo = 'CON_FECHA' | 'SIN_FECHA';
+/** FASE 2 · estado del mensaje de WhatsApp encolado por el servidor (DESACTIVADO: interruptor apagado). */
+type WaSendStatus = Omit<ReservationNotifyResult, 'estado'> & { estado: ReservationNotifyResult['estado'] | 'DESACTIVADO' };
 const EPS = 0.009;
 const ESTADO_PAGO_LABEL: Record<string, string> = {
   SIN_PAGO: 'Sin pago',
@@ -142,7 +144,7 @@ function toLocalInput(iso: string): string {
           </div>
           <label class="chk"><input type="checkbox" [(ngModel)]="aceptacion" /> El cliente aceptó la reprogramación@if (pol.requiereAceptacion) { <span class="req">*</span> }</label>
           @if (tieneTelefono()) {
-            <label class="chk"><input type="checkbox" [(ngModel)]="avisar" /> Avisar al cliente por WhatsApp después de registrar</label>
+            <p class="muted small"><i class="pi pi-whatsapp"></i> Al registrar, el sistema envía el aviso al cliente por WhatsApp (según WhatsApp › Mensajes y Políticas de reservas).</p>
           }
         }
       } @else {
@@ -150,14 +152,14 @@ function toLocalInput(iso: string): string {
           <p><i class="pi pi-check-circle"></i> {{ doneMsg() }}</p>
           @if (notifyResult(); as n) {
             @switch (n.estado) {
-              @case ('ENVIADO') { <p class="muted small"><i class="pi pi-whatsapp"></i> Aviso enviado por WhatsApp.</p> }
-              @case ('EN_COLA') { <p class="muted small"><i class="pi pi-whatsapp"></i> Aviso en cola de reintento{{ n.detalle ? ': ' + n.detalle : '' }}.</p> }
-              @case ('FALLIDO') { <p class="warn-line"><i class="pi pi-whatsapp"></i> El aviso no se pudo enviar{{ n.detalle ? ': ' + n.detalle : '' }}.</p> }
-              @case ('ENLACE') { <p class="muted small"><i class="pi pi-whatsapp"></i> No hay WhatsApp conectado en el sistema: abre el mensaje armado y envíalo desde tu WhatsApp.</p> }
+              @case ('ENVIADO') { <p class="muted small"><i class="pi pi-whatsapp"></i> Mensaje de WhatsApp: enviado{{ n.detalle ? ' · ' + n.detalle : '' }}.</p> }
+              @case ('EN_COLA') { <p class="muted small"><i class="pi pi-whatsapp"></i> Mensaje de WhatsApp: {{ n.detalle || 'en cola de envío.' }}</p> }
+              @case ('FALLIDO') { <p class="warn-line"><i class="pi pi-whatsapp"></i> Mensaje de WhatsApp: falló{{ n.detalle ? ' · ' + n.detalle : '' }}</p> }
+              @case ('DESACTIVADO') { <p class="muted small"><i class="pi pi-whatsapp"></i> Mensaje de WhatsApp no enviado: {{ n.detalle }}</p> }
               @case ('SIN_TELEFONO') { <p class="muted small">{{ n.detalle }}</p> }
-              @case ('REGISTRADO') { <p class="muted small"><i class="pi pi-whatsapp"></i> Enlace abierto (entrega no confirmada).</p> }
             }
-            @if (n.waLink) { <p-button label="Abrir WhatsApp con el mensaje" icon="pi pi-whatsapp" severity="success" [outlined]="true" (onClick)="openLink(n)" /> }
+            @if (n.waLink) { <p-button label="Abrir WhatsApp manualmente" icon="pi pi-whatsapp" severity="secondary" [outlined]="true" (onClick)="openLink(n)" /> }
+            @if (manualOpened()) { <p class="muted small">Enlace manual abierto: es solo un respaldo y no confirma el envío.</p> }
           }
         </div>
       }
@@ -219,7 +221,9 @@ export class ReservasReprogramarDialogComponent {
   readonly saving = signal(false);
   readonly errorMsg = signal<string | null>(null);
   readonly result = signal<ReprogramacionResultado | null>(null);
-  readonly notifyResult = signal<ReservationNotifyResult | null>(null);
+  /** FASE 2 · estado del aviso que el servidor encoló al reprogramar. */
+  readonly notifyResult = signal<WaSendStatus | null>(null);
+  readonly manualOpened = signal(false);
 
   entrada = '';
   salida = '';
@@ -227,7 +231,6 @@ export class ReservasReprogramarDialogComponent {
   excedenteOk = false;
   motivo = '';
   aceptacion = false;
-  avisar = true;
 
   readonly tieneTelefono = computed(() => !!this.reserva()?.contacto?.telefono);
   readonly tieneNumeros = computed(() => (this.reserva()?.habitaciones ?? []).some((h) => !!h.roomNumber && (h.estadoUnidad === 'RESERVADA' || h.estadoUnidad === 'ASIGNADA')));
@@ -271,7 +274,7 @@ export class ReservasReprogramarDialogComponent {
     this.excedenteOk = false;
     this.motivo = '';
     this.aceptacion = false;
-    this.avisar = !!r.contacto?.telefono;
+    this.manualOpened.set(false);
     this.prop.set(null);
     this.propOpen.set(null);
     this.errorMsg.set(null);
@@ -332,7 +335,8 @@ export class ReservasReprogramarDialogComponent {
         this.result.set(res.data ?? null);
         this.step.set('DONE');
         this.done.emit();
-        if (this.avisar && this.tieneTelefono() && res.data?.notificar) this.notify(r.id, res.data.rescheduleId, 'AUTO');
+        // FASE 2 · el servidor ya encoló el aviso al reprogramar: solo se muestra su estado.
+        this.notifyResult.set((res.data as (ReprogramacionResultado & { whatsapp?: WaSendStatus | null }) | undefined)?.whatsapp ?? null);
       },
       error: (e: HttpErrorResponse) => {
         this.saving.set(false);
@@ -342,20 +346,15 @@ export class ReservasReprogramarDialogComponent {
     });
   }
 
-  private notify(id: string, rescheduleId: string, modo: 'AUTO' | 'ENLACE_ABIERTO'): void {
-    const evento = this.modo() === 'CON_FECHA' ? 'REPROGRAMADA' : 'REPROGRAMADA_SIN_FECHA';
-    this.ops.reservationNotify(id, { evento, rescheduleId, modo }).subscribe({
-      next: (res) => this.notifyResult.set(res.data ?? null),
-      error: (e: HttpErrorResponse) => this.notifyResult.set({ estado: 'FALLIDO', via: null, detalle: e.error?.error?.message ?? 'No se pudo preparar el aviso', texto: '', waLink: null }),
-    });
-  }
-
-  openLink(n: ReservationNotifyResult): void {
+  /** Respaldo manual (wa.me): se registra como «enlace manual abierto», nunca como enviado. */
+  openLink(n: WaSendStatus): void {
     const r = this.reserva();
     const res = this.result();
     if (!r || !n.waLink || !res) return;
     window.open(n.waLink, '_blank', 'noopener');
-    this.notify(r.id, res.rescheduleId, 'ENLACE_ABIERTO');
+    this.manualOpened.set(true);
+    const evento = this.modo() === 'CON_FECHA' ? 'REPROGRAMADA' : 'REPROGRAMADA_SIN_FECHA';
+    this.ops.reservationNotify(r.id, { evento, rescheduleId: res.rescheduleId, modo: 'ENLACE_ABIERTO' }).subscribe({ error: () => undefined });
   }
 
   onHide(): void {

@@ -6,67 +6,123 @@
       <div>
         <h1>{{ r.codigo }} @if (r.origin === 'DEMO') { <span class="demo-chip">DEMO</span> }</h1>
         <p class="muted">
-          {{ r.contacto.nombre }} · {{ origenLabel[r.origen] }} · creada {{ r.createdAt | date: 'dd/MM/yy HH:mm' }}
-          @if (r.createdByName) { · {{ r.createdByName }} }
+          {{ r.contacto.nombre }} · {{ origenLabel[r.origen] }} · creada {{ fecha(r.createdAt) }}
+          @if (r.createdByName) { · por {{ r.createdByName }} }
         </p>
         <div class="tags">
           <p-tag [value]="estadoMeta[r.estadoReserva].label" [severity]="estadoMeta[r.estadoReserva].severity" />
           <span class="st-chip" [attr.data-st]="r.estadoPago">{{ pagoMeta[r.estadoPago].label }}</span>
-          @if (r.estadoReserva === 'TENTATIVA' && transcurridoDesdeEntrada(r); as t) { <span class="st-chip" data-st="ABONO_INSUFICIENTE" title="Tiempo transcurrido desde la entrada programada"><i class="pi pi-clock"></i>&nbsp;{{ t }} desde la entrada</span> }
+          @if (llegada(r); as ll) {
+            <span class="ll-chip" [attr.data-ll]="ll.estado"><i class="pi pi-clock"></i> {{ ll.label }}@if (ll.minutos > 0) { · {{ ll.minutos }} min }</span>
+          }
           <p-tag [value]="asignMeta[r.estadoAsignacion].label" [severity]="asignMeta[r.estadoAsignacion].severity" />
         </div>
       </div>
-      <div class="dt-actions">
-        @if (canEdit) {
-          <p-button label="Modificar" icon="pi pi-pencil" severity="secondary" (onClick)="editar()" />
-          <p-button label="Registrar pago" icon="pi pi-wallet" severity="secondary" (onClick)="openPago()" />
-          @if (r.estadoReserva === 'CONFIRMADA') { <p-button label="Preparar check-in" icon="pi pi-sign-in" (onClick)="openPrep()" /> }
-          <p-button icon="pi pi-ellipsis-v" severity="secondary" [text]="true" (onClick)="more.toggle($event)" />
-          <p-menu #more [popup]="true" [model]="moreItems()" appendTo="body" />
-        }
-      </div>
     </header>
 
+    <!-- Barra de acciones: solo operaciones compatibles con el estado y los permisos -->
+    @if (acciones(); as ac) {
+      <div class="dt-actionbar">
+        @if (ac.checkin) { <p-button label="Confirmar llegada" icon="pi pi-sign-in" (onClick)="openPrep()" /> }
+        @if (ac.pago) { <p-button label="Registrar pago" icon="pi pi-wallet" severity="secondary" (onClick)="openPago()" /> }
+        @if (ac.modificar) { <p-button label="Modificar" icon="pi pi-pencil" severity="secondary" (onClick)="editar()" /> }
+        @if (ac.reprogramar) { <p-button label="Reprogramar" icon="pi pi-calendar" severity="secondary" (onClick)="reprogramar?.open(r)" /> }
+        @if (ac.cancelar) { <p-button label="Cancelar" icon="pi pi-times-circle" severity="danger" [outlined]="true" (onClick)="openCancel()" /> }
+        @if (ac.noshow) { <p-button label="Marcar No show" icon="pi pi-user-minus" severity="danger" [text]="true" (onClick)="noShow()" /> }
+        <span class="grow"></span>
+        <p-button label="Más" icon="pi pi-ellipsis-v" severity="secondary" [text]="true" (onClick)="more.toggle($event)" />
+        <p-menu #more [popup]="true" [model]="moreItems()" appendTo="body" />
+      </div>
+      @if (r.estadoReserva === 'CANCELADA' || r.estadoReserva === 'FINALIZADA' || r.estadoReserva === 'VENCIDA' || r.estadoReserva === 'NO_SHOW') {
+        <p class="ro-note"><i class="pi pi-lock"></i> Reserva {{ estadoMeta[r.estadoReserva].label.toLowerCase() }}: solo lectura (documentos e historial).</p>
+      } @else if (enEstadia(r) && !ac.checkin) {
+        <p class="ro-note"><i class="pi pi-info-circle"></i> La reserva ya ingresó: las operaciones de la estadía se gestionan desde Habitaciones.</p>
+      }
+    }
+
+    <!-- Confirmación de llegada en curso (varias habitaciones) -->
+    @if (prepPendientes().length) {
+      <div class="prep-banner">
+        <i class="pi pi-sign-in"></i>
+        <span><b>Confirmar llegada en curso</b> · {{ prepConfirmadas() }} confirmada(s) · por confirmar:
+          @for (p of prepPendientes(); track p.hab.uid; let last = $last) { {{ p.hab.roomNumber ? 'Hab. ' + p.hab.roomNumber : (p.hab.roomTypeName || 'Habitación') }}{{ last ? '' : ', ' }} }</span>
+        <span class="grow"></span>
+        <p-button [label]="'Continuar con ' + (prepPendientes()[0].hab.roomNumber ? 'Hab. ' + prepPendientes()[0].hab.roomNumber : 'la siguiente')" icon="pi pi-arrow-right" size="small" (onClick)="openNextCheckIn()" />
+        <p-button label="Ver selección" size="small" severity="secondary" [text]="true" (onClick)="openPrep()" />
+        <p-button label="Descartar" size="small" severity="secondary" [text]="true" (onClick)="descartarCola()" />
+      </div>
+    }
+
     <nav class="rv-tabs">
-      <button class="rv-tab" [class.active]="tab() === 'resumen'" (click)="tab.set('resumen')">Resumen</button>
-      <button class="rv-tab" [class.active]="tab() === 'habitaciones'" (click)="tab.set('habitaciones')">Habitaciones</button>
-      <button class="rv-tab" [class.active]="tab() === 'pagos'" (click)="tab.set('pagos')">Pagos</button>
-      <button class="rv-tab" [class.active]="tab() === 'documentos'" (click)="tab.set('documentos')">Documentos</button>
-      <button class="rv-tab" [class.active]="tab() === 'historial'" (click)="tab.set('historial')">Historial</button>
+      <button class="rv-tab" [class.active]="tab() === 'resumen'" (click)="setTab('resumen')">Resumen</button>
+      <button class="rv-tab" [class.active]="tab() === 'habitaciones'" (click)="setTab('habitaciones')">Habitaciones</button>
+      <button class="rv-tab" [class.active]="tab() === 'pagos'" (click)="setTab('pagos')">Pagos</button>
+      <button class="rv-tab" [class.active]="tab() === 'documentos'" (click)="setTab('documentos')">Documentos</button>
+      <button class="rv-tab" [class.active]="tab() === 'historial'" (click)="setTab('historial')">Historial</button>
     </nav>
 
     @switch (tab()) {
       @case ('resumen') {
-        <div class="cards2">
-          <div class="box">
-            <h3>Estadía</h3>
-            <div class="kv"><span>Modalidad</span><b>{{ modalidadLabel[r.modalidad] }}</b></div>
-            <div class="kv"><span>Entrada</span><b>{{ r.entradaAt | date: 'dd/MM/yy HH:mm' }}</b></div>
-            <div class="kv"><span>Salida</span><b>{{ r.salidaAt | date: 'dd/MM/yy HH:mm' }}</b></div>
-            <div class="kv"><span>Habitaciones</span><b>{{ resumen(r).total }} · {{ resumen(r).tipos }}</b></div>
+        <!-- Estado operativo vs condición financiera -->
+        <div class="cards2 split">
+          <div class="box st-box">
+            <h3><i class="pi pi-flag"></i> Estado operativo de la reserva</h3>
+            <div class="big-state"><p-tag [value]="estadoMeta[r.estadoReserva].label" [severity]="estadoMeta[r.estadoReserva].severity" /></div>
+            @if (ingresoParcial(r); as ip) { <div class="kv"><span>Ingreso</span><b>{{ ip }}</b></div> }
+            @if (llegada(r); as ll) {
+              <div class="kv"><span>Llegada</span><b><span class="ll-chip" [attr.data-ll]="ll.estado">{{ ll.estado === 'TOLERANCIA_AGOTADA' ? 'RESERVA – LLEGADA RETRASADA' : ll.label }}</span></b></div>
+              @if (ll.minutos > 0) { <div class="kv"><span>Retraso</span><b>{{ ll.minutos }} min</b></div> }
+              @if (toleranciaMin(r)) { <div class="kv"><span>Límite de tolerancia</span><b>{{ fecha(ll.limiteAt) }}</b></div> }
+              @if (ll.estado === 'TOLERANCIA_AGOTADA') { <p class="muted small"><i class="pi pi-info-circle"></i> Solo es una alerta visual: no cancela, no penaliza ni libera la habitación. El No show es una acción manual.</p> }
+            }
+            @if (r.estadoReserva === 'TENTATIVA' && r.condiciones.venceTentativaAt) { <div class="kv"><span>Plazo de la tentativa</span><b>{{ fecha(r.condiciones.venceTentativaAt) }}</b></div> }
+            <div class="kv"><span>Asignación</span><b>{{ asignMeta[r.estadoAsignacion].label }} · {{ resumen(r).asignadas }}/{{ resumen(r).total }}</b></div>
           </div>
-          <div class="box">
-            <h3>Contacto</h3>
-            <div class="kv"><span>{{ r.contacto.tipo === 'EMPRESA' ? 'Empresa' : 'Cliente' }}</span><b>{{ r.contacto.nombre }}</b></div>
-            <div class="kv"><span>Teléfono</span><b class="ph">{{ r.contacto.telefono || '—' }}@if (r.contacto.telefono) { <app-wa-button [phone]="r.contacto.telefono" [name]="r.contacto.nombre" [guestId]="r.contacto.guestId" /> }</b></div>
-            <div class="kv"><span>Correo</span><b>{{ r.contacto.email || '—' }}</b></div>
-          </div>
-          <div class="box">
-            <h3>Cochera</h3>
-            @if (r.cochera.requiere) {
-              <div class="kv"><span>Vehículos</span><b>{{ r.cochera.vehiculos }}</b></div>
-              <div class="kv"><span>Estado</span><b>{{ r.cochera.estado }}</b></div>
-              @if (r.cochera.placas.length) { <div class="kv"><span>Placas</span><b>{{ r.cochera.placas.join(', ') }}</b></div> }
-            } @else { <p class="muted small">No requiere cochera.</p> }
-          </div>
-          <div class="box">
-            <h3>Importes</h3>
+          <div class="box st-box">
+            <h3><i class="pi pi-wallet"></i> Condición financiera</h3>
+            <div class="big-state"><span class="st-chip" [attr.data-st]="r.estadoPago">{{ pagoMeta[r.estadoPago].label }}</span></div>
             @if (r.total === null) {
               <p class="pend-pill"><i class="pi pi-link"></i> Pagos/saldo pendientes de conexión.</p>
             } @else {
-              <div class="kv"><span>Total</span><b>S/ {{ r.total | number: '1.2-2' }}</b></div>
-              <div class="kv"><span>Pagado</span><b>S/ {{ r.pagado | number: '1.2-2' }}</b></div>
-              <div class="kv"><span>Saldo</span><b>S/ {{ r.saldo | number: '1.2-2' }}</b></div>
+              <div class="kv"><span>Abonado (verificado)</span><b>S/ {{ (r.pagado ?? 0) | number: '1.2-2' }}</b></div>
+              @if ((r.cobradoEstadia ?? 0) > 0) { <div class="kv"><span>Cobrado en la estadía</span><b>S/ {{ (r.cobradoEstadia ?? 0) | number: '1.2-2' }}</b></div> }
+              @if ((r.porVerificar ?? 0) > 0) { <div class="kv"><span>Por verificar</span><b class="warn-txt">S/ {{ (r.porVerificar ?? 0) | number: '1.2-2' }}</b></div> }
+              <div class="kv"><span>Saldo</span><b>S/ {{ (r.saldo ?? 0) | number: '1.2-2' }}</b></div>
+            }
+          </div>
+        </div>
+
+        <div class="cards2">
+          <!-- Responsable -->
+          <div class="box">
+            <h3><i class="pi pi-user"></i> Responsable de la reserva</h3>
+            <div class="kv"><span>{{ r.contacto.tipo === 'EMPRESA' ? 'Empresa' : 'Persona' }}</span><b>{{ r.contacto.nombre }}</b></div>
+            @if (docContacto(r); as d) { <div class="kv"><span>Documento</span><b>{{ d }}</b></div> }
+            <div class="kv"><span>Teléfono</span><b class="ph">{{ r.contacto.telefono || '—' }}@if (r.contacto.telefono) { <app-wa-button [phone]="r.contacto.telefono" [name]="r.contacto.nombre" [guestId]="r.contacto.guestId" /> }</b></div>
+            @if (r.contacto.telefonoAlt) { <div class="kv"><span>Teléfono alterno</span><b>{{ r.contacto.telefonoAlt }}</b></div> }
+            <div class="kv"><span>Correo</span><b>{{ r.contacto.email || '—' }}</b></div>
+            <div class="kv"><span>Origen</span><b>{{ origenLabel[r.origen] }}</b></div>
+          </div>
+
+          <!-- Horarios -->
+          <div class="box">
+            <h3><i class="pi pi-clock"></i> Horarios programados</h3>
+            <div class="kv"><span>Modalidad</span><b>{{ modalidadLabel[r.modalidad] }}</b></div>
+            <div class="kv"><span>Entrada</span><b>{{ fecha(r.entradaAt) }}</b></div>
+            <div class="kv"><span>Salida</span><b>{{ fecha(r.salidaAt) }}</b></div>
+            <div class="kv"><span>Duración</span><b>{{ duracion(r) }}</b></div>
+          </div>
+
+          <!-- Importes -->
+          <div class="box">
+            <h3><i class="pi pi-money-bill"></i> Total, anticipos y saldo</h3>
+            @if (r.total === null) {
+              <p class="pend-pill"><i class="pi pi-link"></i> Pagos/saldo pendientes de conexión.</p>
+            } @else {
+              <div class="kv"><span>Total de la reserva</span><b>S/ {{ r.total | number: '1.2-2' }}</b></div>
+              <div class="kv"><span>Abonado</span><b>S/ {{ (r.pagado ?? 0) | number: '1.2-2' }}</b></div>
+              @if ((r.prepagoAplicado ?? 0) > 0) { <div class="kv"><span>Acreditado a estadías</span><b>S/ {{ (r.prepagoAplicado ?? 0) | number: '1.2-2' }}</b></div> }
+              <div class="kv"><span>Saldo</span><b>S/ {{ (r.saldo ?? 0) | number: '1.2-2' }}</b></div>
               @if ((r.gestionado ?? 0) > 0) {
                 <div class="kv"><span>Recibido (verificado)</span><b>S/ {{ (r.recibido ?? 0) | number: '1.2-2' }}</b></div>
                 <div class="kv"><span>Gestionado (retenido + devuelto)</span><b>S/ {{ (r.gestionado ?? 0) | number: '1.2-2' }}</b></div>
@@ -78,15 +134,84 @@
               }
             }
           </div>
-        </div>
-        @if (r.condiciones.venceTentativaAt || r.condiciones.politicaNombre) {
+
+          <!-- Cochera -->
           <div class="box">
-            <h3>Condiciones</h3>
-            @if (r.condiciones.politicaNombre) { <div class="kv"><span>Política</span><b>{{ r.condiciones.politicaNombre }}</b></div> }
-            @if (r.condiciones.venceTentativaAt && r.estadoReserva === 'TENTATIVA') { <div class="kv"><span>Plazo acordado</span><b>{{ r.condiciones.venceTentativaAt | date: 'dd/MM/yy HH:mm' }}</b></div> }
-            <div class="kv"><span>Aceptación</span><b>{{ r.condiciones.aceptacion === 'REGISTRADA' ? 'Registrada' : 'Pendiente' }}</b></div>
+            <h3><i class="pi pi-car"></i> Cochera</h3>
+            @if (r.cochera.requiere) {
+              <div class="kv"><span>Estado</span><b>{{ cocheraLabel[r.cochera.estado] || r.cochera.estado }}</b></div>
+              <div class="kv"><span>Vehículos</span><b>{{ r.cochera.vehiculos }}</b></div>
+              <div class="kv"><span>Placas</span><b>{{ r.cochera.placas.length ? r.cochera.placas.join(', ') : 'Por registrar' }}</b></div>
+              @if (r.cochera.precio != null) { <div class="kv"><span>Precio</span><b>S/ {{ r.cochera.precio | number: '1.2-2' }}</b></div> }
+            } @else { <p class="muted small">No requiere cochera.</p> }
           </div>
-        }
+        </div>
+
+        <!-- Habitaciones, atributos y huéspedes -->
+        <div class="box">
+          <h3><i class="pi pi-building"></i> Habitaciones, atributos y huéspedes asignados</h3>
+          @for (h of r.habitaciones; track h.uid; let i = $index) {
+            <div class="rs-room">
+              <div class="rs-room-top">
+                <strong>{{ i + 1 }}. {{ h.roomTypeName || 'Tipo' }}</strong>
+                <span class="pill">{{ h.roomNumber ? 'Hab. ' + h.roomNumber : 'Por asignar' }}</span>
+                <span class="unit-chip" [attr.data-u]="h.estadoUnidad">{{ unidadLabel[h.estadoUnidad] || h.estadoUnidad }}</span>
+                <span class="muted small">{{ (h.adults ?? h.guestsCount) }} adulto(s)@if (h.children) { · {{ h.children }} niño(s) }@if (h.precio != null) { · S/ {{ h.precio | number: '1.2-2' }} }</span>
+              </div>
+              <div class="attrs">
+                <div><span class="attr-lbl">Garantizados</span>
+                  @if (h.requisitos.length) { @for (a of h.requisitos; track a) { <span class="attr req">{{ a }}</span> } } @else { <span class="muted small">Ninguno</span> }
+                </div>
+                <div><span class="attr-lbl">Preferencias <small>(sujetas a disponibilidad)</small></span>
+                  @if (h.preferencias.length) { @for (a of h.preferencias; track a) { <span class="attr pref">{{ a }}</span> } } @else { <span class="muted small">Ninguna</span> }
+                </div>
+              </div>
+              <div class="guests">
+                <span class="attr-lbl">Huéspedes</span>
+                @if (h.huespedes.length === 0) { <span class="pend-pill small"><i class="pi pi-user-plus"></i> Por confirmar al ingreso</span> }
+                @for (g of h.huespedes; track g.uid) { <span class="pill">{{ g.firstName }} {{ g.lastName }}@if (g.documentNumber) { <small class="muted"> · {{ g.documentType || 'Doc.' }} {{ g.documentNumber }}</small> }</span> }
+              </div>
+            </div>
+          }
+        </div>
+
+        <div class="cards2">
+          <!-- Condiciones y tolerancia -->
+          <div class="box">
+            <h3><i class="pi pi-file-check"></i> Condiciones y tolerancia acordada</h3>
+            <div class="kv"><span>Tolerancia de llegada</span><b>{{ toleranciaMin(r) ? toleranciaMin(r) + ' min' : 'Sin tolerancia' }}</b></div>
+            <div class="kv"><span>Origen</span><b>{{ toleranciaAcuerdo(r) ? 'Acuerdo particular con el cliente' : 'Heredada de Políticas' }}@if (toleranciaAcuerdo(r) && r.condiciones.toleranciaPoliticaMin != null) { <small class="muted"> (Políticas: {{ r.condiciones.toleranciaPoliticaMin }} min)</small> }</b></div>
+            @if (r.condiciones.politica?.nombre || r.condiciones.politicaNombre) {
+              <div class="kv"><span>Política aplicada</span><b>{{ r.condiciones.politica?.nombre || r.condiciones.politicaNombre }}@if (r.condiciones.politica?.version || r.condiciones.politicaVersion) { · v{{ r.condiciones.politica?.version || r.condiciones.politicaVersion }} }</b></div>
+            }
+            @if (r.condiciones.congeladaAt) { <div class="kv"><span>Condiciones congeladas</span><b>{{ fecha(r.condiciones.congeladaAt) }}</b></div> }
+            <div class="kv"><span>Aceptación del cliente</span><b><span class="acc-chip" [class.ok]="aceptacionEstado(r) === 'REGISTRADA'">{{ aceptacionEstado(r) === 'REGISTRADA' ? 'Registrada' : 'Pendiente' }}</span>@if (r.condiciones.aceptacionAt) { <small class="muted"> · {{ fecha(r.condiciones.aceptacionAt) }}</small> }</b></div>
+            @for (t of condTextos(r); track t.label) {
+              <details class="cond-txt"><summary>{{ t.label }}</summary><p>{{ t.text }}</p></details>
+            }
+            @if (!r.condiciones.congeladaAt) { <p class="muted small"><i class="pi pi-info-circle"></i> Reserva anterior a la conservación de políticas: rigen las Políticas vigentes.</p> }
+          </div>
+
+          <!-- Comprobante -->
+          <div class="box">
+            <h3><i class="pi pi-receipt"></i> Comprobante</h3>
+            @if (r.comprobante; as c) {
+              <div class="kv"><span>Tipo</span><b>{{ comprobanteLabel[c.tipo] || c.tipo }}</b></div>
+              @if (c.docNumber) { <div class="kv"><span>Documento</span><b>{{ c.docType || 'Doc.' }} {{ c.docNumber }}</b></div> }
+              @if (c.nombre) { <div class="kv"><span>{{ c.tipo === 'FACTURA' ? 'Razón social' : 'Nombre' }}</span><b>{{ c.nombre }}</b></div> }
+              @if (c.direccion) { <div class="kv"><span>Dirección</span><b>{{ c.direccion }}</b></div> }
+            } @else { <p class="muted small">Sin datos de comprobante indicados.</p> }
+            <p class="muted small"><i class="pi pi-info-circle"></i> Dato informativo: no se emite automáticamente ningún comprobante electrónico.</p>
+          </div>
+
+          @if (r.observacionCliente || r.notaInterna) {
+            <div class="box">
+              <h3><i class="pi pi-comment"></i> Observaciones</h3>
+              @if (r.observacionCliente) { <div class="kv col"><span>Del cliente</span><b>{{ r.observacionCliente }}</b></div> }
+              @if (r.notaInterna) { <div class="kv col"><span>Nota interna</span><b>{{ r.notaInterna }}</b></div> }
+            </div>
+          }
+        </div>
       }
 
       @case ('habitaciones') {
@@ -95,16 +220,16 @@
             <div class="room-top">
               <strong>{{ i + 1 }}. {{ h.roomTypeName || 'Tipo' }}</strong>
               <p-tag [value]="h.roomNumber ? ('Hab. ' + h.roomNumber) : 'Por asignar'" [severity]="h.roomNumber ? 'success' : 'warn'" />
-              <span class="muted small">{{ h.estadoUnidad }}</span>
+              <span class="unit-chip" [attr.data-u]="h.estadoUnidad">{{ unidadLabel[h.estadoUnidad] || h.estadoUnidad }}</span>
               @if (puedeAsignar(r, h)) {
                 <p-button [label]="h.roomNumber ? 'Cambiar habitación' : 'Asignar habitación'" icon="pi pi-key" size="small" [text]="true" (onClick)="openAssign(h)" />
               }
             </div>
-            <div class="muted small">{{ (h.adults ?? h.guestsCount) }} adulto(s)@if (h.children) { · {{ h.children }} niño(s) } @if (h.precio != null) { · S/ {{ h.precio | number: '1.2-2' }} }</div>
-            @if (h.requisitos.length) { <div class="muted small">Obligatorio: {{ h.requisitos.join(', ') }}</div> }
-            @if (h.preferencias.length) { <div class="muted small">Preferencia: {{ h.preferencias.join(', ') }}</div> }
+            <div class="muted small">{{ (h.adults ?? h.guestsCount) }} adulto(s)@if (h.children) { · {{ h.children }} niño(s) } @if (h.precio != null) { · S/ {{ h.precio | number: '1.2-2' }} }@if (h.rateLabel) { · {{ h.rateLabel }} }</div>
+            @if (h.requisitos.length) { <div class="muted small">Garantizados: {{ h.requisitos.join(', ') }}</div> }
+            @if (h.preferencias.length) { <div class="muted small">Preferencias (sujetas a disponibilidad): {{ h.preferencias.join(', ') }}</div> }
             <div class="guests">
-              @if (h.huespedes.length === 0) { <span class="pend-pill small"><i class="pi pi-exclamation-circle"></i> Huéspedes pendientes</span> }
+              @if (h.huespedes.length === 0) { <span class="pend-pill small"><i class="pi pi-exclamation-circle"></i> Huéspedes por confirmar al ingreso</span> }
               @for (g of h.huespedes; track g.uid) { <span class="pill">{{ g.firstName }} {{ g.lastName }}</span> }
             </div>
           </div>
@@ -118,12 +243,26 @@
             <p class="muted small">Sin pagos registrados.</p>
           }
           @for (p of r.pagos; track p.id) {
-            <div class="line" [class.pv-void]="p.estado === 'ANULADO'"><span>{{ p.fecha | date: 'dd/MM/yy HH:mm' }} · {{ p.medioLabel || methodLabel(p.medio) }} @if (p.operacion) { <span class="muted small">· op. {{ p.operacion }}</span> } @if (p.tipo === 'ANTICIPO_APLICADO') { <span class="demo-chip">ANTICIPO</span> }
-              @if (p.estado === 'POR_VERIFICAR') { <span class="pend-chip" title="No cuenta para el adelanto mínimo ni entra a caja hasta verificarlo">POR VERIFICAR</span> }
-              @else if (p.estado === 'ANULADO') { <span class="pv-void-chip" [title]="p.motivoAnulacion ?? ''">ANULADO</span> @if (p.motivoAnulacion) { <span class="muted small">· {{ p.motivoAnulacion }}</span> } }
-              @else if (p.conciliado === false) { <span class="pend-chip pv-info" title="Verificado: cuenta como pagado. Falta conciliarlo con Caja (manual, desde Conciliaciones y devoluciones)">VERIFICADO · SIN CAJA</span> }
-              @else if (p.tipo === 'RECIBIDO' && p.conciliadoAt) { <span class="muted small">· en caja {{ p.conciliadoAt | date: 'dd/MM HH:mm' }}</span> }
-            </span><b>S/ {{ p.importe | number: '1.2-2' }}</b></div>
+            <div class="pay-row" [class.pv-void]="finState(p) === 'ANULADO'">
+              <div class="pay-main">
+                <span class="pay-l1">{{ fecha(p.fecha) }} · {{ p.medioLabel || methodLabel(p.medio) }}@if (p.operacion) { <span class="muted small"> · op. {{ p.operacion }}</span> }@if (p.tipo === 'ANTICIPO_APLICADO') { <span class="demo-chip">ANTICIPO</span> }</span>
+                <b class="pay-amt">S/ {{ p.importe | number: '1.2-2' }}</b>
+              </div>
+              <div class="pay-meta">
+                @if (finLabel(p); as fl) { <span class="fin-chip" [attr.data-fin]="finState(p)">{{ fl }}</span> }
+                @if (p.receivedByName && p.estadoFinanciero !== 'POR_CONFIRMAR_CAJA') { <span class="muted small"><i class="pi pi-user"></i> Recibió: {{ p.receivedByName }}</span> }
+                @if (p.motivoAnulacion) { <span class="muted small">Motivo de anulación: {{ p.motivoAnulacion }}</span> }
+                @if (p.regularizationReason) { <span class="muted small">Regularización: {{ p.regularizationReason }}</span> }
+              </div>
+              <div class="pay-acts">
+                @if (puedeConstancia(p)) { <p-button label="Constancia" icon="pi pi-file" size="small" [text]="true" (onClick)="abrirConstancia(p)" /> }
+                @if (finState(p) === 'VERIFICADO_SIN_CAJA' && r.origin !== 'DEMO') { <a class="lnk small" [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }"><i class="pi pi-link"></i> Regularizar en Conciliaciones</a> }
+                @if (puedeRegularizarPago(r, p)) {
+                  <p-button label="Corregir" icon="pi pi-pencil" size="small" severity="secondary" [text]="true" (onClick)="openCorrect(p)" />
+                  <p-button label="Anular registro" icon="pi pi-ban" size="small" severity="danger" [text]="true" (onClick)="openVoid(p)" />
+                }
+              </div>
+            </div>
           }
           @if (r.origin !== 'DEMO' && hasPendientes(r)) {
             <p class="muted small"><i class="pi pi-info-circle"></i> @if ((r.porVerificar ?? 0) > 0) { S/ {{ r.porVerificar | number: '1.2-2' }} por verificar no cuentan para el adelanto. } Gestiónalos en <a [routerLink]="['/operations/reservas']" [queryParams]="{ vista: 'conciliacion' }">Reservas › Conciliaciones y devoluciones</a>.</p>
@@ -133,21 +272,21 @@
           @if (av.llegada || av.pendientes.length || av.enviados.length) {
             <div class="box">
               <h4>Llegada y avisos al cliente</h4>
-              <div class="line"><span>Tolerancia de llegada{{ av.tolerancia.origen === 'RESERVA' ? ' (acordada)' : ' (Políticas)' }}</span><b>{{ av.tolerancia.minutos ? av.tolerancia.minutos + ' min' : 'Sin tolerancia' }}</b></div>
+              <div class="line"><span>Tolerancia de llegada{{ toleranciaAcuerdo(r) ? ' (acuerdo particular)' : ' (heredada de Políticas)' }}</span><b>{{ av.tolerancia.minutos ? av.tolerancia.minutos + ' min' : 'Sin tolerancia' }}</b></div>
               @if (av.llegada; as ll) {
-                <div class="line"><span>{{ LLEGADA_LABEL[ll.estado] }}@if (ll.minutosRetraso > 0) { · {{ ll.minutosRetraso }} min de retraso }</span>
-                  @if (ll.estado === 'TOLERANCIA_AGOTADA') { <span class="pend-chip">DECIDIR: NO SHOW O ESPERAR</span> } @else if (av.tolerancia.minutos) { <span class="muted small">hasta {{ ll.limiteAt | date: 'HH:mm' }}</span> }</div>
+                <div class="line"><span>{{ LLEGADA_LABEL[ll.estado] || ll.estado }}@if (ll.minutosRetraso > 0) { · {{ ll.minutosRetraso }} min de retraso }</span>
+                  @if (ll.estado === 'TOLERANCIA_AGOTADA') { <span class="pend-chip">DECIDIR: NO SHOW O ESPERAR</span> } @else if (av.tolerancia.minutos) { <span class="muted small">hasta {{ fecha(ll.limiteAt) }}</span> }</div>
               }
               @for (p of av.pendientes; track p.tipo) {
                 <div class="line"><span><i class="pi pi-bell"></i> {{ p.label }} <span class="pend-chip">POR ENVIAR</span></span>
-                  <p-button [label]="av.automatico ? 'Enviar ahora' : 'Preparar WhatsApp'" icon="pi pi-whatsapp" size="small" [text]="true" [loading]="avisoEnviando() === p.tipo" (onClick)="enviarAviso(p.tipo)" /></div>
+                  @if (canEdit) { <p-button [label]="av.automatico ? 'Enviar ahora' : 'Registrar aviso'" icon="pi pi-whatsapp" size="small" [text]="true" [loading]="avisoEnviando() === p.tipo" (onClick)="enviarAviso(p.tipo)" /> }</div>
               }
               @if (avisoLink(); as l) {
-                <p class="muted small"><i class="pi pi-info-circle"></i> WhatsApp no está conectado en el sistema: abre el mensaje armado y envíalo desde tu WhatsApp.</p>
-                <p-button label="Abrir WhatsApp con el mensaje" icon="pi pi-whatsapp" severity="success" [outlined]="true" size="small" (onClick)="abrirAvisoLink()" />
+                <p class="muted small"><i class="pi pi-info-circle"></i> {{ l.detalle || 'WhatsApp no está conectado o el envío falló: el aviso quedó registrado como pendiente.' }}</p>
+                <p-button label="Abrir WhatsApp manualmente (no confirma el envío)" icon="pi pi-whatsapp" severity="success" [outlined]="true" size="small" (onClick)="abrirAvisoLink()" />
               }
               @for (x of av.enviados; track x.id) {
-                <div class="line" [class.muted]="!x.vigente"><span>{{ x.label }} · {{ x.fecha | date: 'dd/MM HH:mm' }}{{ x.automatico ? ' · automático' : '' }}@if (!x.vigente) { · fecha anterior }</span><span class="small">{{ x.estadoLabel }}</span></div>
+                <div class="line" [class.muted]="!x.vigente"><span>{{ x.label }} · {{ fecha(x.fecha) }}{{ x.automatico ? ' · automático' : '' }}@if (!x.vigente) { · fecha anterior }</span><span class="small">{{ x.estadoLabel }}</span></div>
               }
               @if (!av.automatico && av.pendientes.length) { <p class="muted small">Los avisos se envían solos cuando WhatsApp está conectado (WhatsApp › Instancias).</p> }
             </div>
@@ -158,11 +297,11 @@
             <h4>Reprogramaciones</h4>
             @for (x of r.reprogramaciones; track x.id) {
               <div class="gs-item">
-                <div class="line"><span><b>{{ x.modo === 'CON_FECHA' ? 'Nueva fecha' : 'Sin fecha · saldo a favor' }}</b> · {{ x.fecha | date: 'dd/MM/yy HH:mm' }}
+                <div class="line"><span><b>{{ x.modo === 'CON_FECHA' ? 'Nueva fecha' : 'Sin fecha · saldo a favor' }}</b> · {{ fecha(x.fecha) }}
                   @if (x.excepcion) { <span class="pend-chip">EXCEPCIÓN APROBADA</span> }</span>
                   @if (x.aceptadaPorCliente) { <span class="muted small">aceptada por el cliente</span> }</div>
                 @if (x.modo === 'CON_FECHA') {
-                  <p class="muted small">{{ x.entradaAntes | date: 'dd/MM/yy HH:mm' }} → {{ x.entradaNueva | date: 'dd/MM/yy HH:mm' }} · total S/ {{ x.totalAntes | number: '1.2-2' }} → S/ {{ x.totalNuevo | number: '1.2-2' }}@if (x.numerosLiberados) { · números liberados }</p>
+                  <p class="muted small">{{ fecha(x.entradaAntes) }} → {{ fecha(x.entradaNueva) }} · total S/ {{ x.totalAntes | number: '1.2-2' }} → S/ {{ x.totalNuevo | number: '1.2-2' }}@if (x.numerosLiberados) { · números liberados }</p>
                 }
                 @if (x.aSaldoAFavor > 0) { <div class="line"><span>A saldo a favor{{ x.anticipo ? ' · ' + x.anticipo : '' }}</span><b>S/ {{ x.aSaldoAFavor | number: '1.2-2' }}</b></div> }
                 <p class="muted small">Motivo: {{ x.motivo }}</p>
@@ -175,7 +314,7 @@
             <h4>Cancelaciones y devoluciones</h4>
             @for (g of r.gestiones; track g.id) {
               <div class="gs-item">
-                <div class="line"><span><b>{{ g.tipoLabel }}</b> · {{ g.alcance === 'PARCIAL' ? 'parcial' : 'toda la reserva' }} · {{ g.fecha | date: 'dd/MM/yy HH:mm' }}@if (g.usuario) { · {{ g.usuario }} }
+                <div class="line"><span><b>{{ g.tipoLabel }}</b> · {{ g.alcance === 'PARCIAL' ? 'parcial' : 'toda la reserva' }} · {{ fecha(g.fecha) }}@if (g.usuario) { · {{ g.usuario }} }
                   @if (g.excepcion) { <span class="pend-chip" [title]="g.notaExcepcion ?? ''">EXCEPCIÓN APROBADA</span> }</span>
                   <b>{{ g.tratamientoLabel }}</b></div>
                 @if (g.alcance === 'PARCIAL') { <p class="muted small">Habitaciones: @for (u of g.unidades; track u.id; let last = $last) { {{ u.label }} (abono S/ {{ u.abono | number: '1.2-2' }}){{ last ? '' : ', ' }} } · total S/ {{ g.totalAntes | number: '1.2-2' }} → S/ {{ g.totalDespues | number: '1.2-2' }}</p> }
@@ -184,7 +323,7 @@
                   <div class="line"><span>Retenido (penalidad{{ g.penalidadPct ? ' ' + g.penalidadPct + '%' : '' }})</span><b>S/ {{ g.retenido | number: '1.2-2' }}</b></div>
                   @for (d of g.devoluciones; track d.id) {
                     <div class="line"><span>Devolución{{ d.medioLabel ? ' · ' + d.medioLabel : '' }}@if (d.operacion) { <span class="muted small">· op. {{ d.operacion }}</span> }
-                      @if (d.estado === 'PENDIENTE') { <span class="pend-chip">PENDIENTE DE DEVOLVER</span> } @else { <span class="muted small">· realizada {{ d.realizadaAt | date: 'dd/MM HH:mm' }}{{ d.realizadaPor ? ' · ' + d.realizadaPor : '' }}</span> }</span>
+                      @if (d.estado === 'PENDIENTE') { <span class="pend-chip">PENDIENTE DE DEVOLVER</span> } @else { <span class="muted small">· realizada {{ fecha(d.realizadaAt) }}{{ d.realizadaPor ? ' · ' + d.realizadaPor : '' }}</span> }</span>
                       <b>S/ {{ d.importe | number: '1.2-2' }}</b></div>
                   }
                 }
@@ -199,7 +338,7 @@
           <div class="box">
             <h4>Próximos pagos (programados)</h4>
             @for (p of r.pagosProgramados; track p.id) {
-              <div class="line"><span>Vence {{ p.vence | date: 'dd/MM/yy' }} · {{ p.modo === 'FIJO' ? 'fijo' : (p.valor + '% de ' + (p.base === 'TOTAL' ? 'total' : 'saldo')) }}</span><b>S/ {{ p.importeCalculado | number: '1.2-2' }}</b></div>
+              <div class="line"><span>Vence {{ p.vence | date: 'dd/MM/yyyy' }} · {{ p.modo === 'FIJO' ? 'fijo' : (p.valor + '% de ' + (p.base === 'TOTAL' ? 'total' : 'saldo')) }}</span><b>S/ {{ p.importeCalculado | number: '1.2-2' }}</b></div>
             }
             <p class="muted small">Un pago programado no cuenta como dinero recibido.</p>
           </div>
@@ -215,24 +354,64 @@
                 <span><b>{{ d.tipo === 'CONFIRMACION' ? 'Confirmación de reserva' : 'Constancia de reserva tentativa' }}</b> · v{{ d.version }}
                   @if (d.final) { <span class="pill" style="color:var(--p-green-500,#22c55e)">definitivo</span> }
                   @if (d.vigente) { <span class="pill">vigente</span> } @else { <span class="muted small">sustituida</span> }
-                  <span class="muted small"> · {{ d.emitidoAt | date: 'dd/MM/yy HH:mm' }}</span></span>
+                  <span class="muted small"> · {{ fecha(d.emitidoAt) }}</span></span>
                 <p-button label="Ver" icon="pi pi-file" size="small" [text]="!d.vigente" (onClick)="abrirDocDefinitivo(d)" />
               </div>
             }
           } @else {
             <div class="line">
-              <span><b>Constancia de reserva tentativa</b> · v1</span>
-              <p-button label="Ver" icon="pi pi-file" size="small" [text]="true" (onClick)="abrirDoc('TENTATIVA')" />
+              <span><b>{{ r.estadoReserva === 'TENTATIVA' ? 'Constancia de reserva tentativa' : 'Documento de la reserva' }}</b> · vista actual</span>
+              <p-button label="Ver" icon="pi pi-file" size="small" [text]="true" (onClick)="abrirDoc()" />
             </div>
           }
           <p class="muted small"><i class="pi pi-download"></i> Usa <b>Descargar PDF</b> dentro del documento y elige "Guardar como PDF". Un documento <b>definitivo</b> reproduce su contenido congelado al confirmar.</p>
         </div>
+        @if (r.pagos.length) {
+          <div class="box">
+            <h4>Constancias de abono</h4>
+            @for (p of r.pagos; track p.id) {
+              @if (puedeConstancia(p)) {
+                <div class="line"><span>{{ fecha(p.fecha) }} · {{ p.medioLabel || methodLabel(p.medio) }} · S/ {{ p.importe | number: '1.2-2' }}</span>
+                  <p-button label="Constancia" icon="pi pi-file" size="small" [text]="true" (onClick)="abrirConstancia(p)" /></div>
+              }
+            }
+            <p class="muted small">Una constancia por pago recibido y verificado (A4 o ticket). No es un comprobante tributario.</p>
+          </div>
+        }
       }
 
       @case ('historial') {
         <div class="box">
-          <div class="line"><span>{{ r.createdAt | date: 'dd/MM/yy HH:mm' }} · Reserva creada</span><b>{{ r.createdByName || '—' }}</b></div>
-          <p class="muted small">El historial completo de cambios se registra al conectar las operaciones (etapas posteriores). No se inventan eventos.</p>
+          <div class="hist-head">
+            <h4>Historial de operaciones</h4>
+            @if (r.origin !== 'DEMO') { <p-button icon="pi pi-refresh" size="small" [text]="true" [loading]="historialLoading()" (onClick)="loadHistorial()" ariaLabel="Actualizar historial" /> }
+          </div>
+          @if (r.origin === 'DEMO') {
+            <p class="muted small">Las reservas de demostración no registran historial.</p>
+          } @else if (historialLoading() && historial().length === 0) {
+            <p class="muted small"><i class="pi pi-spin pi-spinner"></i> Cargando historial…</p>
+          } @else if (historialError()) {
+            <p class="warn-line small"><i class="pi pi-exclamation-triangle"></i> No se pudo cargar el historial.</p>
+          } @else if (historial().length === 0) {
+            <p class="muted small">Sin operaciones registradas para esta reserva.</p>
+          } @else {
+            <ul class="timeline">
+              @for (h of historial(); track h.id) {
+                <li [attr.data-t]="h.type">
+                  <span class="tl-ico"><i [class]="'pi ' + histIcon(h.type)"></i></span>
+                  <div class="tl-body">
+                    <div class="tl-top">
+                      <b>{{ h.title }}</b>
+                      @if (histStatus(h.status); as st) { <span class="hs-chip" [attr.data-s]="h.status">{{ st }}</span> }
+                      @if (h.amount != null) { <span class="tl-amt">S/ {{ h.amount | number: '1.2-2' }}</span> }
+                    </div>
+                    @if (h.detail) { <div class="tl-detail">{{ h.detail }}</div> }
+                    <div class="tl-meta">{{ fecha(h.at) }}@if (h.userName) { · {{ h.userName }} }</div>
+                  </div>
+                </li>
+              }
+            </ul>
+          }
         </div>
       }
     }
@@ -263,6 +442,7 @@
       <div class="fld"><label>N° de operación @if (pagoForm.medio !== 'CASH') { <span class="req">*</span> }</label><input pInputText [(ngModel)]="pagoForm.operacion" /></div>
       <div class="fld"><label>Observación</label><input pInputText [(ngModel)]="pagoForm.observacion" /></div>
     </div>
+    @if (r.origin !== 'DEMO' && pagoDialog && !pagoForm.porVerificar) { <app-caja-aviso [method]="pagoForm.medio" /> }
     <div class="resumen-pago">
       <div><span>Abonado actual</span><b>S/ {{ (r.pagado ?? 0) | number: '1.2-2' }}</b></div>
       <div><span>Nuevo pago</span><b>S/ {{ (pagoForm.importe || 0) | number: '1.2-2' }}</b></div>
@@ -278,17 +458,47 @@
         <label for="pvDet"><b>Pago por verificar</b> <span class="muted small">— aún no se confirmó que el dinero llegó. No cuenta para el adelanto mínimo ni entra a caja hasta verificarlo.@if (pvLocked) { Según las Políticas este medio queda por verificar; solo un perfil con aprobación puede registrarlo como verificado. }</span></label>
       </div>
     }
-    <p class="muted small"><i class="pi pi-wallet"></i> Verificado: entra a la caja abierta (el efectivo, solo a la caja de quien la abrió). Si no, queda «verificado sin caja» y se concilia manualmente desde Reservas › Conciliaciones y devoluciones. No realiza un cargo en tarjeta.</p>
+    <p class="muted small"><i class="pi pi-wallet"></i> Verificado: entra a la caja abierta (el efectivo en la caja de otro usuario queda por confirmar por su responsable). Sin caja abierta queda «verificado sin caja» y se regulariza desde Reservas › Conciliaciones y devoluciones. No realiza un cargo en tarjeta.</p>
     <ng-template pTemplate="footer">
       <p-button label="Cancelar" severity="secondary" [text]="true" (onClick)="pagoDialog = false" />
       <p-button label="Registrar pago" icon="pi pi-check" (onClick)="savePago()" />
     </ng-template>
   </p-dialog>
 
+  <!-- Anular registro incorrecto (no es devolución) -->
+  <p-dialog [(visible)]="voidDialog" [modal]="true" [style]="{ width: '520px' }" header="Anular registro incorrecto">
+    @if (voidPago; as p) {
+      <p>{{ fecha(p.fecha) }} · {{ p.medioLabel || methodLabel(p.medio) }} · <b>S/ {{ p.importe | number: '1.2-2' }}</b>@if (p.cashNumber != null) { · caja #{{ p.cashNumber }} }</p>
+      <p class="warn-line small"><i class="pi pi-exclamation-triangle"></i> Anula el pago y su movimiento de caja porque se registró por error. No es una devolución al cliente (para devolver dinero usa Cancelar / gestión del dinero).</p>
+      <div class="fld"><label>Motivo <span class="req">*</span> <small class="muted">(mínimo 5 caracteres)</small></label><input pInputText [(ngModel)]="voidMotivo" /></div>
+    }
+    <ng-template pTemplate="footer">
+      <p-button label="Volver" severity="secondary" [text]="true" (onClick)="voidDialog = false" />
+      <p-button label="Anular registro" icon="pi pi-ban" severity="danger" [loading]="saving()" [disabled]="voidMotivo.trim().length < 5" (onClick)="confirmVoid()" />
+    </ng-template>
+  </p-dialog>
+
+  <!-- Corregir pago -->
+  <p-dialog [(visible)]="correctDialog" [modal]="true" [style]="{ width: '560px' }" header="Corregir pago">
+    @if (correctPago; as p) {
+      <p class="muted small">Registrado: {{ fecha(p.fecha) }} · {{ p.medioLabel || methodLabel(p.medio) }} · S/ {{ p.importe | number: '1.2-2' }}@if (p.operacion) { · op. {{ p.operacion }} }. Se corrige el pago y su movimiento de caja, con trazabilidad.</p>
+      <div class="grid">
+        <div class="fld"><label>Importe (S/)</label><p-inputNumber [(ngModel)]="correctForm.importe" mode="decimal" [minFractionDigits]="2" styleClass="w-full" /></div>
+        <div class="fld"><label>Método</label><p-select [options]="payMethods" optionLabel="label" optionValue="value" [(ngModel)]="correctForm.medio" styleClass="w-full" appendTo="body" /></div>
+        <div class="fld"><label>N° de operación @if (correctForm.medio !== 'CASH') { <span class="req">*</span> }</label><input pInputText [(ngModel)]="correctForm.operacion" /></div>
+      </div>
+      <div class="fld"><label>Motivo <span class="req">*</span> <small class="muted">(mínimo 5 caracteres)</small></label><input pInputText [(ngModel)]="correctForm.motivo" /></div>
+    }
+    <ng-template pTemplate="footer">
+      <p-button label="Volver" severity="secondary" [text]="true" (onClick)="correctDialog = false" />
+      <p-button label="Guardar corrección" icon="pi pi-check" [loading]="saving()" [disabled]="correctForm.motivo.trim().length < 5" (onClick)="confirmCorrect()" />
+    </ng-template>
+  </p-dialog>
+
   <!-- Asignar número de habitación (R1-B2) -->
   <p-dialog [(visible)]="assignDialog" [modal]="true" [style]="{ width: '560px' }" [header]="assignHab?.roomNumber ? 'Cambiar habitación' : 'Asignar habitación'">
     @if (assignHab; as h) {
-      <p class="muted small">{{ h.roomTypeName || 'Tipo' }}@if (h.requisitos.length) { · obligatorio: {{ h.requisitos.join(', ') }} } · se valida la disponibilidad en todo el horario de la reserva (con el tiempo de preparación) y el cupo de otras reservas sin número.</p>
+      <p class="muted small">{{ h.roomTypeName || 'Tipo' }}@if (h.requisitos.length) { · garantizados: {{ h.requisitos.join(', ') }} } · se valida la disponibilidad en todo el horario de la reserva (con el tiempo de preparación) y el cupo de otras reservas sin número.</p>
       @if (assignLoading) {
         <p class="muted small"><i class="pi pi-spin pi-spinner"></i> Consultando disponibilidad…</p>
       } @else {
@@ -313,7 +523,7 @@
     </ng-template>
   </p-dialog>
 
-  <!-- Cancelar -->
+  <!-- Cancelar (solo reservas de demostración; las reales usan el modal de gestión) -->
   <p-dialog [(visible)]="cancelDialog" [modal]="true" [style]="{ width: '760px' }" header="Cancelar reserva">
     <div class="grid">
       <div class="fld"><label>Tipo</label><p-select [options]="[{label:'Cancelación total',value:'TOTAL'},{label:'Cancelación parcial',value:'PARCIAL'}]" optionLabel="label" optionValue="value" [(ngModel)]="cancelMode" styleClass="w-full" /></div>
@@ -332,7 +542,6 @@
         <div><span>Saldo pendiente</span><b>S/ {{ (r.saldo ?? 0) | number: '1.2-2' }}</b></div>
       </div>
       <p class="warn-line"><i class="pi pi-exclamation-triangle"></i> Estás a punto de cancelar una reserva que tiene pagos registrados. Debes gestionar el tratamiento del dinero recibido antes de completar la cancelación.</p>
-      <p class="muted small">La gestión del dinero (devolución total o parcial, retención o reprogramación) todavía no está disponible. La reserva y sus pagos se mantienen sin cambios.</p>
     } @else {
       <p class="warn-line"><i class="pi pi-info-circle"></i> Tentativa sin abono: al cancelarla se libera la habitación. Indica el motivo.</p>
     }
@@ -342,35 +551,42 @@
     </ng-template>
   </p-dialog>
 
-  <!-- Preparar check-in -->
-  <p-dialog [(visible)]="prepDialog" [modal]="true" [style]="{ width: '1100px' }" header="Preparar check-in">
-    <p class="muted small">Selecciona las habitaciones que realmente ingresarán. Las demás mantienen su reserva.</p>
-    @if (reserva()?.pagado) { <p class="muted small">Abonado en la reserva: <b>S/ {{ reserva()!.pagado | number: '1.2-2' }}</b> · disponible para acreditar: <b>S/ {{ (reserva()!.prepagoDisponible ?? reserva()!.pagado) | number: '1.2-2' }}</b>. Se descuenta de la tarifa en el check-in (una sola vez, sin reingreso de caja); recepción cobra solo el saldo.</p> }
+  <!-- Confirmar llegada: selección de habitaciones -->
+  <p-dialog [(visible)]="prepDialog" [modal]="true" [style]="{ width: '1100px', maxWidth: '96vw' }" header="Confirmar llegada">
+    <p class="muted small">Selecciona las habitaciones que realmente ingresan; se confirman una por una con el check-in de recepción. Las demás mantienen su reserva. Si una habitación no tiene huéspedes asignados, recepción confirma quién se hospeda.</p>
+    @if (reserva()?.pagado) { <p class="muted small">Abonado en la reserva: <b>S/ {{ reserva()!.pagado | number: '1.2-2' }}</b> · disponible para acreditar: <b>S/ {{ (reserva()!.prepagoDisponible ?? reserva()!.pagado) | number: '1.2-2' }}</b>. Se descuenta de la tarifa en el check-in (una sola vez, sin reingreso de caja); recepción cobra solo el saldo. Si la reserva está totalmente pagada y no hay cobros adicionales, no se exige caja abierta.</p> }
     <table class="prep">
-      <thead><tr><th></th><th>Tipo / requisitos</th><th>Número</th><th>Huéspedes</th><th class="center">Precio</th><th>Estado</th></tr></thead>
+      <thead><tr><th></th><th>Tipo / garantizados</th><th>Número</th><th>Huéspedes asignados</th><th class="center">Precio</th><th>Estado de la habitación</th></tr></thead>
       <tbody>
         @for (pr of prepRooms(); track pr.hab.uid) {
           <tr>
-            <td><input type="checkbox" [(ngModel)]="pr.selected" [disabled]="!pr.mapRoom || pr.hab.estadoUnidad === 'EN_ESTADIA'" /></td>
+            <td><input type="checkbox" [(ngModel)]="pr.selected" [disabled]="!prepConfirmable(pr)" /></td>
             <td>{{ pr.hab.roomTypeName }}@if (pr.hab.requisitos.length) { <div class="muted small">{{ pr.hab.requisitos.join(', ') }}</div> }</td>
             <td>{{ pr.hab.roomNumber ? ('Hab. ' + pr.hab.roomNumber) : '—' }}</td>
-            <td>{{ pr.hab.huespedes.length || (pr.hab.adults ?? pr.hab.guestsCount) }}</td>
+            <td>@if (pr.hab.huespedes.length) { @for (g of pr.hab.huespedes; track g.uid; let last = $last) { {{ g.firstName }} {{ g.lastName }}{{ last ? '' : ', ' }} } } @else { <span class="muted small">Por confirmar al ingreso</span> }</td>
             <td class="center">{{ pr.hab.precio != null ? ('S/ ' + (pr.hab.precio | number: '1.2-2')) : '—' }}</td>
-            <td>@if (pr.hab.estadoUnidad === 'EN_ESTADIA') { <span class="pill">ingresó</span> } @else if (pr.mapRoom) { <span class="muted small">{{ pr.mapRoom.status }}</span> } @else { <span class="pend-pill small"><i class="pi pi-link"></i> Sin asignar</span> }</td>
+            <td>@if (pr.hab.estadoUnidad === 'EN_ESTADIA') { <span class="pill">Ingresó</span> } @else if (pr.hab.estadoUnidad === 'CANCELADA' || pr.hab.estadoUnidad === 'FINALIZADA') { <span class="muted small">{{ unidadLabel[pr.hab.estadoUnidad] }}</span> } @else if (pr.mapRoom) { <span class="muted small">{{ roomStatus(pr.mapRoom.status) }}</span> } @else { <span class="pend-pill small"><i class="pi pi-link"></i> Sin número asignado</span> }</td>
           </tr>
         }
       </tbody>
     </table>
-    <p class="muted small"><i class="pi pi-info-circle"></i> Reutiliza el check-in de recepción; el precio acordado de la reserva se muestra como referencia.</p>
+    <p class="muted small"><i class="pi pi-info-circle"></i> Reutiliza el check-in de recepción con la tarifa y el precio pactado de la reserva.</p>
     <ng-template pTemplate="footer">
       <p-button label="Cerrar" severity="secondary" [text]="true" (onClick)="prepDialog = false" />
-      <p-button label="Continuar a recepción" icon="pi pi-arrow-right" (onClick)="continuarRecepcion()" />
+      <p-button label="Confirmar llegada" icon="pi pi-arrow-right" (onClick)="continuarRecepcion()" />
     </ng-template>
   </p-dialog>
 
-  <app-check-in-dialog [(visible)]="checkInVisible" [reservationId]="id" [prefillGuestId]="checkInGuestId" [room]="checkInRoom" (done)="onCheckInDone()" />
+  <app-check-in-dialog [(visible)]="checkInVisible" [reservationId]="id" [prefillGuestId]="null" [reservationUnitId]="checkInUnitId" [room]="checkInRoom" (done)="onCheckInDone()" />
 
-  <app-reservas-documento [(visible)]="docVisible" [reserva]="docReserva ?? reserva()" [tipo]="docTipo" [definitivo]="docDefinitivo" [hotelOverride]="docHotel" [docVersion]="docVersion" (verReserva)="docVisible = false" />
+  <app-reservas-documento [(visible)]="docVisible" [reserva]="docReserva ?? reserva()" [tipo]="docTipo" [definitivo]="docDefinitivo" [hotelOverride]="docHotel" [docVersion]="docVersion" [emitidoAt]="docEmitidoAt" (verReserva)="docVisible = false" />
+
+  <app-constancia-abono [(visible)]="constanciaVisible" [reserva]="r" [pagoId]="constanciaPagoId" />
+} @else if (loading()) {
+  <div class="rv-empty">
+    <i class="pi pi-spin pi-spinner"></i>
+    <p>Cargando reserva…</p>
+  </div>
 } @else {
   <div class="rv-empty">
     <i class="pi pi-calendar-times"></i>

@@ -60,12 +60,44 @@
         @case ('tolerancia') {
           <h3>Tolerancia de llegada</h3>
           <div class="grid">
-            <div class="fld"><label>Tolerancia sugerida (min)</label><p-inputNumber [(ngModel)]="cfg.tolerancia.porDefectoMin" [min]="0" styleClass="w-full" /></div>
+            <div class="fld"><label for="tolGen">Tolerancia general (min)</label><p-inputNumber inputId="tolGen" [(ngModel)]="cfg.tolerancia.porDefectoMin" [min]="0" [max]="720" suffix=" min" styleClass="w-full" /></div>
           </div>
-          <p class="muted small">0 = sin tolerancia sugerida. No hay tiempos obligatorios por modalidad.</p>
-          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.tolerancia.acordarPorReserva" /> Permitir acordar la tolerancia con cada cliente</label>
-          <p class="fixed-rule"><i class="pi pi-lock"></i> Agotar la tolerancia nunca libera sola una habitación confirmada.</p>
+          <p class="muted small">Se aplica a cada reserva nueva y queda congelada en ella: cambiarla aquí no modifica las reservas ya registradas. 0 = sin tolerancia.</p>
+          <label class="chk"><p-toggleswitch [(ngModel)]="cfg.tolerancia.acordarPorReserva" /> Permitir un acuerdo particular de tolerancia con cada cliente</label>
+          <p class="muted small">Con el acuerdo particular, recepción puede indicar otra tolerancia al crear o modificar la reserva (paso «Pago y condiciones»).</p>
+          <p class="fixed-rule"><i class="pi pi-lock"></i> Superar la tolerancia solo cambia el aviso de la tarjeta: nunca cancela, penaliza, devuelve ni libera sola una habitación confirmada.</p>
           <p class="muted small"><i class="pi pi-info-circle"></i> En Habitaciones, la tarjeta de la habitación asignada muestra la reserva próxima, el retraso y «Tolerancia agotada». Recepción decide entonces si registra el No show o sigue esperando.</p>
+        }
+
+        @case ('textos') {
+          <h3>Textos de condiciones</h3>
+          <p class="muted small">Textos que se muestran al cliente en el asistente de reserva y en sus documentos. Al crear una reserva se <strong>congelan</strong> en ella: editarlos aquí no cambia las reservas ya registradas. Recepción puede ajustarlos para un acuerdo particular. Máximo {{ termsMax }} caracteres cada uno.</p>
+          <div class="fld">
+            <label for="txPago">Condiciones de pago</label>
+            <textarea id="txPago" rows="3" [(ngModel)]="cfg.condiciones.textoPago" class="ta" [maxlength]="termsMax"></textarea>
+            <small class="muted">{{ cfg.condiciones.textoPago.length }}/{{ termsMax }}</small>
+          </div>
+          <div class="fld">
+            <label for="txCancel">Condiciones de cancelación</label>
+            <textarea id="txCancel" rows="3" [(ngModel)]="cfg.cancelacion.textoCancelacion" class="ta" [maxlength]="termsMax"></textarea>
+            <small class="muted">{{ cfg.cancelacion.textoCancelacion.length }}/{{ termsMax }}</small>
+          </div>
+          <div class="fld">
+            <label for="txResch">Condiciones de reprogramación</label>
+            <textarea id="txResch" rows="3" [(ngModel)]="cfg.condiciones.textoReprogramacion" class="ta" [maxlength]="termsMax"></textarea>
+            <small class="muted">{{ cfg.condiciones.textoReprogramacion.length }}/{{ termsMax }}</small>
+          </div>
+          <div class="fld">
+            <label for="txNoShow">Condiciones de no presentación (No show)</label>
+            <textarea id="txNoShow" rows="3" [(ngModel)]="cfg.cancelacion.textoNoShow" class="ta" [maxlength]="termsMax"></textarea>
+            <small class="muted">{{ cfg.cancelacion.textoNoShow.length }}/{{ termsMax }}</small>
+          </div>
+          <div class="fld">
+            <label for="txAcept">Aceptación de condiciones</label>
+            <textarea id="txAcept" rows="3" [(ngModel)]="cfg.condiciones.textoAceptacion" class="ta" [maxlength]="termsMax"></textarea>
+            <small class="muted">{{ cfg.condiciones.textoAceptacion.length }}/{{ termsMax }}</small>
+          </div>
+          <p class="fixed-rule"><i class="pi pi-lock"></i> Estos textos son informativos: no crean penalidades ni porcentajes de devolución (esos valores siguen en Cancelaciones y No show).</p>
         }
 
         @case ('ingreso') {
@@ -131,8 +163,7 @@
             </ul>
           </div>
           <label class="chk"><p-toggleswitch [(ngModel)]="cfg.cancelacion.requiereMotivo" /> Exigir el motivo de la cancelación</label>
-          <div class="fld"><label>Condiciones de cancelación (texto para el cliente)</label><textarea rows="2" [(ngModel)]="cfg.cancelacion.textoCancelacion" class="ta"></textarea></div>
-          <div class="fld"><label>Condiciones de no presentación (texto para el cliente)</label><textarea rows="2" [(ngModel)]="cfg.cancelacion.textoNoShow" class="ta"></textarea></div>
+          <p class="muted small"><i class="pi pi-align-left"></i> Los textos de cancelación y no presentación para el cliente se editan en «Textos de condiciones». <p-button label="Ir a Textos de condiciones" [link]="true" size="small" (onClick)="section.set('textos')" /></p>
           <h4>Retención propuesta (penalidad)</h4>
           <div class="pen-grid">
             <div class="fld"><label>Penalidad por cancelación del cliente (% del total)</label><input type="number" min="0" max="100" step="0.5" class="num-in" [(ngModel)]="cfg.cancelacion.penalidadPct" /></div>

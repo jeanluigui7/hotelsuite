@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Output, computed, inject, signal } from '@angular/core';
+import { Component, EventEmitter, Output, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
@@ -9,6 +9,8 @@ import { TagModule } from 'primeng/tag';
 import { MenuModule } from 'primeng/menu';
 import type { MenuItem } from 'primeng/api';
 import { ReservasStore } from '../reservas-store.service';
+import { AuthService } from '../../../../core/auth/auth.service';
+import { accionesReserva } from '../reservas-acciones';
 import {
   ASIGNACION_META,
   ORIGEN_LABEL,
@@ -20,7 +22,7 @@ import {
 } from '../reservas.model';
 
 export interface ReservaAction {
-  type: 'ver' | 'documentos' | 'pago' | 'modificar' | 'confirmar' | 'checkin' | 'cancelar' | 'noshow';
+  type: 'ver' | 'documentos' | 'pago' | 'modificar' | 'confirmar' | 'checkin' | 'cancelar' | 'noshow' | 'reprogramar';
   reserva: Reserva;
 }
 
@@ -102,6 +104,7 @@ export interface ReservaAction {
 })
 export class ReservasListaComponent {
   private readonly store = inject(ReservasStore);
+  private readonly canEdit = inject(AuthService).can('operations', 'edit');
   @Output() action = new EventEmitter<ReservaAction>();
 
   search = '';
@@ -113,11 +116,15 @@ export class ReservasListaComponent {
   private readonly current = signal<Reserva | null>(null);
 
   readonly estadoOpts = (Object.keys(RESERVA_ESTADO_META) as ReservaEstado[]).map((v) => ({ label: RESERVA_ESTADO_META[v].label, value: v }));
-  readonly pagoOpts = ['SIN_PAGO', 'PARCIAL', 'PAGADO'].map((v) => ({ label: PAGO_ESTADO_META[v as 'SIN_PAGO'].label, value: v }));
+  readonly pagoOpts = ['SIN_PAGO', 'ABONO_INSUFICIENTE', 'PARCIAL', 'PAGADO'].map((v) => ({ label: PAGO_ESTADO_META[v as 'SIN_PAGO'].label, value: v }));
   readonly asignOpts = Object.keys(ASIGNACION_META).map((v) => ({ label: ASIGNACION_META[v as 'SIN_ASIGNAR'].label, value: v }));
   readonly origenOpts = Object.entries(ORIGEN_LABEL).map(([value, label]) => ({ label, value }));
 
-  readonly filtered = computed<Reserva[]>(() => {
+  /**
+   * Método (no `computed`): los filtros son campos ngModel simples, no signals, y un `computed`
+   * no se recalcularía al cambiarlos.
+   */
+  filtered(): Reserva[] {
     const q = this.search.trim().toLowerCase();
     return this.store.reservas().filter((r) => {
       if (this.estadoF && r.estadoReserva !== this.estadoF) return false;
@@ -130,7 +137,7 @@ export class ReservasListaComponent {
       }
       return true;
     });
-  });
+  }
 
   resumen = habitacionesResumen;
   estado = (r: Reserva) => RESERVA_ESTADO_META[r.estadoReserva];
@@ -147,22 +154,23 @@ export class ReservasListaComponent {
     menu.toggle(event);
   }
 
+  /** Solo acciones compatibles con el estado de la reserva y los permisos (misma regla que el detalle). */
   menuItems(): MenuItem[] {
     const r = this.current();
     if (!r) return [];
+    const ac = accionesReserva(r, { edit: this.canEdit });
     const items: MenuItem[] = [
       { label: 'Ver reserva', icon: 'pi pi-eye', command: () => this.emit('ver', r) },
       { label: 'Documentos', icon: 'pi pi-file', command: () => this.emit('documentos', r) },
-      { label: 'Registrar pago', icon: 'pi pi-wallet', command: () => this.emit('pago', r) },
-      { label: 'Modificar', icon: 'pi pi-pencil', command: () => this.emit('modificar', r) },
-      { separator: true },
     ];
-    if (r.estadoReserva === 'TENTATIVA') items.push({ label: 'Confirmar tentativa', icon: 'pi pi-check-circle', command: () => this.emit('confirmar', r) });
-    if (r.estadoReserva === 'CONFIRMADA') items.push({ label: 'Preparar check-in', icon: 'pi pi-sign-in', command: () => this.emit('checkin', r) });
-    if (r.estadoReserva === 'TENTATIVA' || r.estadoReserva === 'CONFIRMADA') {
-      items.push({ label: 'Cancelar reserva', icon: 'pi pi-times-circle', command: () => this.emit('cancelar', r) });
-      items.push({ label: 'Registrar no presentación', icon: 'pi pi-user-minus', command: () => this.emit('noshow', r) });
-    }
-    return items;
+    const ops: MenuItem[] = [];
+    if (ac.checkin) ops.push({ label: 'Confirmar llegada', icon: 'pi pi-sign-in', command: () => this.emit('checkin', r) });
+    if (ac.pago) ops.push({ label: 'Registrar pago', icon: 'pi pi-wallet', command: () => this.emit('pago', r) });
+    if (ac.modificar) ops.push({ label: 'Modificar', icon: 'pi pi-pencil', command: () => this.emit('modificar', r) });
+    if (ac.confirmar) ops.push({ label: 'Confirmar reserva', icon: 'pi pi-check-circle', command: () => this.emit('confirmar', r) });
+    if (ac.reprogramar) ops.push({ label: 'Reprogramar', icon: 'pi pi-calendar', command: () => this.emit('reprogramar', r) });
+    if (ac.cancelar) ops.push({ label: 'Cancelar reserva', icon: 'pi pi-times-circle', command: () => this.emit('cancelar', r) });
+    if (ac.noshow) ops.push({ label: 'Marcar No show', icon: 'pi pi-user-minus', command: () => this.emit('noshow', r) });
+    return ops.length ? [...items, { separator: true }, ...ops] : items;
   }
 }

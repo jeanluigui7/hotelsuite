@@ -14,6 +14,8 @@ import { whatsappRepository } from '../whatsapp.repository';
 import { ADMIN_PHONE_KEY } from '../../../shared/notify';
 import {
   EVENT_CATALOG,
+  LEGACY_RESERVATION_CONFIRMED,
+  RESERVATION_EVENT_KEYS,
   WELCOME_OPTIONS,
   eventDef,
   unknownVariables,
@@ -111,6 +113,19 @@ function mergeWithDefaults(saved: Partial<EventsConfig>): EventsConfig {
   const guest = { ...base.guest };
   for (const [k, v] of Object.entries(saved.guest ?? {})) {
     if (guest[k]) guest[k] = { ...guest[k], ...v, options: { ...guest[k].options, ...(v.options ?? {}) } };
+  }
+  // FASE 2 · mensajes de reserva: el predeterminado anterior de la confirmación pasa al nuevo (si no se
+  // personalizó) y los eventos nuevos nacen activos/apagados igual que la confirmación ya configurada.
+  const conf = guest.RESERVATION_CONFIRMED;
+  if (conf) {
+    const norm = (t: string): string => t.replace(/\r\n/g, '\n').trim();
+    const def = eventDef('RESERVATION_CONFIRMED');
+    if (def && conf.title === LEGACY_RESERVATION_CONFIRMED.title) conf.title = def.title;
+    if (def && norm(conf.template) === norm(LEGACY_RESERVATION_CONFIRMED.template)) conf.template = def.template;
+    const savedConfirmed = saved.guest?.RESERVATION_CONFIRMED?.enabled;
+    for (const k of RESERVATION_EVENT_KEYS) {
+      if (k !== 'RESERVATION_CONFIRMED' && guest[k] && !saved.guest?.[k] && savedConfirmed !== undefined) guest[k] = { ...guest[k], enabled: savedConfirmed };
+    }
   }
   const internal = { ...base.internal };
   for (const [k, v] of Object.entries(saved.internal ?? {})) {

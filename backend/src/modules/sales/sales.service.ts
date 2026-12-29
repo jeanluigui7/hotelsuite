@@ -22,6 +22,7 @@ import {
   type SaleWithRelations,
 } from './sales.repository';
 import { guestsRepository } from '../guests/guests.repository';
+import { refreshSaleReservationMoney } from '../reservations/reservation-money';
 import type { CreateSaleDto, PayGuestDebtsDto } from './sales.schema';
 
 const SORTABLE = ['createdAt', 'total', 'status'] as const;
@@ -495,6 +496,7 @@ export const salesService = {
       detail: `Venta anulada · S/ ${Number(sale.total).toFixed(2)}${reason?.trim() ? ` · Motivo: ${reason.trim()}` : ''}`,
       meta: { saleId: id, amount: Number(sale.total), reason: reason?.trim() || null, methods: sale.payments.map((p) => p.method).join(' + ') || null, mode: isCurrentTurn ? 'REMOVED' : 'ADJUSTED' },
     });
+    await refreshSaleReservationMoney(id); // FASE 2 · cobrado en estadía de la reserva (si aplica)
     return result;
   },
 
@@ -542,6 +544,7 @@ export const salesService = {
       });
       await cashRepository.markAdjusted(sale.cashSessionId);
     }
+    await refreshSaleReservationMoney(id); // FASE 2 · cobrado en estadía de la reserva (si aplica)
     return { paid, penalty: penaltyAmt };
   },
 
@@ -566,6 +569,7 @@ export const salesService = {
       detail: `Corrección de venta · Método ${beforeMethods.join(' + ') || '—'} → ${dto.method}${dto.reason?.trim() ? ` · ${dto.reason.trim()}` : ''}`,
       meta: { saleId: id, before: beforeMethods, afterMethod: dto.method, reason: dto.reason?.trim() || null },
     });
+    await refreshSaleReservationMoney(id); // FASE 2 · cobrado en estadía de la reserva (si aplica)
     return result;
   },
 
@@ -610,6 +614,7 @@ export const salesService = {
       detail: `Corrección de venta · Desglose ${beforeMethods.join(', ')} → ${payments.map((p) => `${p.method}:${p.amount.toFixed(2)}`).join(', ')}${dto.reason?.trim() ? ` · ${dto.reason.trim()}` : ''}`,
       meta: { saleId: id, before: beforeMethods, after: payments.map((p) => `${p.method}:${p.amount.toFixed(2)}`), reason: dto.reason?.trim() || null },
     });
+    await refreshSaleReservationMoney(id); // FASE 2 · cobrado en estadía de la reserva (si aplica)
     return result;
   },
 
@@ -713,6 +718,7 @@ export const salesService = {
       detail: `Corrección de venta · ${swaps.map((s) => `${s.item.description} → ${s.newName}`).join(', ') || 'ajuste'}${swapDelta !== 0 ? ` · Total ${swapDelta > 0 ? '+' : ''}${swapDelta.toFixed(2)}` : ''}${dto.reason?.trim() ? ` · ${dto.reason.trim()}` : ''}`,
       meta: { saleId: id, swaps: swaps.map((s) => `${s.item.description} → ${s.newName}`), swapDelta, stayId: dto.stayId ?? sale.stayId, reason: dto.reason?.trim() || null },
     });
+    await refreshSaleReservationMoney(id); // FASE 2 · cobrado en estadía de la reserva (si aplica)
     return result;
   },
 
@@ -778,6 +784,7 @@ export const salesService = {
       detail: `Línea anulada · ${item.description} · S/ ${Number(item.subtotal).toFixed(2)}${dto.reason?.trim() ? ` · Motivo: ${dto.reason.trim()}` : ''}`,
       meta: { saleId: id, line: item.description, amount: Number(item.subtotal), newTotal, reason: dto.reason?.trim() || null },
     });
+    await refreshSaleReservationMoney(id); // FASE 2 · cobrado en estadía de la reserva (si aplica)
     return result;
   },
 };

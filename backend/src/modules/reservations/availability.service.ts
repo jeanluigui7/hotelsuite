@@ -385,7 +385,9 @@ export const availabilityService = {
     for (const h of holds) {
       if (h.roomId !== p.roomId) continue;
       if (p.reservationId && h.reservationId === p.reservationId) continue;
-      if (p.guestId && h.guestId === p.guestId) continue; // misma persona: se exime
+      // Phase 2: no exemption by guest. A walk-in ("Registrar") with the reservation holder's
+      // document must NOT silently consume the hold: only the reservation path (reservationId,
+      // i.e. "Confirmar llegada") skips its own unit.
       if (!overlaps(from, to + prepMs, h.from, h.to)) continue;
       if (!isProtected(h.kind, ps.tentativeBlocks)) { tentative ??= h; continue; }
       const msg = conflictMessage(p.roomNumber, h, ps.prepMin);
@@ -401,7 +403,7 @@ export const availabilityService = {
     }
 
     // 2) Cupo: ¿esta estadía deja sin habitación a una reserva confirmada/con abono sin número?
-    const unassigned = holds.filter((h) => !h.roomId && isProtected(h.kind, ps.tentativeBlocks) && !(p.guestId && h.guestId === p.guestId));
+    const unassigned = holds.filter((h) => !h.roomId && isProtected(h.kind, ps.tentativeBlocks));
     if (unassigned.length) await this.assertCupo(branchId, p, holds, unassigned, ps, cfg);
 
     // 3) Tentativa asignada a esta habitación: modal obligatorio (no bloquea cupo, pero no se ignora).

@@ -158,6 +158,15 @@ export function buildCuadreTicket(d: CashDetail): string {
     aggType('SERVICIOS / PENALIDADES', ['SERVICIO']);
     aggType('PRODUCTOS', ['PRODUCTO']);
   }
+  // FASE 2 · recaudación anticipada de reservas/anticipos (− devoluciones). Va aparte de HOSPEDAJE (no es
+  // venta de hospedaje; al check-in se acredita sin volver a contarse) y ya está incluida en el resumen por método.
+  const rv = d.reservas;
+  if (rv && rv.count > 0) {
+    L.push(sec('RESERVAS / ANTICIPOS'));
+    for (const mth of METHODS) { const v = Math.round((rv.byMethod[mth] || 0) * 100) / 100; if (v !== 0) L.push(moneyRow(ticketMethod(mth), v)); }
+    if (rv.devoluciones > 0) L.push(kv('(Devoluciones)', '-S/ ' + rv.devoluciones.toFixed(2)));
+    L.push(line('-'), moneyRow('TOTAL', Math.round(rv.total * 100) / 100), '');
+  }
 
   L.push(sec('RESUMEN POR METODO'));
   for (const mth of METHODS) { const v = d.methodBar.byMethod[mth] || 0; if (v > 0) L.push(ticketMethod(mth).slice(0, 14).padEnd(14) + 'TOTAL TURNO : S/ ' + v.toFixed(2).padStart(6)); }

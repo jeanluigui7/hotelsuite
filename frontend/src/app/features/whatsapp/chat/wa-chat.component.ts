@@ -42,7 +42,13 @@ const EVENT_LABEL: Record<string, string> = {
   CHECKOUT_REMINDER: 'Recordatorio de salida',
   CHECKOUT_CONFIRMED: 'Salida confirmada',
   CHANGE_DELIVERED: 'Vuelto entregado',
-  RESERVATION_CONFIRMED: 'Reserva confirmada',
+  RESERVATION_TENTATIVE: 'Reserva tentativa',
+  RESERVATION_INSUFFICIENT: 'Abono insuficiente',
+  RESERVATION_CONFIRMED: 'Reserva confirmada con anticipo',
+  RESERVATION_PAID: 'Reserva pagada',
+  RESERVATION_RESCHEDULED: 'Reprogramación',
+  RESERVATION_CANCELLED: 'Cancelación',
+  RESERVATION_NOSHOW: 'No show',
 };
 
 const STATUS_LABEL: Record<ConversationStatus, string> = {

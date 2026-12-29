@@ -13,6 +13,10 @@ import { FinanceApiService } from '../../finance/services/finance-api.service';
 import type { CashCurrent, CashMovementRow } from '../../finance/services/finance.models';
 import { buildCuadreTicket, buildBlindTicket, shiftOf } from '../../finance/services/cuadre-ticket';
 import { MovementDialogComponent } from '../../finance/cajas/movement-dialog.component';
+import { PendingReceiptsComponent } from '../../finance/cajas/pending-receipts.component';
+
+/** FASE 2 · categorías de movimientos generados por reservas/anticipos (se gestionan desde Reservas). */
+const RESERVATION_CATEGORIES = ['RESERVA', 'ANTICIPO', 'DEVOLUCION'];
 
 /** Denominaciones de soles (billetes y monedas) para el conteo de cierre. */
 const DENOMS = [200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05];
@@ -22,7 +26,7 @@ const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta'
 @Component({
   selector: 'app-cajas',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, MovementDialogComponent],
+  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DialogModule, InputNumberModule, InputTextModule, MovementDialogComponent, PendingReceiptsComponent],
   template: `
     <section class="caja" (click)="menuFor.set(null)">
       <header class="top">
@@ -39,6 +43,7 @@ const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta'
 
       @if (current(); as c) {
         @if (c.session && c.summary) {
+          <app-pending-receipts (changed)="reload()" />
           <div class="cards">
             <div class="card">
               <span class="l"><i class="pi pi-inbox"></i> APERTURA (CAJA BASE)</span>
@@ -86,10 +91,12 @@ const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta'
                     @for (mv of blk.rows; track mv.id) {
                       <tr>
                         <td>{{ mv.createdAt | date: 'dd/MM HH:mm' }}</td>
-                        <td>{{ mv.concept }}</td>
+                        <td>{{ mv.concept }}@if (isReservation(mv)) { <span class="rv-tag" title="Movimiento de reserva: se anula o corrige desde Reservas">Reserva</span> }</td>
                         <td class="r" [class.up]="blk.t === 'IN'" [class.dn]="blk.t === 'OUT'">{{ blk.t === 'IN' ? '+' : '-' }} S/ {{ mv.amount | number: '1.2-2' }}</td>
                         <td>{{ mv.user || '—' }}</td>
-                        @if (canEditMov()) {
+                        @if (canEditMov() && isReservation(mv)) {
+                          <td class="kbc"></td>
+                        } @else if (canEditMov()) {
                           <td class="kbc">
                             <button class="kb" (click)="$event.stopPropagation(); menuFor.set(menuFor() === mv.id ? null : mv.id)"><i class="pi pi-ellipsis-v"></i></button>
                             @if (menuFor() === mv.id) {
@@ -215,6 +222,7 @@ const METHOD_LABEL: Record<string, string> = { CASH: 'Efectivo', CARD: 'Tarjeta'
       table.mov td.r, table.mov th.r { text-align: right; } table.mov td.r.up { color: #34d399; font-weight: 700; } table.mov td.r.dn { color: #f87171; font-weight: 700; }
       table.mov td.empty { color: #6b7280; text-align: center; padding: 0.6rem; }
       .kbc { position: relative; width: 2rem; text-align: center; }
+      .rv-tag { margin-left: .4rem; padding: .05rem .4rem; border-radius: 999px; font-size: .68rem; font-weight: 700; background: rgba(139,92,246,0.18); color: #a78bfa; }
       .kb { background: transparent; border: 0; color: #8b97a8; cursor: pointer; padding: 0.2rem 0.4rem; border-radius: 6px; } .kb:hover { background: #1a2536; color: #cbd5e1; }
       .kmenu { position: absolute; right: 0; top: 1.9rem; z-index: 20; background: #0e1622; border: 1px solid #274468; border-radius: 8px; padding: 0.3rem; min-width: 8rem; box-shadow: 0 8px 24px rgba(0,0,0,0.45); display: flex; flex-direction: column; }
       .kmenu button { background: transparent; border: 0; color: #cbd5e1; text-align: left; padding: 0.45rem 0.6rem; border-radius: 6px; cursor: pointer; font-size: 0.82rem; display: flex; align-items: center; gap: 0.45rem; } .kmenu button:hover { background: #17243a; } .kmenu button.danger { color: #fca5a5; }
@@ -279,6 +287,7 @@ export class CajasComponent implements OnInit {
   reload(): void { this.finance.cashCurrent().subscribe((res) => this.current.set(res.data)); }
   label(k: string): string { return METHOD_LABEL[k] ?? k; }
   methodEntries(by: Record<string, number>): { k: string; v: number }[] { return Object.keys(by).map((k) => ({ k, v: by[k] })); }
+  isReservation(mv: CashMovementRow): boolean { return RESERVATION_CATEGORIES.includes(mv.category); }
   ingresos(): CashMovementRow[] { return (this.current()?.movements ?? []).filter((m) => m.type === 'IN'); }
   egresos(): CashMovementRow[] { return (this.current()?.movements ?? []).filter((m) => m.type === 'OUT'); }
   expectedCash(): number { return this.current()?.summary?.expectedCash ?? 0; }
@@ -310,6 +319,18 @@ export class CajasComponent implements OnInit {
   }
 
   openClose(c: CashCurrent): void {
+    // FASE 2 · aviso (no bloquea): el efectivo de reservas sin confirmar no suma a esta caja.
+    this.finance.pendingReceipts().subscribe({
+      next: (r) => {
+        const n = r.data?.items.length ?? 0;
+        if (n > 0 && !confirm(`Hay ${n} cobro(s) en efectivo de reservas por confirmar (S/ ${(r.data?.total ?? 0).toFixed(2)}).\n\nNo suman a esta caja: si cierras ahora quedarán en Conciliaciones como «verificado sin caja».\n\n¿Continuar con el cierre?`)) return;
+        this.startClose(c);
+      },
+      error: () => this.startClose(c),
+    });
+  }
+
+  private startClose(c: CashCurrent): void {
     this.denoms = DENOMS.map((value) => ({ value, qty: 0 }));
     this.countedTotal.set(0);
     // N° de bolsa correlacionado con el número de caja/turno (solo se imprime).

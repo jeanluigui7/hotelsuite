@@ -21,6 +21,9 @@ import {
 } from './reservas.model';
 
 type Tratamiento = 'DEVOLUCION_TOTAL' | 'DEVOLUCION_PARCIAL' | 'SIN_DEVOLUCION';
+/** FASE 2 · estado del mensaje de WhatsApp encolado por el servidor (DESACTIVADO: interruptor apagado). */
+type WaSendStatus = Omit<ReservationNotifyResult, 'estado'> & { estado: ReservationNotifyResult['estado'] | 'DESACTIVADO' };
+type WithWa<T> = T & { whatsapp?: WaSendStatus | null };
 const EPS = 0.009;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -174,7 +177,7 @@ const MEDIOS: { label: string; value: MedioDevolucion }[] = [
           }
 
           @if (tieneTelefono()) {
-            <label class="chk"><input type="checkbox" [(ngModel)]="avisar" /> Avisar al cliente por WhatsApp después de registrar</label>
+            <p class="muted small"><i class="pi pi-whatsapp"></i> Al registrar, el sistema envía el aviso al cliente por WhatsApp (según WhatsApp › Mensajes y Políticas de reservas).</p>
           }
         }
       } @else {
@@ -182,14 +185,14 @@ const MEDIOS: { label: string; value: MedioDevolucion }[] = [
           <p><i class="pi pi-check-circle"></i> {{ doneMsg() }}</p>
           @if (notifyResult(); as n) {
             @switch (n.estado) {
-              @case ('ENVIADO') { <p class="muted small"><i class="pi pi-whatsapp"></i> Aviso enviado por WhatsApp.</p> }
-              @case ('EN_COLA') { <p class="muted small"><i class="pi pi-whatsapp"></i> Aviso en cola de reintento{{ n.detalle ? ': ' + n.detalle : '' }}.</p> }
-              @case ('FALLIDO') { <p class="warn-line"><i class="pi pi-whatsapp"></i> El aviso no se pudo enviar{{ n.detalle ? ': ' + n.detalle : '' }}.</p> }
-              @case ('ENLACE') { <p class="muted small"><i class="pi pi-whatsapp"></i> No hay WhatsApp conectado en el sistema: abre el mensaje armado y envíalo desde tu WhatsApp.</p> }
+              @case ('ENVIADO') { <p class="muted small"><i class="pi pi-whatsapp"></i> Mensaje de WhatsApp: enviado{{ n.detalle ? ' · ' + n.detalle : '' }}.</p> }
+              @case ('EN_COLA') { <p class="muted small"><i class="pi pi-whatsapp"></i> Mensaje de WhatsApp: {{ n.detalle || 'en cola de envío.' }}</p> }
+              @case ('FALLIDO') { <p class="warn-line"><i class="pi pi-whatsapp"></i> Mensaje de WhatsApp: falló{{ n.detalle ? ' · ' + n.detalle : '' }}</p> }
+              @case ('DESACTIVADO') { <p class="muted small"><i class="pi pi-whatsapp"></i> Mensaje de WhatsApp no enviado: {{ n.detalle }}</p> }
               @case ('SIN_TELEFONO') { <p class="muted small">{{ n.detalle }}</p> }
-              @case ('REGISTRADO') { <p class="muted small"><i class="pi pi-whatsapp"></i> Enlace abierto (entrega no confirmada).</p> }
             }
-            @if (n.waLink) { <p-button label="Abrir WhatsApp con el mensaje" icon="pi pi-whatsapp" severity="success" [outlined]="true" (onClick)="openLink(n)" /> }
+            @if (n.waLink) { <p-button label="Abrir WhatsApp manualmente" icon="pi pi-whatsapp" severity="secondary" [outlined]="true" (onClick)="openLink(n)" /> }
+            @if (manualOpened()) { <p class="muted small">Enlace manual abierto: es solo un respaldo y no confirma el envío.</p> }
           }
         </div>
       }
@@ -260,7 +263,9 @@ export class ReservasGestionDialogComponent {
   readonly saving = signal(false);
   readonly errorMsg = signal<string | null>(null);
   readonly result = signal<GestionResultado | null>(null);
-  readonly notifyResult = signal<ReservationNotifyResult | null>(null);
+  /** FASE 2 · estado del aviso que el servidor encoló al registrar la gestión. */
+  readonly notifyResult = signal<WaSendStatus | null>(null);
+  readonly manualOpened = signal(false);
 
   tipo: GestionTipo = 'CANCELACION_CLIENTE';
   alcance: 'TOTAL' | 'PARCIAL' = 'TOTAL';
@@ -277,7 +282,6 @@ export class ReservasGestionDialogComponent {
   medio: MedioDevolucion = 'CASH';
   operacion = '';
   confirmoEfectivo = false;
-  avisar = true;
 
   readonly header = computed(() => `${GESTION_TIPO_LABEL[this.prop()?.tipo ?? this.tipo]} · ${this.reserva()?.codigo ?? ''}`);
   readonly unidadesActivas = computed(() =>
@@ -370,7 +374,7 @@ export class ReservasGestionDialogComponent {
     this.medio = 'CASH';
     this.operacion = '';
     this.confirmoEfectivo = false;
-    this.avisar = true;
+    this.manualOpened.set(false);
     this.visible = true;
     this.reload();
   }
@@ -406,7 +410,6 @@ export class ReservasGestionDialogComponent {
           this.importe = p.importeSugerido;
           this.importeSig.set(p.importeSugerido);
           this.retener = p.retencionSugerida;
-          this.avisar = this.tieneTelefono();
         }
       },
       error: (e: HttpErrorResponse) => {
@@ -462,7 +465,8 @@ export class ReservasGestionDialogComponent {
         this.result.set(res.data ?? null);
         this.step.set('DONE');
         this.done.emit();
-        if (this.avisar && this.tieneTelefono() && res.data?.notificar) this.notify(r.id, p.tipo, res.data.settlementId, 'AUTO');
+        // FASE 2 · el servidor ya encoló el aviso al registrar: solo se muestra su estado (sin envío desde el navegador).
+        this.notifyResult.set((res.data as WithWa<GestionResultado> | undefined)?.whatsapp ?? null);
       },
       error: (e: HttpErrorResponse) => {
         this.saving.set(false);
@@ -472,19 +476,14 @@ export class ReservasGestionDialogComponent {
     });
   }
 
-  private notify(id: string, evento: GestionTipo, settlementId: string, modo: 'AUTO' | 'ENLACE_ABIERTO'): void {
-    this.ops.reservationNotify(id, { evento, settlementId, modo }).subscribe({
-      next: (res) => this.notifyResult.set(res.data ?? null),
-      error: (e: HttpErrorResponse) => this.notifyResult.set({ estado: 'FALLIDO', via: null, detalle: e.error?.error?.message ?? 'No se pudo preparar el aviso', texto: '', waLink: null }),
-    });
-  }
-
-  openLink(n: ReservationNotifyResult): void {
+  /** Respaldo manual (wa.me): se registra como «enlace manual abierto», nunca como enviado. */
+  openLink(n: WaSendStatus): void {
     const r = this.reserva();
     const res = this.result();
     if (!r || !n.waLink || !res) return;
     window.open(n.waLink, '_blank', 'noopener');
-    this.notify(r.id, this.prop()?.tipo ?? this.tipo, res.settlementId, 'ENLACE_ABIERTO');
+    this.manualOpened.set(true);
+    this.ops.reservationNotify(r.id, { evento: this.prop()?.tipo ?? this.tipo, settlementId: res.settlementId, modo: 'ENLACE_ABIERTO' }).subscribe({ error: () => undefined });
   }
 
   onHide(): void {

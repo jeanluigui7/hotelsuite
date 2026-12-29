@@ -18,6 +18,7 @@ import { CatalogApiService } from '../../settings/catalogs/catalog-api.service';
 import type { Guest, Rate, RoomAttribute, RoomType } from '../../settings/catalogs/catalog.models';
 import { OperationsApiService } from '../services/operations-api.service';
 import { ReservasStore } from './reservas-store.service';
+import { CajaAvisoComponent } from './caja-aviso.component';
 import { DocumentLookupService, docReady, lookupSourceLabel, type DocumentLookup } from './document-lookup.service';
 import { PAYMENT_METHOD_OPTIONS, paymentMethodLabel, paymentRequiresReference } from '../../../shared/payment-methods';
 import {
@@ -43,8 +44,23 @@ import {
   type Reserva,
   type ReservaApiInput,
   type ReservaEstado,
+  type ComprobanteTipo,
+  type ToleranciaOrigen,
   porVerificarPorDefecto,
+  politicaReservaVigente,
+  fechaHoraLegible,
 } from './reservas.model';
+
+/** FASE 2 · textos de condiciones que se congelan en la reserva. */
+interface WTextos {
+  pago: string;
+  cancelacion: string;
+  reprogramacion: string;
+  noShow: string;
+  aceptacionTexto: string;
+}
+/** Límite de cada texto de condiciones (mismo que el servidor). */
+const TERMS_MAX = 2000;
 
 /** Cómo se fija el importe del pago en el modal (Políticas › Adelantos). */
 type PagoModo = 'MINIMO' | 'OPTIMO' | 'PCT' | 'IMPORTE' | 'TOTAL';
@@ -102,6 +118,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
   selector: 'app-reservas-wizard',
   standalone: true,
   imports: [
+    CajaAvisoComponent,
     CheckboxModule,
     DatePipe,
     DecimalPipe,
@@ -174,22 +191,40 @@ export class ReservasWizardComponent implements OnInit {
     hospedajeRoomUid: null as string | null,
   };
   origen: Origen = 'RECEPCION';
-  comprobante: 'BOLETA' | 'FACTURA' | 'DESPUES' = 'DESPUES';
-  comprobanteTitular = '';
+  /** FASE 2 · datos anticipados para comprobante (informativos: NO emiten comprobante electrónico). */
+  comprobante = { tipo: 'DESPUES' as ComprobanteTipo, docType: 'DNI', docNumber: '', nombre: '', direccion: '' };
+  readonly comprobanteOpts = [
+    { label: 'Boleta', value: 'BOLETA' },
+    { label: 'Factura', value: 'FACTURA' },
+    { label: 'Completar después', value: 'DESPUES' },
+  ];
   pagos: WPago[] = [];
   programados: WProg[] = [];
   condiciones = {
     politica: '',
+    politicaVersion: '',
+    politicaTextoCliente: '',
     adelanto: null as number | null,
-    plazo: '',
     venceTentativa: '',
+    pago: '',
     cancelacion: '',
+    reprogramacion: '',
     noShow: '',
+    aceptacionTexto: '',
     aceptacion: 'PENDIENTE' as 'PENDIENTE' | 'REGISTRADA',
+    aceptacionAt: null as string | null,
   };
+  /** Acuerdo particular de condiciones: habilita editar los textos (si no, rigen los de Políticas / los congelados). */
+  acuerdoCondiciones = false;
+  /** Textos base (de Políticas al crear; los congelados al editar) para restaurar si se quita el acuerdo. */
+  private baseTextos: WTextos = { pago: '', cancelacion: '', reprogramacion: '', noShow: '', aceptacionTexto: '' };
+  readonly termsMax = TERMS_MAX;
   notaInterna = '';
-  /** R3 · tolerancia de llegada acordada con el cliente (vacío = la de Políticas). */
+  /** R3/FASE 2 · tolerancia de llegada: heredada de Políticas o acuerdo particular con el cliente. */
+  toleranciaAcuerdo = false;
   toleranciaMin: number | null = null;
+  /** Tolerancia de Políticas que corresponde a la reserva (vigente al crear; la congelada al editar). */
+  toleranciaPolitica: number | null = null;
   observacionCliente = '';
 
   // Modales
@@ -239,13 +274,135 @@ export class ReservasWizardComponent implements OnInit {
         this.cfg.set(cfg as ReservasConfigData);
         if (this.mode !== 'edit' && !this.datesTouched) this.applyDefaultDates();
         if (!fillTexts) return;
-        const active = cfg.politicas.find((p) => p.ambito === 'RESERVA') ?? null;
-        if (!this.condiciones.politica && active) this.condiciones.politica = active.nombre;
-        if (!this.condiciones.cancelacion && cfg.cancelacion.textoCancelacion) this.condiciones.cancelacion = cfg.cancelacion.textoCancelacion;
-        if (!this.condiciones.noShow && cfg.cancelacion.textoNoShow) this.condiciones.noShow = cfg.cancelacion.textoNoShow;
+        // FASE 2 · solo políticas dentro de su vigencia (mismo criterio que el servidor al congelar).
+        const active = politicaReservaVigente(cfg as ReservasConfigData);
+        if (active) {
+          this.condiciones.politica = active.nombre;
+          this.condiciones.politicaVersion = active.version;
+          this.condiciones.politicaTextoCliente = active.textoCliente;
+        }
+        this.baseTextos = {
+          pago: cfg.condiciones?.textoPago ?? '',
+          cancelacion: cfg.cancelacion.textoCancelacion ?? '',
+          reprogramacion: cfg.condiciones?.textoReprogramacion ?? '',
+          noShow: cfg.cancelacion.textoNoShow ?? '',
+          aceptacionTexto: cfg.condiciones?.textoAceptacion ?? '',
+        };
+        if (!this.acuerdoCondiciones) this.applyTextos(this.baseTextos);
+        this.toleranciaPolitica = cfg.tolerancia.porDefectoMin ?? 0;
       },
       error: () => { /* sin config legible: el backend siembra los defaults igual al guardar */ },
     });
+  }
+
+  private applyTextos(t: WTextos): void {
+    this.condiciones.pago = t.pago;
+    this.condiciones.cancelacion = t.cancelacion;
+    this.condiciones.reprogramacion = t.reprogramacion;
+    this.condiciones.noShow = t.noShow;
+    this.condiciones.aceptacionTexto = t.aceptacionTexto;
+  }
+  /** Quitar el acuerdo particular vuelve a los textos base (Políticas o los congelados de la reserva). */
+  onAcuerdoCondiciones(): void {
+    if (!this.acuerdoCondiciones) this.applyTextos(this.baseTextos);
+  }
+  get acordarTolerancia(): boolean {
+    return this.cfg()?.tolerancia?.acordarPorReserva !== false;
+  }
+  onToleranciaAcuerdo(): void {
+    if (this.toleranciaAcuerdo && this.toleranciaMin == null) this.toleranciaMin = this.toleranciaPolitica ?? 0;
+  }
+  /** Tolerancia que quedará en la reserva y su origen (para mostrarla explícitamente). */
+  get toleranciaEfectiva(): { min: number | null; origen: ToleranciaOrigen } {
+    if (this.toleranciaAcuerdo && this.toleranciaMin != null && String(this.toleranciaMin) !== '') return { min: Number(this.toleranciaMin), origen: 'ACUERDO' };
+    return { min: this.toleranciaPolitica, origen: 'POLITICA' };
+  }
+  toleranciaLabel(): string {
+    const t = this.toleranciaEfectiva;
+    const min = t.min == null ? '—' : `${t.min} min`;
+    return t.origen === 'ACUERDO' ? `${min} (acuerdo particular)` : `${min} (heredada de Políticas)`;
+  }
+
+  // ── Comprobante (FASE 2: solo datos; no emite comprobante electrónico) ──
+  readonly comprobanteBusy = signal(false);
+  readonly comprobanteLookup = signal<DocumentLookup | null>(null);
+  onComprobanteTipo(): void {
+    this.comprobanteLookup.set(null);
+    if (this.comprobante.tipo === 'FACTURA') {
+      this.comprobante.docType = 'RUC';
+      if (!/^\d{11}$/.test(this.comprobante.docNumber.trim())) { this.comprobante.docNumber = ''; this.comprobante.nombre = ''; }
+    } else if (this.comprobante.tipo === 'BOLETA' && this.comprobante.docType === 'RUC') {
+      this.comprobante.docType = 'DNI';
+      this.comprobante.docNumber = '';
+      this.comprobante.nombre = '';
+    }
+  }
+  /** Copia los datos del responsable (si el documento corresponde al tipo de comprobante). */
+  usarDatosResponsable(): void {
+    const c = this.contacto;
+    if (this.comprobante.tipo === 'FACTURA' && c.documentType !== 'RUC') {
+      this.messages.add({ severity: 'warn', summary: 'Factura', detail: 'El responsable no tiene RUC: ingresa el RUC de la empresa.' });
+      return;
+    }
+    this.comprobante.docType = this.comprobante.tipo === 'FACTURA' ? 'RUC' : c.documentType;
+    this.comprobante.docNumber = c.documentNumber;
+    this.comprobante.nombre = c.nombre;
+  }
+  onComprobanteDocInput(): void {
+    const t = this.comprobante.docType;
+    if ((t === 'DNI' || t === 'RUC') && docReady(t, this.comprobante.docNumber)) this.buscarComprobante();
+  }
+  buscarComprobante(): void {
+    const t = this.comprobante.docType;
+    const n = this.comprobante.docNumber.trim();
+    if (!docReady(t, n)) {
+      this.messages.add({ severity: 'warn', summary: 'Documento incompleto', detail: t === 'RUC' ? 'El RUC tiene 11 dígitos.' : t === 'DNI' ? 'El DNI tiene 8 dígitos.' : 'Ingresa el número de documento.' });
+      return;
+    }
+    this.comprobanteBusy.set(true);
+    this.docLookup.lookup(t, n).subscribe({
+      next: (l) => {
+        this.comprobanteBusy.set(false);
+        this.comprobanteLookup.set(l);
+        if (l.source) this.comprobante.nombre = t === 'RUC' ? l.firstName : `${l.firstName} ${l.lastName}`.trim();
+        else if (l.warning) this.messages.add({ severity: 'warn', summary: 'Consulta de documento', detail: l.warning });
+      },
+      error: (e: HttpErrorResponse) => {
+        this.comprobanteBusy.set(false);
+        this.messages.add({ severity: 'error', summary: 'Consulta de documento', detail: e.error?.error?.message ?? 'No se pudo consultar el documento.' });
+      },
+    });
+  }
+  /** Valida los datos del comprobante (null = válidos). */
+  private comprobanteError(): string | null {
+    const c = this.comprobante;
+    if (c.tipo === 'FACTURA') {
+      if (!/^\d{11}$/.test(c.docNumber.trim())) return 'Para factura indica un RUC de 11 dígitos (o elige «Completar después»).';
+      if (!c.nombre.trim()) return 'Para factura indica la razón social.';
+    } else if (c.tipo === 'BOLETA') {
+      if (!c.nombre.trim()) return 'Para boleta indica el nombre del titular (o elige «Completar después»).';
+      if (c.docType === 'DNI' && c.docNumber.trim() && !/^\d{8}$/.test(c.docNumber.trim())) return 'El DNI del comprobante tiene 8 dígitos.';
+    }
+    return null;
+  }
+  comprobanteResumen(): string {
+    const c = this.comprobante;
+    if (c.tipo === 'DESPUES') return 'Se completará después';
+    const doc = c.docNumber.trim() ? `${c.docType} ${c.docNumber.trim()}` : 'sin documento';
+    return `${c.tipo === 'FACTURA' ? 'Factura' : 'Boleta'} · ${doc} · ${c.nombre || '—'}${c.tipo === 'FACTURA' && c.direccion ? ' · ' + c.direccion : ''}`;
+  }
+
+  // ── Revisión legible (sin ISO ni valores crudos) ──
+  readonly fechaHora = fechaHoraLegible;
+  cocheraEstadoLabel(e: string): string {
+    return e === 'CONFIRMADA' ? 'Confirmada' : 'Solicitada';
+  }
+  huespedNombre(h: WHuesped): string {
+    const doc = h.documentNumber ? ` · ${h.documentType} ${h.documentNumber}` : '';
+    return `${h.firstName} ${h.lastName}`.trim() + doc;
+  }
+  roomLabel(r: WRoom): string {
+    return `${r.roomTypeName || 'Habitación'} ${r.roomNumber ? '· Hab. ' + r.roomNumber : '(por asignar)'}`;
   }
 
   ngOnInit(): void {
@@ -960,13 +1117,23 @@ export class ReservasWizardComponent implements OnInit {
       documentos: [],
       condiciones: {
         politicaNombre: this.condiciones.politica || null,
+        politicaVersion: this.condiciones.politicaVersion || null,
         adelantoRequerido: this.condiciones.adelanto,
-        plazoPago: this.condiciones.plazo || null,
+        plazoPago: this.condiciones.pago || null,
         venceTentativaAt: this.condiciones.venceTentativa ? new Date(this.condiciones.venceTentativa).toISOString() : null,
+        pago: this.condiciones.pago || null,
         cancelacion: this.condiciones.cancelacion || null,
+        reprogramacion: this.condiciones.reprogramacion || null,
         noShow: this.condiciones.noShow || null,
+        aceptacionTexto: this.condiciones.aceptacionTexto || null,
         aceptacion: this.condiciones.aceptacion,
+        aceptacionEstado: this.condiciones.aceptacion,
+        aceptacionAt: this.condiciones.aceptacion === 'REGISTRADA' ? this.condiciones.aceptacionAt ?? new Date().toISOString() : null,
+        toleranciaMin: this.toleranciaEfectiva.min,
+        toleranciaOrigen: this.toleranciaEfectiva.origen,
       },
+      comprobante: { tipo: this.comprobante.tipo, docType: this.comprobante.docType || null, docNumber: this.comprobante.docNumber || null, nombre: this.comprobante.nombre || null, direccion: this.comprobante.direccion || null },
+      toleranciaMin: this.toleranciaEfectiva.min,
       notaInterna: this.notaInterna || null,
       observacionCliente: this.observacionCliente || null,
       createdAt: new Date().toISOString(),
@@ -1027,18 +1194,34 @@ export class ReservasWizardComponent implements OnInit {
       this.pagosExistentes = r.pagos;
       this.pagos = [];
     }
+    // FASE 2 · condiciones CONGELADAS de la reserva (no se re-toman de Políticas al editar).
+    const c = r.condiciones;
     this.condiciones = {
-      politica: r.condiciones.politicaNombre ?? '',
-      adelanto: r.condiciones.adelantoRequerido ?? null,
-      plazo: r.condiciones.plazoPago ?? '',
-      venceTentativa: r.condiciones.venceTentativaAt ? this.toLocal(new Date(r.condiciones.venceTentativaAt)) : '',
-      cancelacion: r.condiciones.cancelacion ?? '',
-      noShow: r.condiciones.noShow ?? '',
-      aceptacion: r.condiciones.aceptacion ?? 'PENDIENTE',
+      politica: c.politica?.nombre ?? c.politicaNombre ?? '',
+      politicaVersion: c.politica?.version ?? c.politicaVersion ?? '',
+      politicaTextoCliente: c.politica?.textoCliente ?? '',
+      adelanto: c.adelantoRequerido ?? null,
+      venceTentativa: c.venceTentativaAt ? this.toLocal(new Date(c.venceTentativaAt)) : '',
+      pago: c.pago ?? c.plazoPago ?? '',
+      cancelacion: c.cancelacion ?? '',
+      reprogramacion: c.reprogramacion ?? '',
+      noShow: c.noShow ?? '',
+      aceptacionTexto: c.aceptacionTexto ?? '',
+      aceptacion: c.aceptacionEstado ?? c.aceptacion ?? 'PENDIENTE',
+      aceptacionAt: c.aceptacionAt ?? null,
     };
+    this.baseTextos = { pago: this.condiciones.pago, cancelacion: this.condiciones.cancelacion, reprogramacion: this.condiciones.reprogramacion, noShow: this.condiciones.noShow, aceptacionTexto: this.condiciones.aceptacionTexto };
+    this.acuerdoCondiciones = false;
+    const cp = r.comprobante;
+    this.comprobante = cp
+      ? { tipo: cp.tipo, docType: cp.docType ?? (cp.tipo === 'FACTURA' ? 'RUC' : 'DNI'), docNumber: cp.docNumber ?? '', nombre: cp.nombre ?? '', direccion: cp.direccion ?? '' }
+      : { tipo: 'DESPUES', docType: 'DNI', docNumber: '', nombre: '', direccion: '' };
     this.programados = r.pagosProgramados.map((p) => ({ id: p.id, vence: p.vence ? this.toLocal(new Date(p.vence)) : '', modo: p.modo, valor: p.valor, base: p.base }));
     this.notaInterna = r.notaInterna ?? '';
-    this.toleranciaMin = r.toleranciaMin ?? null;
+    const origen: ToleranciaOrigen = c.toleranciaOrigen ?? (r.toleranciaMin != null ? 'ACUERDO' : 'POLITICA');
+    this.toleranciaAcuerdo = origen === 'ACUERDO';
+    this.toleranciaMin = this.toleranciaAcuerdo ? r.toleranciaMin ?? c.toleranciaMin ?? null : null;
+    this.toleranciaPolitica = c.toleranciaPoliticaMin ?? (origen === 'POLITICA' ? c.toleranciaMin ?? null : null) ?? this.cfg()?.tolerancia.porDefectoMin ?? null;
     this.observacionCliente = r.observacionCliente ?? '';
   }
 
@@ -1062,6 +1245,23 @@ export class ReservasWizardComponent implements OnInit {
     if (this.contacto.telefono.trim() ? !this.whatsappValido : this.whatsappObligatorio) {
       this.messages.add({ severity: 'warn', summary: 'WhatsApp del responsable', detail: this.contacto.telefono.trim() ? 'El número de WhatsApp no es válido (ej. 987 654 321 o +51 987 654 321).' : 'El número de WhatsApp es obligatorio para una tentativa, un abono insuficiente o un pago parcial.' });
       this.step.set(2);
+      return;
+    }
+    const compErr = this.comprobanteError();
+    if (compErr) {
+      this.messages.add({ severity: 'warn', summary: 'Datos para comprobante', detail: compErr });
+      this.step.set(3);
+      return;
+    }
+    const textos = [this.condiciones.pago, this.condiciones.cancelacion, this.condiciones.reprogramacion, this.condiciones.noShow, this.condiciones.aceptacionTexto];
+    if (textos.some((t) => t.length > TERMS_MAX)) {
+      this.messages.add({ severity: 'warn', summary: 'Condiciones', detail: `Cada texto de condiciones admite hasta ${TERMS_MAX} caracteres.` });
+      this.step.set(3);
+      return;
+    }
+    if (this.toleranciaEfectiva.origen === 'ACUERDO' && (Number(this.toleranciaMin) < 0 || Number(this.toleranciaMin) > 720 || !Number.isInteger(Number(this.toleranciaMin)))) {
+      this.messages.add({ severity: 'warn', summary: 'Tolerancia', detail: 'La tolerancia acordada debe ser un número entero de 0 a 720 minutos.' });
+      this.step.set(3);
       return;
     }
     // En Modo demostración (o editando una reserva demo) se guarda aislado, sin tocar backend.
@@ -1120,18 +1320,29 @@ export class ReservasWizardComponent implements OnInit {
       // En edición los pagos no se reenvían: el servidor los conserva intactos.
       pagos: this.mode === 'edit' ? [] : this.pagos.map((p) => ({ importe: p.importe, medio: p.medio, destino: p.destino, operacion: p.operacion, observacion: p.observacion, fecha: new Date(p.fecha).toISOString(), porVerificar: p.porVerificar })),
       pagosProgramados: this.programados.map((p) => ({ vence: p.vence ? new Date(p.vence).toISOString() : null, modo: p.modo, valor: p.valor, base: p.base })),
+      // FASE 2 · textos de condiciones: los de Políticas (o los congelados al editar) salvo acuerdo
+      // particular. Vacío = el servidor usa los de Políticas al crear / conserva los congelados al editar.
       condiciones: {
         politicaNombre: this.condiciones.politica || null,
+        politicaVersion: this.condiciones.politicaVersion || null,
         adelantoRequerido: this.condiciones.adelanto,
-        plazoPago: this.condiciones.plazo || null,
         venceTentativaAt: this.condiciones.venceTentativa ? new Date(this.condiciones.venceTentativa).toISOString() : null,
-        cancelacion: this.condiciones.cancelacion || null,
-        noShow: this.condiciones.noShow || null,
+        pago: this.condiciones.pago.trim() || null,
+        cancelacion: this.condiciones.cancelacion.trim() || null,
+        reprogramacion: this.condiciones.reprogramacion.trim() || null,
+        noShow: this.condiciones.noShow.trim() || null,
+        aceptacionTexto: this.condiciones.aceptacionTexto.trim() || null,
         aceptacion: this.condiciones.aceptacion,
       },
+      // Solo datos informativos: no dispara la emisión electrónica.
+      comprobante:
+        this.comprobante.tipo === 'DESPUES'
+          ? { tipo: 'DESPUES' }
+          : { tipo: this.comprobante.tipo, docType: this.comprobante.docType || null, docNumber: this.comprobante.docNumber.trim() || null, nombre: this.comprobante.nombre.trim() || null, direccion: this.comprobante.tipo === 'FACTURA' ? this.comprobante.direccion.trim() || null : null },
       notaInterna: this.notaInterna || null,
       observacionCliente: this.observacionCliente || null,
-      toleranciaMin: this.toleranciaMin != null && String(this.toleranciaMin) !== '' ? Number(this.toleranciaMin) : null,
+      // null = tolerancia heredada de Políticas (el servidor la congela igual en la reserva).
+      toleranciaMin: this.toleranciaEfectiva.origen === 'ACUERDO' ? this.toleranciaEfectiva.min : null,
     };
   }
 

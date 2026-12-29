@@ -16,6 +16,9 @@ import {
   type WhatsAppInstance,
 } from '../services/whatsapp-api.service';
 
+/** FASE 2 · eventos de reservas (RESERVATION_*), agrupados en la sección «Reservas». */
+const isReservationEvent = (key: string): boolean => key.startsWith('RESERVATION_');
+
 /** Configuración de Mensajes: mensajes AUTOMÁTICOS al huésped por evento. */
 @Component({
   selector: 'app-message-config',
@@ -80,6 +83,16 @@ import {
           }
         </div>
 
+        @if (reservationEvents().length) {
+          <h2 class="sec resv"><i class="pi pi-calendar"></i> Reservas</h2>
+          <p class="muted sub">Mensajes al contacto responsable de la reserva (tentativa, abono, confirmación, pago, reprogramación, cancelación y No show). Nunca equivalen a un check-in.</p>
+          <div class="events">
+            @for (d of reservationEvents(); track d.key) {
+              <app-wa-event-editor [def]="d" [model]="c.guest[d.key]" audience="GUEST" [canEdit]="canEdit" (edited)="markDirty()" />
+            }
+          </div>
+        }
+
         @if (loyaltyEvents().length) {
           <section class="loy">
             <button type="button" class="loy-head" (click)="loyaltyOpen.set(!loyaltyOpen())" [attr.aria-expanded]="loyaltyOpen()">
@@ -116,6 +129,8 @@ import {
       .card { border: 1px solid var(--p-content-border-color, #2b3a4f); border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 1.25rem; }
       h2 { margin: 0 0 0.75rem; font-size: 1.05rem; }
       h2.sec { margin-top: 0.5rem; }
+      h2.sec.resv { margin-top: 1.5rem; display: flex; align-items: center; gap: 0.4rem; }
+      h2.sec.resv .pi { color: #60a5fa; }
       .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem 1.5rem; align-items: start; }
       .sw { display: flex; gap: 0.7rem; align-items: flex-start; }
       .sw div { display: flex; flex-direction: column; gap: 0.2rem; }
@@ -152,7 +167,9 @@ export class MessageConfigComponent implements OnInit {
   readonly catalog = signal<EventCatalogItem[]>([]);
   readonly welcomeOptions = signal<{ key: string; label: string }[]>([]);
   readonly instances = signal<WhatsAppInstance[]>([]);
-  readonly events = computed(() => this.catalog().filter((e) => e.audience === 'GUEST' && e.category !== 'LOYALTY'));
+  readonly events = computed(() => this.catalog().filter((e) => e.audience === 'GUEST' && e.category !== 'LOYALTY' && !isReservationEvent(e.key)));
+  /** FASE 2 · los 7 mensajes de reservas (al contacto responsable) se agrupan en su propia sección. */
+  readonly reservationEvents = computed(() => this.catalog().filter((e) => e.audience === 'GUEST' && e.category !== 'LOYALTY' && isReservationEvent(e.key)));
   readonly loyaltyEvents = computed(() => this.catalog().filter((e) => e.audience === 'GUEST' && e.category === 'LOYALTY'));
   readonly loyaltyOpen = signal(false);
   loyaltyActive(): number {

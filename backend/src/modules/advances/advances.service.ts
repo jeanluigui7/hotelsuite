@@ -3,14 +3,14 @@ import type { RequestScope } from '../../shared/context';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors';
 import { requireActiveBranch } from '../../shared/scope';
 import { recordActivity } from '../activity-log/activity.emitter';
-import { cashRepository } from '../cash/cash.repository';
 import { reservationsRepository } from '../reservations/reservations.repository';
 import { reservationsService } from '../reservations/reservations.service';
 import { advancesRepository } from './advances.repository';
 import type { ApplyAdvanceDto, CreateAdvanceDto } from './advances.schema';
 import { paymentReconciliationRepository } from '../reservations/payment-reconciliation.repository';
 import { reservationsConfigService } from '../reservations-config/reservations-config.service';
-import { registrationCashSession, resolvePorVerificar } from '../reservations/payment-verification';
+import { resolveCashCustody, resolvePorVerificar } from '../reservations/payment-verification';
+import { reservationCashRepository, type NewCashMovement } from '../reservations/reservation-cash.repository';
 import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
 
 function serialize(a: Advance) {
@@ -32,6 +32,8 @@ function serialize(a: Advance) {
     medioLabel: PAYMENT_METHOD_LABELS[a.method ?? 'CASH'] ?? a.method,
     conciliado: a.conciliated,
     pendienteConciliar: a.verification === 'VERIFICADO' && !a.conciliated,
+    // FASE 2 · efectivo registrado por otro usuario, a la espera de que el dueño de la caja lo confirme.
+    porConfirmarCaja: a.verification === 'VERIFICADO' && !a.cashMovementId && a.cashConfirmState === 'PENDIENTE',
     motivoAnulacion: a.voidReason ?? null,
     // R2-B · saldo a favor de una reserva reprogramada (no es un ingreso nuevo de caja).
     origenReservaId: a.sourceReservationId ?? null,
@@ -55,27 +57,19 @@ export const advancesService = {
     const cfg = await reservationsConfigService.getForBranch(branchId);
     const method = dto.medio ?? 'CASH';
     const porVerificar = resolvePorVerificar(scope, cfg, method, dto.porVerificar);
-    // R1-B4 · por verificar: no entra a caja. El efectivo solo entra a la caja de quien la abrió.
-    const open = porVerificar ? null : await registrationCashSession(scope, branchId, method);
-    let cashMovementId: string | null = null;
-    let cashSessionId: string | null = null;
-    if (open) {
-      const mov = await cashRepository.addMovement({
-        cashSessionId: open.id,
-        branchId,
-        type: 'IN',
-        amount: dto.importe,
-        concept: `Anticipo ${code} · ${dto.cliente}`,
-        method,
-        reference: dto.operacion ?? null,
-        note: dto.observacion ?? null,
-        category: 'ANTICIPO',
-        createdByUserId: scope.userId,
-      });
-      cashMovementId = mov.id;
-      cashSessionId = open.id;
-    }
-    const a = await advancesRepository.create({
+    // R1-B4 · por verificar: no entra a caja. FASE 2 · custodia (decisión 1): REGISTRO → movimiento IN en
+    // la misma transacción; PENDIENTE → efectivo por confirmar por el dueño de la caja; SIN_CAJA → bandeja.
+    const custody = porVerificar ? null : await resolveCashCustody(scope, branchId, method);
+    const into = custody?.mode === 'REGISTRO' ? custody.session : null;
+    const pending = custody?.mode === 'PENDIENTE' ? custody.session : null;
+    const now = new Date();
+    const mv: NewCashMovement | null = into
+      ? {
+          cashSessionId: into.id, branchId, amount: dto.importe, concept: `Anticipo ${code} · ${dto.cliente}`,
+          method, reference: dto.operacion ?? null, note: dto.observacion ?? null, category: 'ANTICIPO', createdByUserId: scope.userId,
+        }
+      : null;
+    const a = await reservationCashRepository.createAdvance({
       branchId,
       code,
       clientName: dto.cliente,
@@ -88,19 +82,24 @@ export const advancesService = {
       reference: dto.operacion ?? null,
       note: dto.observacion ?? null,
       createdByUserId: scope.userId,
-      createdAt: dto.fecha ?? new Date(),
-      cashMovementId,
-      cashSessionId,
-      conciliated: !!open,
+      createdAt: dto.fecha ?? now,
+      cashSessionId: into?.id ?? null,
+      conciliated: !!into,
       verification: porVerificar ? 'POR_VERIFICAR' : 'VERIFICADO',
-      verifiedAt: porVerificar ? null : new Date(),
+      verifiedAt: porVerificar ? null : now,
       verifiedByUserId: porVerificar ? null : scope.userId,
-      conciliatedAt: open ? new Date() : null,
-      conciliatedByUserId: open ? scope.userId : null,
-    });
+      conciliatedAt: into ? now : null,
+      conciliatedByUserId: into ? scope.userId : null,
+      receivedByUserId: custody?.receivedByUserId ?? null,
+      cashLinkMode: into ? 'REGISTRO' : null,
+      pendingCashSessionId: pending?.id ?? null,
+      cashConfirmState: pending ? 'PENDIENTE' : null,
+    }, mv);
+    const open = into;
+    const cashSessionId = into?.id ?? null;
     void recordActivity(scope, {
       activity: 'RESERVATION_CREATE', area: 'RESERVAS', entityId: a.id, reference: `Anticipo ${code}`,
-      detail: `Anticipo de ${dto.cliente} · S/ ${dto.importe.toFixed(2)}${porVerificar ? ' · POR VERIFICAR (no se puede aplicar hasta verificarlo)' : open ? '' : ' · verificado, pendiente de conciliar con Caja'}`,
+      detail: `Anticipo de ${dto.cliente} · S/ ${dto.importe.toFixed(2)}${porVerificar ? ' · POR VERIFICAR (no se puede aplicar hasta verificarlo)' : open ? '' : pending ? ' · efectivo por confirmar por el responsable de la caja abierta' : ' · verificado sin caja, pendiente de regularizar'}`,
       meta: { advanceId: a.id, amount: dto.importe, porVerificar, conciliated: !!open, cashSessionId },
     });
     return serialize(a);

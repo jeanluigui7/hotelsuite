@@ -26,6 +26,8 @@ import type {
   RoomStatus,
   Stay,
 } from './operations.models';
+import type { ReservaHistorialItem } from '../reservas/reservas.model';
+import type { CajaContexto, RegularizacionOpciones } from '../reservas/reservas.model';
 import type { Anticipo, AvailabilityResult, Proforma, Reserva as ReservaLike, ReservaApiInput, ReservaDocSnapshot, ReservasConfigData, ReservationNotifyResult, ConciliacionBandeja, GestionInput, GestionPropuesta, GestionResultado, GestionTipo, MedioDevolucion, ResumenDineroReservas, ReprogramacionPropuesta, ReprogramacionResultado, ReprogramacionSinFechaPropuesta } from '../reservas/reservas.model';
 
 @Injectable({ providedIn: 'root' })
@@ -48,6 +50,10 @@ export class OperationsApiService {
   // ── Reservas (ETAPA 2: modelo rico) ──
   reservationGet(id: string): Observable<ApiResponse<ReservaLike>> {
     return this.http.get<ApiResponse<ReservaLike>>(`${this.api}/reservations/${id}`);
+  }
+  /** FASE 2 · historial real de la reserva (bitácora + documentos + WhatsApp + avisos), del más reciente al más antiguo. */
+  reservationHistory(id: string): Observable<ApiResponse<ReservaHistorialItem[]>> {
+    return this.http.get<ApiResponse<ReservaHistorialItem[]>>(`${this.api}/reservations/${id}/history`);
   }
   reservationCreate(dto: ReservaApiInput): Observable<ApiResponse<ReservaLike>> {
     return this.http.post<ApiResponse<ReservaLike>>(`${this.api}/reservations`, dto);
@@ -135,6 +141,32 @@ export class OperationsApiService {
   }
   reconciliationVoid(source: 'RESERVA' | 'ANTICIPO', id: string, motivo: string): Observable<ApiResponse<{ ok: boolean }>> {
     return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/${source}/${id}/void`, { motivo });
+  }
+  // ── FASE 2 · Bloque A · custodia del efectivo y regularización ──
+  /** Caja abierta de la sucursal (de quién es y si es la mía) para el aviso al registrar un cobro. */
+  reservationCashContext(): Observable<ApiResponse<CajaContexto>> {
+    return this.http.get<ApiResponse<CajaContexto>>(`${this.api}/reservations/cash-context`);
+  }
+  reconciliationOptions(source: 'RESERVA' | 'ANTICIPO', id: string): Observable<ApiResponse<RegularizacionOpciones>> {
+    return this.http.get<ApiResponse<RegularizacionOpciones>>(`${this.api}/payment-reconciliation/${source}/${id}/regularize-options`);
+  }
+  reconciliationLink(source: 'RESERVA' | 'ANTICIPO', id: string, movementId: string, motivo: string): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/${source}/${id}/link`, { movementId, motivo });
+  }
+  reconciliationRegularizeClosed(source: 'RESERVA' | 'ANTICIPO', id: string, cashSessionId: string, motivo: string): Observable<ApiResponse<{ ok: boolean; cajaNumero: number | null }>> {
+    return this.http.post<ApiResponse<{ ok: boolean; cajaNumero: number | null }>>(`${this.api}/payment-reconciliation/${source}/${id}/regularize-closed`, { cashSessionId, motivo });
+  }
+  /** Concilia en la caja abierta; si el efectivo es de otra caja, queda por confirmar por su dueño (porConfirmar). */
+  reconciliationConciliateOpen(source: 'RESERVA' | 'ANTICIPO', id: string, confirmoEfectivo: boolean): Observable<ApiResponse<{ ok: boolean; porConfirmar?: boolean; cajaNumero?: number | null; responsable?: string | null }>> {
+    return this.http.post<ApiResponse<{ ok: boolean; porConfirmar?: boolean; cajaNumero?: number | null; responsable?: string | null }>>(`${this.api}/payment-reconciliation/${source}/${id}/conciliate`, { confirmoEfectivo });
+  }
+  /** Anula un registro incorrecto de dinero recibido (no es devolución). Requiere aprobación + motivo. */
+  reservationPaymentVoidRegistered(source: 'RESERVA' | 'ANTICIPO', id: string, motivo: string): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/${source}/${id}/void-registered`, { motivo });
+  }
+  /** Corrige importe / método / operación de un pago verificado y su movimiento de caja. */
+  reservationPaymentCorrect(source: 'RESERVA' | 'ANTICIPO', id: string, body: { importe: number; medio: string; operacion?: string | null; motivo: string }): Observable<ApiResponse<{ ok: boolean }>> {
+    return this.http.post<ApiResponse<{ ok: boolean }>>(`${this.api}/payment-reconciliation/${source}/${id}/correct`, body);
   }
   advanceList(): Observable<ApiResponse<Anticipo[]>> {
     return this.http.get<ApiResponse<Anticipo[]>>(`${this.api}/advances`);

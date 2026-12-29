@@ -8,6 +8,7 @@ import { reservationNotifyService } from './reservation-notify.service';
 import { paymentReconciliationService } from './payment-reconciliation.service';
 import { reservationSettlementService } from './reservation-settlement.service';
 import { reservationRescheduleService } from './reservation-reschedule.service';
+import { reservationHistoryService } from './reservation-history.service';
 import { rescheduleDatedSchema, rescheduleOpenSchema, reschedulePreviewSchema } from './reservations.schema';
 import { executeRefundSchema, moneySummaryQuerySchema, settleReservationSchema, settlementPreviewSchema } from './reservations.schema';
 import { addPaymentSchema, assignRoomSchema, availabilityQuerySchema, cancelReservationSchema, changeStatusSchema, conciliatePaymentSchema, voidPaymentSchema, createReservationSchema, notifyReservationSchema, shareReservationSchema, updateReservationSchema } from './reservations.schema';
@@ -28,6 +29,11 @@ export const reservationsController = {
   async getById(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();
     res.status(200).json(ok(await reservationsService.getById(req.scope, req.params.id)));
+  },
+  /** FASE 2 · historial real de la reserva (bitácora + documentos + WhatsApp + avisos). */
+  async history(req: Request, res: Response): Promise<void> {
+    if (!req.scope) throw new UnauthorizedError();
+    res.status(200).json(ok(await reservationHistoryService.history(req.scope, req.params.id)));
   },
   async getDocument(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();

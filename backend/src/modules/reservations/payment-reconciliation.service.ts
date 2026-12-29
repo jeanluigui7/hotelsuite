@@ -5,7 +5,9 @@ import { requireActiveBranch } from '../../shared/scope';
 import { PAYMENT_METHOD_LABELS } from '../../shared/payments';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { cashRepository } from '../cash/cash.repository';
-import { paymentReconciliationRepository as repo, type ConciliateMovement, type PaymentSource } from './payment-reconciliation.repository';
+import { paymentReconciliationRepository as repo, type PaymentSource } from './payment-reconciliation.repository';
+import { reservationCashService } from './reservation-cash.service';
+import { reservationCashRepository } from './reservation-cash.repository';
 import { reservationsService } from './reservations.service';
 import { reservationSettlementRepository } from './reservation-settlement.repository';
 import type { ConciliatePaymentDto, VoidPaymentDto } from './reservations.schema';
@@ -40,6 +42,12 @@ type TrayItem = {
   verificadoPor: string | null;
   registradoPor: string | null;
   antiguedadHoras: number;
+  /** FASE 2 · POR_VERIFICAR | POR_CONFIRMAR_CAJA (efectivo esperando al dueño de la caja abierta) | VERIFICADO_SIN_CAJA. */
+  estadoCaja: 'POR_VERIFICAR' | 'POR_CONFIRMAR_CAJA' | 'VERIFICADO_SIN_CAJA';
+  porConfirmar: { cajaNumero: number | null; responsable: string | null } | null;
+  /** Motivo del rechazo del responsable de caja (si rechazó la recepción). */
+  rechazo: string | null;
+  recibidoPor: string | null;
 };
 
 function parseSource(raw: string): PaymentSource {
@@ -80,13 +88,25 @@ export const paymentReconciliationService = {
     for (const x of [...rps, ...ads]) {
       if (x.verifiedByUserId) userIds.add(x.verifiedByUserId);
       if (x.createdByUserId) userIds.add(x.createdByUserId);
+      if (x.receivedByUserId) userIds.add(x.receivedByUserId);
     }
     if (open?.openedByUserId) userIds.add(open.openedByUserId);
+    const pendSessions = await reservationCashRepository.sessionsInfo([...rps, ...ads].map((x) => x.pendingCashSessionId ?? '').filter(Boolean));
+    for (const ses of pendSessions.values()) userIds.add(ses.openedByUserId);
     const names = await cashRepository.userNames([...userIds]);
     const now = Date.now();
-    const item = (x: { verifiedByUserId: string | null; createdByUserId: string | null; verifiedAt: Date | null; verification: string; method: string | null; reference: string | null; destination: string | null; note: string | null }, base: Omit<TrayItem, 'medio' | 'medioLabel' | 'efectivo' | 'operacion' | 'destino' | 'observacion' | 'estado' | 'verificadoAt' | 'verificadoPor' | 'registradoPor' | 'antiguedadHoras'>): TrayItem => {
+    type Row = { verifiedByUserId: string | null; createdByUserId: string | null; verifiedAt: Date | null; verification: string; method: string | null; reference: string | null; destination: string | null; note: string | null; cashConfirmState: string | null; pendingCashSessionId: string | null; receivedByUserId: string | null; regularizationReason: string | null };
+    const item = (x: Row, base: Omit<TrayItem, 'medio' | 'medioLabel' | 'efectivo' | 'operacion' | 'destino' | 'observacion' | 'estado' | 'verificadoAt' | 'verificadoPor' | 'registradoPor' | 'antiguedadHoras' | 'estadoCaja' | 'porConfirmar' | 'rechazo' | 'recibidoPor'>): TrayItem => {
       const medio = x.method ?? 'CASH';
+      // FASE 2 · efectivo esperando la confirmación del dueño de una caja que sigue ABIERTA; si esa caja
+      // ya cerró (o el dueño rechazó la recepción) vuelve a ser «verificado sin caja».
+      const pendSes = x.cashConfirmState === 'PENDIENTE' && x.pendingCashSessionId ? pendSessions.get(x.pendingCashSessionId) : undefined;
+      const porConfirmar = pendSes && pendSes.status === 'OPEN' ? { cajaNumero: pendSes.number, responsable: names.get(pendSes.openedByUserId) ?? null } : null;
       return {
+        estadoCaja: x.verification === 'POR_VERIFICAR' ? 'POR_VERIFICAR' : porConfirmar ? 'POR_CONFIRMAR_CAJA' : 'VERIFICADO_SIN_CAJA',
+        porConfirmar,
+        rechazo: x.cashConfirmState === 'RECHAZADO' ? x.regularizationReason : null,
+        recibidoPor: x.receivedByUserId ? names.get(x.receivedByUserId) ?? null : null,
         ...base,
         medio, medioLabel: PAYMENT_METHOD_LABELS[medio] ?? medio, efectivo: medio === 'CASH',
         operacion: x.reference, destino: x.destination, observacion: x.note,
@@ -129,12 +149,14 @@ export const paymentReconciliationService = {
       };
     });
     const porVerificar = items.filter((x) => x.estado === 'POR_VERIFICAR');
-    const sinCaja = items.filter((x) => x.estado === 'VERIFICADO');
+    const sinCaja = items.filter((x) => x.estadoCaja === 'VERIFICADO_SIN_CAJA');
+    const porConfirmarCaja = items.filter((x) => x.estadoCaja === 'POR_CONFIRMAR_CAJA');
     return {
       items,
       resumen: {
         porVerificar: { n: porVerificar.length, total: sum(porVerificar) },
         sinCaja: { n: sinCaja.length, total: sum(sinCaja), efectivo: sum(sinCaja.filter((x) => x.efectivo)), virtual: sum(sinCaja.filter((x) => !x.efectivo)) },
+        porConfirmarCaja: { n: porConfirmarCaja.length, total: sum(porConfirmarCaja) },
         pendientes: items.length + devoluciones.length,
         devolucionesPendientes: { n: devoluciones.length, total: r2(devoluciones.reduce((s, x) => s + x.importe, 0)) },
       },
@@ -171,51 +193,11 @@ export const paymentReconciliationService = {
   },
 
   /**
-   * VERIFICADO sin caja → movimiento IN en la caja abierta (manual, nunca automático). El efectivo
-   * solo se concilia en la caja de quien la tiene abierta y con su confirmación de que recibe el dinero
-   * físico; los virtuales no afectan el efectivo esperado y nacen ya verificados para el cuadre virtual.
+   * VERIFICADO sin caja → movimiento IN en la caja abierta (manual, nunca automático). FASE 2: el efectivo
+   * registrado por quien no es el dueño de la caja pasa a confirmación del dueño (no entra directo a su caja).
    */
   async conciliate(scope: RequestScope, rawSource: string, id: string, dto: ConciliatePaymentDto) {
-    const branchId = requireActiveBranch(scope);
-    const source = parseSource(rawSource);
-    const p = await loadPayment(branchId, source, id);
-    if (p.verification === 'POR_VERIFICAR') throw new ConflictError('Primero verifica el pago: un pago por verificar no entra a caja.');
-    if (p.verification === 'ANULADO') throw new ConflictError('El pago está anulado.');
-    if (p.kind !== 'RECIBIDO') throw new ConflictError('Un anticipo aplicado no se concilia: el dinero ya ingresó con el anticipo.');
-    if (p.conciliated) throw new ConflictError(ALREADY);
-    const open = await cashRepository.findOpen(branchId);
-    if (!open) throw new ConflictError('No hay caja abierta. Abre un turno de caja para conciliar.');
-    const cash = p.method === 'CASH';
-    if (cash) {
-      if (open.openedByUserId !== scope.userId) {
-        const who = (await cashRepository.userNames([open.openedByUserId])).get(open.openedByUserId) ?? 'otro usuario';
-        throw new ConflictError(`El efectivo solo se concilia en la caja de quien recibe el dinero físico. La caja abierta es de ${who}: debe conciliarlo esa persona al recibir el dinero.`);
-      }
-      if (!dto.confirmoEfectivo) throw new ValidationError('Confirma que recibes el efectivo físico en tu caja.');
-    }
-    const now = new Date();
-    const mv: ConciliateMovement = {
-      cashSessionId: open.id,
-      branchId,
-      amount: p.amount,
-      concept: `${p.label} · ${p.client} · conciliación del pago del ${limaDate(p.paidAt)}`,
-      method: p.method,
-      reference: p.reference ?? null,
-      note: p.note ?? null,
-      category: source === 'RESERVA' ? 'RESERVA' : 'ANTICIPO',
-      createdByUserId: scope.userId,
-      verifyState: cash ? null : 'VERIFICADO',
-      verifiedByUserId: cash ? null : p.verifiedByUserId ?? scope.userId,
-      verifiedAt: cash ? null : p.verifiedAt ?? now,
-    };
-    const movId = source === 'RESERVA' ? await repo.conciliateReservationPayment(id, scope.userId, mv) : await repo.conciliateAdvance(id, scope.userId, mv);
-    if (!movId) throw new ConflictError(ALREADY);
-    void recordActivity(scope, {
-      activity: 'RESERVATION_UPDATE', area: 'RESERVAS', entityId: p.parentId, reference: p.label,
-      detail: `Pago conciliado con Caja ${open.number ?? ''}: S/ ${p.amount.toFixed(2)} (${PAYMENT_METHOD_LABELS[p.method] ?? p.method}) del ${limaDate(p.paidAt)}${cash ? ' · efectivo recibido en la caja' : ''}`,
-      meta: { source, paymentId: id, amount: p.amount, method: p.method, cashSessionId: open.id, cashMovementId: movId, paidAt: p.paidAt.toISOString() },
-    });
-    return { ok: true, cashMovementId: movId };
+    return reservationCashService.conciliateOpen(scope, rawSource, id, dto);
   },
 
   /**
