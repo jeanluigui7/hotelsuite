@@ -106,6 +106,12 @@ export const routes: Routes = [
         loadChildren: () => import('./features/fidelizacion/fidelizacion.routes'),
       },
       {
+        path: 'web',
+        canActivate: [permissionGuard],
+        data: { permission: { module: 'settings', action: 'view' } },
+        loadChildren: () => import('./features/web/web.routes'),
+      },
+      {
         path: 'settings',
         canActivate: [permissionGuard],
         data: { permission: { module: 'settings', action: 'view' } },

@@ -273,6 +273,23 @@ export const ADMIN_MENU: MenuItem[] = [
     ],
   },
   {
+    // WEB Y RESERVAS ONLINE (FASE 01): administración de la web pública. Mismo permiso que antes
+    // tenía la Landing Page en Configuraciones ('settings').
+    label: 'Web y Reservas Online',
+    icon: 'pi pi-globe',
+    route: '/web',
+    module: 'settings',
+    children: [
+      { label: 'Resumen', route: '/web/resumen' },
+      { label: 'Diseño y contenido', route: '/web/diseno' },
+      { label: 'Catálogo web', route: '/web/catalogo' },
+      { label: 'Configuración de reservas online', route: '/web/reservas-online' },
+      { label: 'Promociones y servicios', route: '/web/promociones-servicios' },
+      { label: 'Estadísticas', route: '/web/estadisticas' },
+      { label: 'Configuración', route: '/web/configuracion' },
+    ],
+  },
+  {
     label: 'Configuraciones',
     icon: 'pi pi-cog',
     route: '/settings',
@@ -300,8 +317,6 @@ export const ADMIN_MENU: MenuItem[] = [
       { label: 'Ítems de Mantenimiento', route: '/settings/items-mantenimiento' },
       { label: 'Máquinas de Lavandería', route: '/settings/lavanderia' },
       { label: 'Recordatorios', route: '/settings/recordatorios' },
-      { label: 'Landing Page', route: '/settings/landing' },
-      { label: 'Landing Habitaciones', route: '/settings/landing-habitaciones' },
     ],
   },
 ];

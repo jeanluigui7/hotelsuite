@@ -81,6 +81,7 @@ import { wifiConfigRouter } from './modules/wifi-config/wifi-config.routes';
 import { remindersRouter } from './modules/reminders/reminders.routes';
 import { publicRouter } from './modules/public/public.routes';
 import { landingRouter } from './modules/landing/landing.routes';
+import { webRouter } from './modules/web/web.routes';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes';
 import { inventoryConfigRouter } from './modules/inventory-config/inventory-config.routes';
 import { wifiRouter } from './modules/wifi/wifi.routes';
@@ -224,6 +225,7 @@ export function createApp(): Application {
   app.use('/api', customRateBlockRouter);
   app.use('/api', receptionPermsRouter);
   app.use('/api', landingRouter);
+  app.use('/api', webRouter);
 
   // Fallbacks
   app.use(notFoundHandler);

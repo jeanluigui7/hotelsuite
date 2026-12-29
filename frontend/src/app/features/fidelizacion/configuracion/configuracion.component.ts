@@ -106,7 +106,7 @@ const HISTORY_LABEL: Record<string, string> = {
               <ul class="integ">
                 <li><i class="pi pi-whatsapp"></i><div><a routerLink="/whatsapp/mensajes" class="lnk">WhatsApp › Configuración de Mensajes</a><small>Categoría «Fidelización» con 8 eventos y variables de puntos, saldo, nivel, equivalencia y vencimiento. Sin envíos ni pruebas.</small></div></li>
                 <li><i class="pi pi-receipt"></i><div><a routerLink="/settings/tickets" class="lnk">Configuración › Tickets › Comandas</a><small>Bloque opcional «Fidelización» por plantilla (nivel, saldos, puntos y equivalencia). Solo vista previa; no cambia la impresión.</small></div></li>
-                <li><i class="pi pi-globe"></i><div><a routerLink="/settings/landing" class="lnk">Configuración › Landing Page</a><small>Secciones del Club RIZZOS (programa, niveles, promociones, recompensas y consulta de puntos). Sin publicar.</small></div></li>
+                <li><i class="pi pi-globe"></i><div><a routerLink="/web/diseno" class="lnk">Web y Reservas Online › Diseño y contenido</a><small>Secciones del Club RIZZOS (programa, niveles, promociones, recompensas y consulta de puntos). Sin publicar.</small></div></li>
               </ul>
             </div>
           }

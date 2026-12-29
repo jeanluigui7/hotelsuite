@@ -91,14 +91,9 @@ const routes: Routes = [
     path: 'recordatorios',
     loadComponent: () => import('./recordatorios/reminders.component').then((m) => m.RemindersComponent),
   },
-  {
-    path: 'landing',
-    loadComponent: () => import('./landing/landing-config.component').then((m) => m.LandingConfigComponent),
-  },
-  {
-    path: 'landing-habitaciones',
-    loadComponent: () => import('./landing/landing-config.component').then((m) => m.LandingConfigComponent),
-  },
+  // Movidas a WEB Y RESERVAS ONLINE (FASE 01): se conservan como redirección para enlaces guardados.
+  { path: 'landing', redirectTo: '/web/diseno', pathMatch: 'full' },
+  { path: 'landing-habitaciones', redirectTo: '/web/diseno', pathMatch: 'full' },
   {
     path: 'roles',
     loadComponent: () => import('./roles/roles.component').then((m) => m.RolesComponent),
