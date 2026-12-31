@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import type { ApiResponse } from '../../core/models/api-response.model';
+import type { PublicAsset, PublicPromotion, SiteConfig } from '../web/site-model';
 
 export interface PublicBranch {
   id: string;
@@ -14,6 +15,22 @@ export interface PublicBranch {
   logoUrl?: string | null;
   currency: string;
   welcome?: string | null;
+  landline?: string | null;
+  mobile?: string | null;
+  whatsapp?: string | null;
+  mapsUrl?: string | null;
+  website?: string | null;
+  facebook?: string | null;
+  instagram?: string | null;
+  tiktok?: string | null;
+}
+
+/** Published web configuration (WEB · FASE 02). site = null → never published (page keeps its previous look). */
+export interface PublicWeb {
+  site: SiteConfig | null;
+  version: number;
+  assets: Record<string, PublicAsset>;
+  promotions: PublicPromotion[];
 }
 
 export interface PublicRoomType {
@@ -56,6 +73,7 @@ export interface PublicLanding {
   roomTypes: { id: string; name: string }[];
   rooms: PublicRoom[];
   counts: { total: number; available: number };
+  web?: PublicWeb;
 }
 
 @Injectable({ providedIn: 'root' })

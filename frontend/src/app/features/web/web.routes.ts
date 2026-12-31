@@ -15,6 +15,8 @@ export default [
   {
     path: 'diseno',
     loadComponent: () => import('./diseno/web-diseno.component').then((m) => m.WebDisenoComponent),
+    // Warn before leaving the editor with unsaved draft edits.
+    canDeactivate: [(c: { canLeave?: () => boolean }) => c.canLeave?.() ?? true],
   },
   {
     path: 'catalogo',

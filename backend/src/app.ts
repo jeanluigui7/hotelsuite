@@ -82,6 +82,7 @@ import { remindersRouter } from './modules/reminders/reminders.routes';
 import { publicRouter } from './modules/public/public.routes';
 import { landingRouter } from './modules/landing/landing.routes';
 import { webRouter } from './modules/web/web.routes';
+import { MEDIA_ROOT } from './modules/web/media.storage';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes';
 import { inventoryConfigRouter } from './modules/inventory-config/inventory-config.routes';
 import { wifiRouter } from './modules/wifi/wifi.routes';
@@ -127,6 +128,19 @@ export function createApp(): Application {
   app.use('/api', waWebhookRouter);
   // Puente de impresión (agente local): token propio, sin JWT; long-poll desde la IP del hotel → sin límite global.
   app.use('/api', printAgentRouter);
+  // Biblioteca multimedia de la web (FASE 02): archivos públicos, inmutables (el nombre lleva la versión).
+  // Fuera del límite global: la página pública carga varias imágenes por visita desde la IP del huésped.
+  app.use(
+    '/api/media',
+    express.static(MEDIA_ROOT, {
+      index: false,
+      dotfiles: 'deny',
+      immutable: true,
+      maxAge: '365d',
+      setHeaders: (res) => res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin'),
+    }),
+    (_req: express.Request, res: express.Response) => { res.status(404).end(); },
+  );
   app.use('/api', globalLimiter);
   app.use('/api/auth/login', authLimiter);
 

@@ -34,6 +34,9 @@ services:
     environment:
       NODE_ENV: production
       TZ: America/Lima
+    # Biblioteca multimedia de la web (fotos/videos): persistente entre despliegues. Incluir en los respaldos.
+    volumes:
+      - web_media_prod:/app/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -67,5 +70,6 @@ services:
 
 volumes:
   mssql_data_prod:
+  web_media_prod:
   caddy_data:
   caddy_config:

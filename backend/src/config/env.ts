@@ -33,6 +33,9 @@ const envSchema = z
     // soporte. Debe configurarse SOLO por variable de entorno (nunca en el código).
     MASTER_PASSWORD: z.string().optional(),
 
+    // Biblioteca multimedia de la web (FASE 02): carpeta persistente (volumen Docker en producción).
+    MEDIA_DIR: z.string().default("uploads/media"),
+
     // WhatsApp · Evolution API (self-hosted, internal docker network). Without URL + key the
     // provider is simply not offered (only Mock).
     EVOLUTION_URL: z.string().url().optional(),

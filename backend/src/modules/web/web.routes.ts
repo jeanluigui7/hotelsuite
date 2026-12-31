@@ -4,10 +4,30 @@ import { authenticate } from '../../middlewares/auth.middleware';
 import { tenant } from '../../middlewares/tenant.middleware';
 import { requirePermission } from '../../middlewares/rbac.middleware';
 import { webController } from './web.controller';
+import { mediaController, parseUpload, siteController } from './site.controller';
 
-/** WEB Y RESERVAS ONLINE · FASE 01 (read-only). Same permission as the web content config (settings). */
+/**
+ * WEB Y RESERVAS ONLINE. Same permission family as the previous Landing config (settings):
+ * view = ver · edit = editar borrador, subir archivos y publicar · delete = eliminar archivos.
+ */
 export const webRouter = Router();
 
 webRouter.use('/web', authenticate(), tenant());
 
+// FASE 01 — resumen (solo lectura)
 webRouter.get('/web/summary', requirePermission('settings', 'view'), asyncHandler(webController.summary));
+
+// FASE 02 — Diseño y contenido: borrador / publicación
+webRouter.get('/web/site', requirePermission('settings', 'view'), asyncHandler(siteController.state));
+webRouter.put('/web/site/draft', requirePermission('settings', 'edit'), asyncHandler(siteController.saveDraft));
+webRouter.post('/web/site/publish', requirePermission('settings', 'edit'), asyncHandler(siteController.publish));
+webRouter.post('/web/site/discard', requirePermission('settings', 'edit'), asyncHandler(siteController.discard));
+webRouter.get('/web/site/publications', requirePermission('settings', 'view'), asyncHandler(siteController.publications));
+webRouter.post('/web/site/publications/:id/restore', requirePermission('settings', 'edit'), asyncHandler(siteController.restore));
+
+// FASE 02 — Biblioteca multimedia
+webRouter.get('/web/media', requirePermission('settings', 'view'), asyncHandler(mediaController.list));
+webRouter.post('/web/media', requirePermission('settings', 'edit'), parseUpload, asyncHandler(mediaController.upload));
+webRouter.post('/web/media/:id/replace', requirePermission('settings', 'edit'), parseUpload, asyncHandler(mediaController.replace));
+webRouter.patch('/web/media/:id', requirePermission('settings', 'edit'), asyncHandler(mediaController.update));
+webRouter.delete('/web/media/:id', requirePermission('settings', 'delete'), asyncHandler(mediaController.remove));

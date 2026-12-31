@@ -71,3 +71,6 @@ SISTEMA RIZZOS.docx
 # Copias de seguridad de base de datos (no versionar)
 backups/
 *.bak
+
+# Biblioteca multimedia web (archivos subidos en desarrollo)
+backend/uploads/

@@ -18,6 +18,12 @@ export const routes: Routes = [
     path: 'landing/:branchId',
     loadComponent: () => import('./features/public/landing.component').then((m) => m.LandingComponent),
   },
+  // Vista previa del borrador web (FASE 02): recibe el borrador del editor por postMessage (mismo origen).
+  {
+    path: 'landing/:branchId/vista-previa',
+    loadComponent: () => import('./features/public/landing.component').then((m) => m.LandingComponent),
+    data: { preview: true },
+  },
   {
     path: 'landing/:branchId/habitaciones',
     loadComponent: () => import('./features/public/landing-rooms.component').then((m) => m.LandingRoomsComponent),

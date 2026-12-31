@@ -1,0 +1,206 @@
+/**
+ * WEB · FASE 02 — shared model of the public web configuration (mirrors backend site.schema.ts).
+ * Used by the admin editor (Diseño y contenido) and by the public page / preview.
+ */
+import { environment } from '../../../environments/environment';
+
+export const SECTION_KEYS = [
+  'hero', 'about', 'rooms', 'availability', 'experiences', 'services', 'promotions',
+  'club', 'testimonials', 'location', 'contact', 'social', 'footer',
+] as const;
+export type SectionKey = (typeof SECTION_KEYS)[number];
+
+export interface SectionMeta {
+  label: string;
+  icon: string;
+  /** What the section shows and where its content comes from (shown in the editor). */
+  source: string;
+  /** Content written in the editor (vs. read from another module). */
+  fields: { description?: boolean; media?: boolean; items?: 'experiences' | 'testimonials' };
+  /** Link to the module that owns the dynamic content. */
+  link?: { label: string; route: string };
+}
+
+export const SECTION_META: Record<SectionKey, SectionMeta> = {
+  hero: { label: 'Portada', icon: 'pi pi-image', source: 'Se configura en la pestaña Portada.', fields: {} },
+  about: { label: 'Nosotros', icon: 'pi pi-building', source: 'Texto e imágenes escritos aquí.', fields: { description: true, media: true } },
+  rooms: {
+    label: 'Habitaciones', icon: 'pi pi-home', source: 'Categorías activas, habitaciones y tarifas del PMS (no se duplican aquí).', fields: { description: true },
+    link: { label: 'Tipos de habitación', route: '/settings/tipos-habitacion' },
+  },
+  availability: {
+    label: 'Disponibilidad', icon: 'pi pi-calendar', source: 'Buscador de fechas que consulta por WhatsApp. El motor de reservas online llegará en una fase posterior.', fields: {},
+  },
+  experiences: { label: 'Experiencias', icon: 'pi pi-sparkles', source: 'Experiencias reales del hotel con su foto, escritas aquí.', fields: { description: true, items: 'experiences' } },
+  services: {
+    label: 'Servicios', icon: 'pi pi-check-circle', source: 'Atributos de las categorías y catálogo de Servicios del PMS.', fields: { description: true },
+    link: { label: 'Servicios y penalidades', route: '/settings/items' },
+  },
+  promotions: {
+    label: 'Promociones', icon: 'pi pi-megaphone', source: 'Promociones activas con el canal Landing Page del motor único de promociones.', fields: { description: true, media: true },
+    link: { label: 'Promociones y campañas', route: '/fidelizacion/promociones' },
+  },
+  club: {
+    label: 'Club RIZZOS', icon: 'pi pi-star', source: 'Secciones del Club preparadas; no se publican hasta autorizar la fidelización.', fields: { description: true },
+    link: { label: 'Configuración del Club', route: '/fidelizacion/configuracion' },
+  },
+  testimonials: {
+    label: 'Testimonios', icon: 'pi pi-comments', source: 'Solo opiniones reales con su autor y fuente. Sin testimonios, la sección no se muestra.', fields: { items: 'testimonials' },
+  },
+  location: {
+    label: 'Ubicación', icon: 'pi pi-map-marker', source: 'Dirección y enlace de Google Maps de Configuraciones › Hotel.', fields: { description: true },
+    link: { label: 'Hotel', route: '/settings/hotel' },
+  },
+  contact: {
+    label: 'Contacto', icon: 'pi pi-phone', source: 'Teléfonos, WhatsApp y correo de Configuraciones › Hotel.', fields: { description: true },
+    link: { label: 'Hotel', route: '/settings/hotel' },
+  },
+  social: {
+    label: 'Redes sociales', icon: 'pi pi-share-alt', source: 'Facebook, Instagram, TikTok y sitio web de Configuraciones › Hotel.', fields: { description: true },
+    link: { label: 'Hotel', route: '/settings/hotel' },
+  },
+  footer: { label: 'Pie de página', icon: 'pi pi-minus', source: 'Texto libre + razón social del Hotel.', fields: { description: true } },
+};
+
+export const FONT_FAMILIES = [
+  'Playfair Display', 'Cormorant Garamond', 'Fraunces', 'DM Serif Display', 'Marcellus', 'Libre Baskerville',
+  'Poppins', 'Montserrat', 'Inter', 'Manrope', 'Lato', 'Nunito Sans', 'Jost', 'Source Sans 3',
+] as const;
+export type FontFamily = (typeof FONT_FAMILIES)[number];
+export const SERIF_FONTS: readonly FontFamily[] = ['Playfair Display', 'Cormorant Garamond', 'Fraunces', 'DM Serif Display', 'Marcellus', 'Libre Baskerville'];
+
+export interface SiteColors { primary: string; secondary: string; background: string; surface: string; text: string; button: string; buttonText: string }
+export interface LinkTarget { type: 'SECTION' | 'URL' | 'WHATSAPP'; value: string }
+export interface SectionItem {
+  id: string; title: string; text: string; assetId: string | null;
+  author: string; source: string; date: string; rating: number | null;
+}
+export interface SectionConfig {
+  key: SectionKey; enabled: boolean; eyebrow: string; title: string; subtitle: string; description: string;
+  mediaAssetIds: string[]; items: SectionItem[]; embedInHero: boolean; showMap: boolean;
+}
+export interface NavItem { id: string; label: string; visible: boolean; type: 'SECTION' | 'URL'; target: string; newTab: boolean }
+export interface SiteConfig {
+  schemaVersion: 1;
+  identity: {
+    displayName: string; logoMode: 'HOTEL' | 'ASSET' | 'NONE'; logoAssetId: string | null; faviconAssetId: string | null;
+    colors: SiteColors; fonts: { heading: FontFamily; body: FontFamily };
+    appearance: 'ELEGANTE' | 'MODERNO' | 'MINIMAL'; radius: 'RECTO' | 'SUAVE' | 'REDONDEADO'; buttonShape: 'PILL' | 'REDONDEADO' | 'RECTO';
+  };
+  hero: {
+    mediaType: 'NONE' | 'IMAGE' | 'VIDEO' | 'CAROUSEL'; imageAssetId: string | null; videoAssetId: string | null; fallbackAssetId: string | null;
+    carouselAssetIds: string[]; carouselIntervalSec: number; overlay: number;
+    title: string; subtitle: string; welcome: string; ctaEnabled: boolean; ctaLabel: string; ctaTarget: LinkTarget;
+  };
+  sections: SectionConfig[];
+  navigation: {
+    items: NavItem[];
+    whatsapp: { enabled: boolean; message: string; position: 'RIGHT' | 'LEFT' };
+    social: { inHeader: boolean; inFooter: boolean };
+  };
+}
+
+/** Library file resolved to URLs (paths relative to the API root). */
+export interface PublicAsset {
+  id: string; kind: 'IMAGE' | 'VIDEO'; name: string; mime: string; width: number | null; height: number | null;
+  lg: string | null; md: string | null; sm: string | null; video: string | null;
+  poster: { lg: string; md: string; sm: string } | null;
+}
+export interface PublicPromotion { id: string; name: string; description: string | null; endsAt?: string | null }
+
+/** Absolute URL of a stored media path ("media/…"). */
+export function mediaUrl(path: string | null | undefined): string | null {
+  if (!path) return null;
+  return `${environment.apiUrl}/${path}`;
+}
+
+/** Google Fonts stylesheet URL for the chosen families. */
+export function fontsHref(families: string[]): string {
+  const uniq = [...new Set(families)];
+  const q = uniq.map((f) => `family=${encodeURIComponent(f).replace(/%20/g, '+')}:wght@400;500;600;700`).join('&');
+  return `https://fonts.googleapis.com/css2?${q}&display=swap`;
+}
+
+/** Ready-made palettes (original RIZZOS proposals). Applying one only fills the color/font fields. */
+export const PALETTES: { key: string; label: string; colors: SiteColors; heading: FontFamily; body: FontFamily }[] = [
+  {
+    key: 'noche', label: 'Noche RIZZOS',
+    colors: { primary: '#C8A15A', secondary: '#5E8C88', background: '#0F1419', surface: '#182029', text: '#EDE8E0', button: '#C8A15A', buttonText: '#14110B' },
+    heading: 'Fraunces', body: 'Manrope',
+  },
+  {
+    key: 'arena', label: 'Arena y olivo',
+    colors: { primary: '#6B7A4B', secondary: '#B9875A', background: '#F6F2EA', surface: '#FFFFFF', text: '#2A2620', button: '#2F3A26', buttonText: '#F6F2EA' },
+    heading: 'Cormorant Garamond', body: 'Nunito Sans',
+  },
+  {
+    key: 'grafito', label: 'Grafito moderno',
+    colors: { primary: '#E0663E', secondary: '#7C8CA3', background: '#14161A', surface: '#1E2228', text: '#F1F3F5', button: '#E0663E', buttonText: '#FFFFFF' },
+    heading: 'Jost', body: 'Inter',
+  },
+  {
+    key: 'bruma', label: 'Bruma costera',
+    colors: { primary: '#2C6E7F', secondary: '#C9A27E', background: '#EEF3F4', surface: '#FFFFFF', text: '#1D2B30', button: '#2C6E7F', buttonText: '#FFFFFF' },
+    heading: 'Marcellus', body: 'Lato',
+  },
+];
+
+const legacySection = (key: SectionKey, enabled: boolean, eyebrow: string, title: string, subtitle = '', extra: Partial<SectionConfig> = {}): SectionConfig => ({
+  key, enabled, eyebrow, title, subtitle, description: '', mediaAssetIds: [], items: [], embedInHero: false, showMap: true, ...extra,
+});
+
+/**
+ * Configuration equivalent to the page as it looked before FASE 02 (used while nothing is published):
+ * same colors, fonts, texts and sections — minus the fictitious testimonials, which were removed.
+ */
+export function legacySiteConfig(hotelName: string, welcome: string | null | undefined): SiteConfig {
+  return {
+    schemaVersion: 1,
+    identity: {
+      displayName: '', logoMode: 'HOTEL', logoAssetId: null, faviconAssetId: null,
+      colors: { primary: '#ec4899', secondary: '#db2777', background: '#0b0b12', surface: '#13131c', text: '#e8e8ee', button: '#ec4899', buttonText: '#ffffff' },
+      fonts: { heading: 'Playfair Display', body: 'Inter' },
+      appearance: 'ELEGANTE', radius: 'SUAVE', buttonShape: 'PILL',
+    },
+    hero: {
+      mediaType: 'NONE', imageAssetId: null, videoAssetId: null, fallbackAssetId: null, carouselAssetIds: [], carouselIntervalSec: 6, overlay: 0,
+      title: `Bienvenido a ${hotelName}`, subtitle: '', welcome: welcome || 'La mejor experiencia de hospedaje',
+      ctaEnabled: false, ctaLabel: '', ctaTarget: { type: 'SECTION', value: 'rooms' },
+    },
+    sections: [
+      legacySection('hero', true, '', ''),
+      legacySection('availability', true, '', '', '', { embedInHero: true }),
+      legacySection('services', true, 'COMODIDADES', 'Servicios del Hotel'),
+      legacySection('rooms', true, 'ALOJAMIENTO', 'Nuestras Habitaciones', 'Encuentra el espacio perfecto para tu estadía. Diseñadas para tu máximo confort.'),
+      legacySection('about', false, '', ''),
+      legacySection('experiences', false, '', ''),
+      legacySection('promotions', false, '', ''),
+      legacySection('club', false, '', ''),
+      legacySection('testimonials', false, '', ''),
+      legacySection('location', true, 'CÓMO LLEGAR', 'Ubicación'),
+      legacySection('contact', true, 'ESTAMOS PARA AYUDARTE', 'Contáctanos'),
+      legacySection('social', false, '', ''),
+      legacySection('footer', true, '', ''),
+    ],
+    navigation: {
+      items: [
+        { id: 'nav-rooms', label: 'Habitaciones', visible: true, type: 'SECTION', target: 'rooms', newTab: false },
+        { id: 'nav-services', label: 'Servicios', visible: true, type: 'SECTION', target: 'services', newTab: false },
+        { id: 'nav-location', label: 'Ubicación', visible: true, type: 'SECTION', target: 'location', newTab: false },
+        { id: 'nav-contact', label: 'Contacto', visible: true, type: 'SECTION', target: 'contact', newTab: false },
+      ],
+      whatsapp: { enabled: true, message: 'Hola, quisiera información sobre disponibilidad.', position: 'RIGHT' },
+      social: { inHeader: false, inFooter: false },
+    },
+  };
+}
+
+/** Message the editor posts to the preview iframe (same origin only). */
+export interface PreviewMessage {
+  type: 'rizzos-web-preview';
+  site: SiteConfig;
+  assets: Record<string, PublicAsset>;
+  promotions: PublicPromotion[];
+}
+
+export const newId = (prefix: string): string => `${prefix}-${Math.random().toString(36).slice(2, 9)}`;

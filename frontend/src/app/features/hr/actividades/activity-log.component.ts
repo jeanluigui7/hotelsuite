@@ -16,9 +16,11 @@ const AREA_LABEL: Record<string, string> = {
   HOSPEDAJE: 'Hospedaje', VENTAS: 'Ventas', CAJA: 'Caja', INVENTARIO: 'Inventario', LIMPIEZA: 'Limpieza',
   INSPECCION: 'Inspección', RESERVAS: 'Reservas', WIFI: 'Wi-Fi', FRIGOBAR: 'Frigobar', MANTENIMIENTO: 'Mantenimiento',
   USUARIOS: 'Usuarios', PERMISOS: 'Permisos', AUTORIZACIONES: 'Autorizaciones', PRECIOS: 'Precios', SESION: 'Sesión', ASISTENCIA: 'Asistencia', TURNO: 'Turno', COMPROBANTES: 'Comprobantes', OBSERVACIONES: 'Observaciones',
-  FIDELIZACION: 'Fidelización',
+  FIDELIZACION: 'Fidelización', WEB: 'Web',
 };
 const ACTIVITY_LABEL: Record<string, string> = {
+  WEB_PUBLISHED: 'Publicación web', WEB_DRAFT_DISCARDED: 'Borrador web descartado', WEB_RESTORED: 'Versión web restaurada',
+  WEB_MEDIA_UPLOADED: 'Archivo web subido', WEB_MEDIA_REPLACED: 'Archivo web reemplazado', WEB_MEDIA_DELETED: 'Archivo web eliminado',
   CHECK_IN: 'Check-in', CHECK_OUT: 'Check-out', RENEWAL: 'Renovación', DEBT_PAYMENT: 'Cobro de deuda', ROOM_CHANGE: 'Cambio de habitación',
   SALE: 'Venta', SALE_VOID: 'Anulación', SALE_CORRECTION: 'Corrección de venta',
   CASH_IN: 'Ingreso de caja', CASH_OUT: 'Egreso de caja', CASH_ADJUST: 'Ajuste de caja', CASH_OPEN: 'Apertura de caja', CASH_CLOSE: 'Cierre de caja',
@@ -50,7 +52,7 @@ const SHIFT_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde',
 const AREA_CLASS: Record<string, string> = {
   HOSPEDAJE: 'a-hosp', VENTAS: 'a-vent', CAJA: 'a-caja', INVENTARIO: 'a-inv', TURNO: 'a-turno',
   LIMPIEZA: 'a-limp', INSPECCION: 'a-insp', RESERVAS: 'a-resv', WIFI: 'a-wifi', FRIGOBAR: 'a-frig', MANTENIMIENTO: 'a-mant',
-  USUARIOS: 'a-user', PERMISOS: 'a-perm', AUTORIZACIONES: 'a-auth', PRECIOS: 'a-prec', SESION: 'a-ses', ASISTENCIA: 'a-asis', FIDELIZACION: 'a-fid',
+  USUARIOS: 'a-user', PERMISOS: 'a-perm', AUTORIZACIONES: 'a-auth', PRECIOS: 'a-prec', SESION: 'a-ses', ASISTENCIA: 'a-asis', FIDELIZACION: 'a-fid', WEB: 'a-web',
 };
 
 const PAGE_SIZES = [
@@ -187,6 +189,7 @@ const SHIFT_OPTS = [{ label: 'Mañana', value: 'MANANA' }, { label: 'Tarde', val
       .atag.a-auth { background: rgba(245,158,11,0.16); color: #fcd34d; border-color: rgba(245,158,11,0.4); }
       .atag.a-prec { background: rgba(34,197,94,0.16); color: #86efac; border-color: rgba(34,197,94,0.4); }
       .atag.a-ses { background: rgba(100,116,139,0.16); color: #cbd5e1; border-color: rgba(100,116,139,0.4); }
+      .atag.a-web { background: rgba(14,165,233,0.16); color: #38bdf8; border-color: rgba(14,165,233,0.4); }
       .atag.a-fid { background: rgba(234,179,8,0.16); color: #facc15; border-color: rgba(234,179,8,0.4); }
       .atag.a-asis { background: rgba(13,148,136,0.16); color: #5eead4; border-color: rgba(13,148,136,0.4); }
       .shift { font-size: 0.72rem; padding: 0.1rem 0.45rem; border-radius: 6px; background: #1b2433; color: #9fb0c3; } .shift.out { background: rgba(180,35,35,0.14); color: #fca5a5; }

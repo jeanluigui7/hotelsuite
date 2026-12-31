@@ -2,6 +2,7 @@ import type { RequestScope } from '../../shared/context';
 import { requireActiveBranch } from '../../shared/scope';
 import { NotFoundError } from '../../shared/errors';
 import { webRepository } from './web.repository';
+import { siteService } from './site.service';
 
 /**
  * WEB Y RESERVAS ONLINE · FASE 01 — Resumen (read-only, real PMS data only).
@@ -48,12 +49,13 @@ export const webService = {
     const branch = await webRepository.branch(branchId);
     if (!branch) throw new NotFoundError('Sucursal no encontrada');
 
-    const [types, rooms, settings, waInstances, promos] = await Promise.all([
+    const [types, rooms, settings, waInstances, promos, site] = await Promise.all([
       webRepository.roomTypes(branchId),
       webRepository.rooms(branchId),
       webRepository.settings(branchId, ['landing.welcome', 'landing.club']),
       webRepository.whatsappInstances(branchId),
       webRepository.activePromotionsChannels(branchId, new Date()),
+      siteService.summaryInfo(branchId),
     ]);
     const setting = (k: string): string | undefined => settings.find((s) => s.key === k)?.value;
 
@@ -104,7 +106,8 @@ export const webService = {
       });
     }
     const pending: string[] = [];
-    if (!(setting('landing.welcome') ?? '').trim()) pending.push('Texto de bienvenida sin configurar');
+    const welcome = site.exists ? site.welcome : setting('landing.welcome');
+    if (!(welcome ?? '').trim()) pending.push('Texto de bienvenida sin configurar');
     const hasPhone = [branch.landline, branch.mobile, branch.phone].some((p) => (p ?? '').trim());
     if (!hasPhone) pending.push('Hotel sin teléfono de contacto');
     if (!(branch.address ?? '').trim()) pending.push('Hotel sin dirección');
@@ -142,7 +145,7 @@ export const webService = {
       {
         key: 'promotions', label: 'Promociones con canal Landing Page',
         state: 'PENDING',
-        detail: `${landingPromos} activa(s); todavía no se muestran en la web`,
+        detail: `${landingPromos} activa(s); se muestran solo si la sección Promociones está activa y publicada`,
         route: '/fidelizacion/promociones',
       },
       {
@@ -155,6 +158,7 @@ export const webService = {
 
     return {
       branch: { id: branch.id, name: branch.name, status: branch.status },
+      site: { publishedVersion: site.publishedVersion, publishedAt: site.publishedAt, hasUnpublishedChanges: site.hasUnpublishedChanges },
       web: { published, publicPath: `/landing/${branch.id}`, roomsPath: `/landing/${branch.id}/habitaciones` },
       totals: {
         categories: types.length,

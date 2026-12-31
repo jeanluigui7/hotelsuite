@@ -1,5 +1,6 @@
 import { prisma } from '../../config/prisma';
 import { NotFoundError } from '../../shared/errors';
+import { siteService } from '../web/site.service';
 
 async function getSetting(branchId: string, key: string): Promise<string | null> {
   const s = await prisma.setting.findUnique({ where: { branchId_key: { branchId, key } } });
@@ -93,7 +94,18 @@ export const publicService = {
         logoUrl: branch.logoUrl,
         currency: branch.currency,
         welcome: await getSetting(id, 'landing.welcome'),
+        // Datos públicos de contacto y redes (Configuraciones › Hotel), usados por la web publicada.
+        landline: branch.landline ?? branch.phone,
+        mobile: branch.mobile,
+        whatsapp: branch.whatsappSameAsMobile ? branch.mobile : branch.whatsapp,
+        mapsUrl: branch.mapsUrl,
+        website: branch.website,
+        facebook: branch.facebook,
+        instagram: branch.instagram,
+        tiktok: branch.tiktok,
       },
+      // WEB · FASE 02: SOLO la configuración publicada (null = nunca se publicó → la página se ve como siempre).
+      web: await siteService.publicSite(id),
       services: [...serviceMap.values()],
       roomTypes: roomTypes.map((rt) => ({ id: rt.id, name: rt.name })),
       rooms: roomsOut,

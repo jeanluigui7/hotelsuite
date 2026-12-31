@@ -3186,3 +3186,67 @@ model PromotionUsage {
   @@unique([promotionId, originType, originId])
   @@index([guestId])
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WEB Y RESERVAS ONLINE · FASE 02 — Diseño y contenido (borrador / publicada) + biblioteca multimedia.
+// Sin relaciones FK a Branch a propósito (como otros ids de auditoría): evita cascadas sobre la sucursal.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Configuración de la página web pública de una sucursal: borrador editable y versión publicada.
+/// La página pública SOLO lee `publishedJson`; ninguna edición del borrador la modifica.
+model WebSite {
+  id               String    @id @default(uuid())
+  branchId         String    @unique
+  draftJson        String    @db.NVarChar(Max)
+  draftRevision    Int       @default(1) // control de concurrencia optimista al guardar el borrador
+  draftUpdatedAt   DateTime  @default(now())
+  draftUpdatedById String?
+  publishedJson    String?   @db.NVarChar(Max)
+  publishedVersion Int       @default(0)
+  publishedAt      DateTime?
+  publishedById    String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+/// Historial inmutable de publicaciones (copia completa) — permite restaurar una versión anterior al borrador.
+model WebSitePublication {
+  id            String   @id @default(uuid())
+  branchId      String
+  version       Int
+  json          String   @db.NVarChar(Max)
+  publishedById String?
+  publishedAt   DateTime @default(now())
+  note          String?  @db.NVarChar(300)
+
+  @@index([branchId, publishedAt])
+}
+
+/// Archivo de la biblioteca multimedia (fotos optimizadas a WebP y videos cortos), guardado en disco
+/// (volumen persistente), NO en la base de datos. Reutilizable en varias secciones; en la FASE 03 se
+/// podrá vincular a categorías y habitaciones.
+model MediaAsset {
+  id                String    @id @default(uuid())
+  branchId          String
+  kind              String // IMAGE | VIDEO
+  folder            String    @default("GENERAL") // FOTOS | VIDEOS | BANNERS | LOGOS | PROMOCIONES | GENERAL
+  name              String    @db.NVarChar(200)
+  originalName      String    @db.NVarChar(300)
+  originalMime      String
+  originalSizeBytes Int
+  mimeType          String // formato servido (image/webp, video/mp4, video/webm)
+  sizeBytes         Int // espacio ocupado en disco (todas las variantes)
+  width             Int?
+  height            Int?
+  durationSec       Float?
+  version           Int       @default(1) // sube al reemplazar el archivo (rompe la caché del navegador)
+  variantsJson      String    @db.NVarChar(Max) // { lg, md, sm, video, poster: { lg, md, sm } } → nombres de archivo
+  uploadedById      String?
+  updatedById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+  deletedById       String?
+
+  @@index([branchId, deletedAt])
+}
