@@ -4,7 +4,7 @@ import { authenticate } from '../../middlewares/auth.middleware';
 import { tenant } from '../../middlewares/tenant.middleware';
 import { requirePermission } from '../../middlewares/rbac.middleware';
 import { webController } from './web.controller';
-import { mediaController, parseUpload, siteController } from './site.controller';
+import { catalogController, mediaController, parseUpload, siteController } from './site.controller';
 
 /**
  * WEB Y RESERVAS ONLINE. Same permission family as the previous Landing config (settings):
@@ -31,3 +31,8 @@ webRouter.post('/web/media', requirePermission('settings', 'edit'), parseUpload,
 webRouter.post('/web/media/:id/replace', requirePermission('settings', 'edit'), parseUpload, asyncHandler(mediaController.replace));
 webRouter.patch('/web/media/:id', requirePermission('settings', 'edit'), asyncHandler(mediaController.update));
 webRouter.delete('/web/media/:id', requirePermission('settings', 'delete'), asyncHandler(mediaController.remove));
+
+// FASE 03 — Catálogo web (las decisiones se guardan en el mismo borrador de la web)
+webRouter.get('/web/catalog/source', requirePermission('settings', 'view'), asyncHandler(catalogController.source));
+webRouter.post('/web/catalog/preview', requirePermission('settings', 'view'), asyncHandler(catalogController.preview));
+webRouter.post('/web/catalog/import-photos', requirePermission('settings', 'edit'), asyncHandler(catalogController.importPhotos));

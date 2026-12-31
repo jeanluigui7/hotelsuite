@@ -7,6 +7,7 @@ import { publishSchema, saveDraftSchema } from './site.schema';
 import { siteService } from './site.service';
 import { listMediaSchema, mediaService, updateMediaSchema, uploadMetaSchema, type UploadedFile } from './media.service';
 import { VIDEO_MAX_BYTES } from './media.storage';
+import { catalogService, importPhotosSchema, previewCatalogSchema } from './catalog.service';
 
 const revisionSchema = z.object({ revision: z.number().int().min(1) });
 const idParam = z.object({ id: z.string().uuid() });
@@ -90,5 +91,20 @@ export const mediaController = {
     const { id } = idParam.parse(req.params);
     const confirm = req.query.confirm === '1' || req.query.confirm === 'true';
     res.status(200).json(ok(await mediaService.remove(scopeOf(req), id, confirm)));
+  },
+};
+
+/** FASE 03 — Catálogo web (PMS data, draft preview and import of the PMS room photos). */
+export const catalogController = {
+  async source(req: Request, res: Response): Promise<void> {
+    res.status(200).json(ok(await catalogService.source(scopeOf(req))));
+  },
+  async preview(req: Request, res: Response): Promise<void> {
+    const dto = previewCatalogSchema.parse(req.body);
+    res.status(200).json(ok(await catalogService.preview(scopeOf(req), dto.catalog)));
+  },
+  async importPhotos(req: Request, res: Response): Promise<void> {
+    const dto = importPhotosSchema.parse(req.body);
+    res.status(200).json(ok(await catalogService.importRoomPhotos(scopeOf(req), dto.roomIds)));
   },
 };

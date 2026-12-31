@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import type { ApiResponse } from '../../core/models/api-response.model';
-import type { PublicAsset, PublicPromotion, SiteConfig } from '../web/site-model';
+import type { PublicAsset, PublicPromotion, ResolvedCatalog, SiteConfig } from '../web/site-model';
 
 export interface PublicBranch {
   id: string;
@@ -31,6 +31,8 @@ export interface PublicWeb {
   version: number;
   assets: Record<string, PublicAsset>;
   promotions: PublicPromotion[];
+  /** Published catalog resolved against the live PMS (null while nothing is published). */
+  catalog: ResolvedCatalog | null;
 }
 
 export interface PublicRoomType {
@@ -45,6 +47,8 @@ export interface PublicRoomType {
 
 export interface PublicRooms {
   hotel: { id: string; name: string; currency: string };
+  /** A web is published: the catalog lives in the main page (#habitaciones). */
+  published?: boolean;
   roomTypes: PublicRoomType[];
 }
 
@@ -65,6 +69,10 @@ export interface PublicRoom {
   capacity: number;
   attributes: { name: string; icon?: string | null }[];
   rates: PublicRate[];
+  /** FASE 03 (published catalog only). */
+  name?: string;
+  featured?: boolean;
+  galleryAssetIds?: string[];
 }
 
 export interface PublicLanding {

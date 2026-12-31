@@ -2,15 +2,16 @@ import { Component, computed, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
-import { SECTION_KEYS, SECTION_META, newId, type NavItem, type SectionKey, type SiteConfig } from '../site-model';
+import { SECTION_KEYS, SECTION_META, mediaUrl, newId, type NavItem, type SectionKey, type SiteConfig } from '../site-model';
 import { WebDesignStore } from './web-design.store';
+import { MediaSlotComponent } from './media-picker.component';
 
 type Nav = SiteConfig['navigation'];
 
 @Component({
   selector: 'app-tab-navegacion',
   standalone: true,
-  imports: [FormsModule, RouterLink, ToggleSwitchModule],
+  imports: [FormsModule, RouterLink, ToggleSwitchModule, MediaSlotComponent],
   template: `
     @if (store.draft(); as d) {
       <fieldset class="stack" [disabled]="!store.canEdit">
@@ -91,10 +92,49 @@ type Nav = SiteConfig['navigation'];
               <p-toggleswitch [ngModel]="d.navigation.social.inFooter" (ngModelChange)="setSocial('inFooter', $event)" [disabled]="!store.canEdit" ariaLabel="Redes en el pie de página" /></div>
           </div>
         </div>
+
+        <div class="panel">
+          <div class="row-sw">
+            <div><strong><i class="pi pi-volume-up"></i> Música de ambiente</strong><small>Un botón para que el visitante active la música si lo desea.</small></div>
+            <p-toggleswitch [ngModel]="d.navigation.music.enabled" (ngModelChange)="setMusic('enabled', $event)" [disabled]="!store.canEdit" ariaLabel="Mostrar botón de música" />
+          </div>
+          <p class="hint"><i class="pi pi-info-circle"></i><span>La música <b>nunca empieza sola</b>: suena solo cuando el visitante pulsa el botón y puede pausarla en cualquier momento.</span></p>
+          <div class="grid2 mt">
+            <div class="stack">
+              <div class="field"><span class="lbl">Audio</span>
+                <app-media-slot [assetId]="d.navigation.music.assetId" kind="AUDIO" label="audio de ambiente" folder="AUDIO" help="MP3, M4A, OGG o WAV de hasta 10 minutos." [disabled]="!store.canEdit" (changed)="setMusic('assetId', $event)" />
+              </div>
+              @if (musicUrl(); as u) { <audio class="player" [src]="u" controls preload="none"></audio> }
+              @if (d.navigation.music.enabled && !d.navigation.music.assetId) {
+                <p class="note"><i class="pi pi-exclamation-triangle"></i><span>Elige un audio: sin audio el botón no se muestra.</span></p>
+              }
+            </div>
+            <div class="stack">
+              <div class="field">
+                <label for="ml">Texto del botón</label>
+                <input id="ml" class="inp" maxlength="40" placeholder="Música" [ngModel]="d.navigation.music.label" (ngModelChange)="setMusic('label', $event)" />
+              </div>
+              <div class="field"><span class="lbl">Posición</span>
+                <div class="seg">
+                  <button type="button" [class.on]="d.navigation.music.position === 'LEFT'" [disabled]="!store.canEdit" (click)="setMusic('position', 'LEFT')">Izquierda</button>
+                  <button type="button" [class.on]="d.navigation.music.position === 'RIGHT'" [disabled]="!store.canEdit" (click)="setMusic('position', 'RIGHT')">Derecha</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="mv">Volumen inicial: {{ d.navigation.music.volume }} %</label>
+                <input id="mv" type="range" min="5" max="100" step="5" [ngModel]="d.navigation.music.volume" (ngModelChange)="setMusic('volume', +$event)" />
+              </div>
+              <div class="row-sw"><div><strong>Repetir al terminar</strong></div>
+                <p-toggleswitch [ngModel]="d.navigation.music.loop" (ngModelChange)="setMusic('loop', $event)" [disabled]="!store.canEdit" ariaLabel="Repetir la música" /></div>
+            </div>
+          </div>
+        </div>
       </fieldset>
     }
   `,
   styles: [`
+    .player { width: 100%; margin-top: 0.4rem; }
+    input[type=range] { width: 100%; }
     .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
     .table { display: flex; flex-direction: column; gap: 0.35rem; }
     .tr { display: grid; grid-template-columns: 4.6rem minmax(140px, 1fr) minmax(220px, 1.6fr) 3.5rem 2.2rem; gap: 0.5rem; align-items: center; }
@@ -163,6 +203,14 @@ export class TabNavegacionComponent {
   }
   setWa<K extends keyof Nav['whatsapp']>(field: K, value: Nav['whatsapp'][K]): void {
     this.store.update((c) => { c.navigation.whatsapp[field] = value; });
+  }
+  readonly musicUrl = computed(() => {
+    const id = this.store.draft()?.navigation.music.assetId;
+    const m = id ? this.store.mediaById().get(id) : undefined;
+    return m?.kind === 'AUDIO' ? mediaUrl(m.audio) : null;
+  });
+  setMusic<K extends keyof Nav['music']>(field: K, value: Nav['music'][K]): void {
+    this.store.update((c) => { c.navigation.music[field] = value; });
   }
   setSocial(field: keyof Nav['social'], value: boolean): void {
     this.store.update((c) => { c.navigation.social[field] = value; });

@@ -1,4 +1,3 @@
-import type { MediaAsset } from '@prisma/client';
 import type { RequestScope } from '../../shared/context';
 import { requireActiveBranch } from '../../shared/scope';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors';
@@ -6,48 +5,14 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { siteRepository } from './site.repository';
 import { initialSiteConfig } from './site.defaults';
 import {
-  collectAssetRefs, mapAssetRefs, normalizeConfig, siteConfigSchema,
-  type SiteConfig,
+  EMPTY_CATALOG, collectAssetRefs, collectSlots, mapAssetRefs, normalizeConfig, siteConfigSchema,
+  type CatalogLabels, type SiteConfig,
 } from './site.schema';
-import { mediaPath, type Variants } from './media.storage';
+import { toPublicAsset } from './asset.view';
+import { catalogRepository } from './catalog.repository';
+import { catalogService, resolvedAssetIds } from './catalog.service';
 
-/** Public shape of one library file, resolved to URLs (relative to the API root). */
-export interface PublicAsset {
-  id: string;
-  kind: 'IMAGE' | 'VIDEO';
-  name: string;
-  mime: string;
-  width: number | null;
-  height: number | null;
-  lg: string | null;
-  md: string | null;
-  sm: string | null;
-  video: string | null;
-  poster: { lg: string; md: string; sm: string } | null;
-}
-
-export function toPublicAsset(a: MediaAsset): PublicAsset {
-  const v = parseVariants(a.variantsJson);
-  const p = (f?: string): string | null => (f ? mediaPath(a.branchId, a.id, f) : null);
-  return {
-    id: a.id,
-    kind: a.kind === 'VIDEO' ? 'VIDEO' : 'IMAGE',
-    name: a.name,
-    mime: a.mimeType,
-    width: a.width,
-    height: a.height,
-    lg: p(v.lg), md: p(v.md), sm: p(v.sm), video: p(v.video),
-    poster: v.poster ? { lg: p(v.poster.lg)!, md: p(v.poster.md)!, sm: p(v.poster.sm)! } : null,
-  };
-}
-
-export function parseVariants(json: string): Variants {
-  try {
-    return JSON.parse(json) as Variants;
-  } catch {
-    return {};
-  }
-}
+export { toPublicAsset, parseVariants, type PublicAsset } from './asset.view';
 
 /** Parses a stored config; invalid/legacy JSON → null (callers fall back safely). */
 function parseConfig(json: string | null | undefined): SiteConfig | null {
@@ -93,25 +58,30 @@ async function ensureSite(branchId: string) {
   }
 }
 
+const KIND_LABEL: Record<string, string> = { IMAGE: 'una imagen', VIDEO: 'un video', AUDIO: 'un audio', MEDIA: 'una imagen ni un video' };
+
 /**
- * Every referenced file must exist in THIS branch library, and each slot must get the right kind:
- * the hero video slot only accepts videos; every other slot only images.
+ * Every referenced file must exist in THIS branch library, and each slot must get the right kind
+ * (hero video → video, background music → audio, catalog galleries → image or video, rest → image).
  */
 async function validateRefs(branchId: string, cfg: SiteConfig): Promise<void> {
-  const refs = collectAssetRefs(cfg);
-  const assets = await siteRepository.findAssetsByIds(branchId, [...refs.keys()]);
+  const slots = collectSlots(cfg);
+  const assets = await siteRepository.findAssetsByIds(branchId, [...new Set(slots.map((s) => s.id))]);
   const byId = new Map(assets.map((a) => [a.id, a]));
   const problems: string[] = [];
-  for (const [id, places] of refs) {
+  for (const { id, where, accept } of slots) {
     const a = byId.get(id);
-    if (!a) { problems.push(`${places[0]}: el archivo ya no existe en la biblioteca`); continue; }
-    for (const where of places) {
-      const wantsVideo = where === 'Portada · Video';
-      if (wantsVideo && a.kind !== 'VIDEO') problems.push(`${where}: «${a.name}» no es un video`);
-      if (!wantsVideo && a.kind !== 'IMAGE') problems.push(`${where}: «${a.name}» no es una imagen`);
-    }
+    if (!a) { problems.push(`${where}: el archivo ya no existe en la biblioteca`); continue; }
+    const ok = accept === 'MEDIA' ? a.kind === 'IMAGE' || a.kind === 'VIDEO' : a.kind === accept;
+    if (!ok) problems.push(`${where}: «${a.name}» no es ${KIND_LABEL[accept]}`);
   }
-  if (problems.length) throw new ValidationError(problems.slice(0, 6).join(' · '), { problems });
+  if (problems.length) throw new ValidationError([...new Set(problems)].slice(0, 6).join(' · '), { problems });
+}
+
+/** PMS names for the catalog slots shown in the media library («Catálogo · Suite · galería»). */
+async function catalogLabels(branchId: string): Promise<CatalogLabels> {
+  const [types, rooms] = await Promise.all([catalogRepository.typeNames(branchId), catalogRepository.roomNumbers(branchId)]);
+  return { types: new Map(types.map((t) => [t.id, t.name])), rooms: new Map(rooms.map((r) => [r.id, r.number])) };
 }
 
 async function stateFor(branchId: string) {
@@ -236,9 +206,10 @@ export const siteService = {
     const site = await siteRepository.findSite(branchId);
     const draft = parseConfig(site?.draftJson);
     const published = parseConfig(site?.publishedJson);
+    const labels = draft || published ? await catalogLabels(branchId) : {};
     return {
-      draft: draft ? collectAssetRefs(draft) : new Map(),
-      published: published ? collectAssetRefs(published) : new Map(),
+      draft: draft ? collectAssetRefs(draft, labels) : new Map(),
+      published: published ? collectAssetRefs(published, labels) : new Map(),
     };
   },
 
@@ -255,17 +226,24 @@ export const siteService = {
 
   // ── Public page ──
 
-  /** Published config + only the files it references + LANDING promotions when that section is on. */
+  /**
+   * Published config + only the files it shows + LANDING promotions when that section is on + the
+   * published catalog resolved against the live PMS. The raw catalog decisions are not exposed: only
+   * what is actually sold on the web.
+   */
   async publicSite(branchId: string) {
     const site = await siteRepository.findSite(branchId);
     const published = parseConfig(site?.publishedJson);
-    if (!published) return { site: null, version: 0, assets: {}, promotions: [] };
-    const refs = [...collectAssetRefs(published).keys()];
+    if (!published) return { site: null, version: 0, assets: {}, promotions: [], catalog: null };
+    const catalog = await catalogService.publicCatalog(branchId, published.catalog);
+    const pageRefs = [...collectAssetRefs({ ...published, catalog: EMPTY_CATALOG }).keys()];
+    const refs = [...new Set([...pageRefs, ...resolvedAssetIds(catalog)])];
     const assets = await siteRepository.findAssetsByIds(branchId, refs);
     const promotionsOn = published.sections.some((s) => s.key === 'promotions' && s.enabled);
     const promos = promotionsOn ? await siteRepository.activeLandingPromotions(branchId, new Date()) : [];
     return {
-      site: published,
+      site: { ...published, catalog: EMPTY_CATALOG },
+      catalog,
       version: site?.publishedVersion ?? 0,
       assets: Object.fromEntries(assets.map((a) => [a.id, toPublicAsset(a)])),
       promotions: promos.filter((p) => landingChannel(p.channelsJson)).map((p) => ({

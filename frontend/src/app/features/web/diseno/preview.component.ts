@@ -51,12 +51,23 @@ export class WebPreviewComponent {
   @Output() readonly closed = new EventEmitter<void>();
   readonly device = signal<'desktop' | 'mobile'>('desktop');
   @Input() set initialDevice(v: 'desktop' | 'mobile') { this.device.set(v); }
+  /** Optional section to open the preview at (e.g. 'habitaciones'). */
+  @Input() anchor = '';
   private loaded = false;
 
   readonly src = computed<SafeResourceUrl>(() =>
-    this.sanitizer.bypassSecurityTrustResourceUrl(`/landing/${this.store.state()?.branchId ?? ''}/vista-previa`));
+    this.sanitizer.bypassSecurityTrustResourceUrl(`/landing/${this.store.state()?.branchId ?? ''}/vista-previa${this.anchor ? '#' + this.anchor : ''}`));
+
+  private lastCatalogJson = '';
 
   constructor() {
+    // The catalog is resolved on the server against the live PMS (same rule as the public page).
+    effect(() => {
+      const json = JSON.stringify(this.store.draft()?.catalog ?? null);
+      if (json === this.lastCatalogJson) return;
+      this.lastCatalogJson = json;
+      this.store.refreshPreviewCatalog();
+    });
     // Live: every edit is pushed to the open preview.
     effect(() => {
       const msg = this.message();
@@ -67,7 +78,10 @@ export class WebPreviewComponent {
   private readonly message = computed<PreviewMessage | null>(() => {
     const d = this.store.draft();
     if (!d) return null;
-    return { type: 'rizzos-web-preview', site: d, assets: this.store.assetMap(), promotions: this.store.state()?.promotions ?? [] };
+    return {
+      type: 'rizzos-web-preview', site: d, assets: this.store.assetMap(), promotions: this.store.state()?.promotions ?? [],
+      catalog: this.store.previewCatalog(),
+    };
   });
 
   /** Handshake: the preview page announces it is ready to receive the draft. */
@@ -82,10 +96,12 @@ export class WebPreviewComponent {
 
   onLoad(): void {
     this.loaded = true;
-    const msg = this.message();
-    if (!msg) return;
-    // The preview page may still be booting Angular: send a few times until it is listening.
-    [0, 300, 900, 2000].forEach((ms) => setTimeout(() => this.post(msg), ms));
+    // The preview page may still be booting Angular: send a few times until it is listening. Each
+    // retry sends the CURRENT draft (a stale copy would overwrite the resolved catalog).
+    [0, 300, 900, 2000].forEach((ms) => setTimeout(() => {
+      const msg = this.message();
+      if (msg) this.post(msg);
+    }, ms));
   }
 
   private post(msg: PreviewMessage): void {

@@ -20,23 +20,8 @@ export default [
   },
   {
     path: 'catalogo',
-    loadComponent: pending,
-    data: {
-      title: 'Catálogo web',
-      icon: 'pi-th-large',
-      description: 'Qué categorías y habitaciones se muestran en la web y cómo se presentan.',
-      items: [
-        'Publicar u ocultar categorías y habitaciones en la web de forma independiente a su estado activo en el PMS.',
-        'Fotografías, orden y textos de presentación de cada categoría.',
-        'Vista previa del catálogo tal como lo verá el cliente.',
-      ],
-      links: [
-        { label: 'Tipos de habitación', route: '/settings/tipos-habitacion', desc: 'Categorías, descripción y capacidad.' },
-        { label: 'Tarifas', route: '/settings/tarifas-base', desc: 'Tarifas por duración de cada categoría.' },
-        { label: 'Atributos de habitación', route: '/settings/atributos', desc: 'Servicios incluidos en cada categoría.' },
-        { label: 'Panel Operativo', route: '/operations/habitaciones', desc: 'Habitaciones y sus fotografías.' },
-      ],
-    },
+    loadComponent: () => import('./catalogo/web-catalogo.component').then((m) => m.WebCatalogoComponent),
+    canDeactivate: [(c: { canLeave?: () => boolean }) => c.canLeave?.() ?? true],
   },
   {
     path: 'reservas-online',

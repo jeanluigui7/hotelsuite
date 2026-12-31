@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
-import type { PublicAsset, PublicPromotion, SiteConfig } from '../site-model';
+import type { CatalogConfig, PublicAsset, PublicPromotion, ResolvedCatalog, SiteConfig } from '../site-model';
 
 export interface SiteHotelData {
   name: string; legalName: string | null; logoUrl: string | null; address: string | null; mapsUrl: string | null;
@@ -26,11 +26,29 @@ export interface SiteState {
 
 export interface SitePublication { id: string; version: number; publishedAt: string; publishedBy: string | null; note: string | null }
 
-export const MEDIA_FOLDERS = ['FOTOS', 'VIDEOS', 'BANNERS', 'LOGOS', 'PROMOCIONES', 'GENERAL'] as const;
+export const MEDIA_FOLDERS = ['FOTOS', 'HABITACIONES', 'VIDEOS', 'AUDIO', 'BANNERS', 'LOGOS', 'PROMOCIONES', 'GENERAL'] as const;
 export type MediaFolder = (typeof MEDIA_FOLDERS)[number];
 export const FOLDER_LABEL: Record<MediaFolder, string> = {
-  FOTOS: 'Fotografías', VIDEOS: 'Videos', BANNERS: 'Banners', LOGOS: 'Logotipos', PROMOCIONES: 'Promocionales', GENERAL: 'General',
+  FOTOS: 'Fotografías', HABITACIONES: 'Habitaciones', VIDEOS: 'Videos', AUDIO: 'Audio', BANNERS: 'Banners', LOGOS: 'Logotipos',
+  PROMOCIONES: 'Promocionales', GENERAL: 'General',
 };
+
+/** FASE 03 — PMS data reused by the catalog editor (read live, never copied into the web config). */
+export interface PmsAttribute { id: string; name: string; icon: string | null; status: string }
+export interface PmsRate { id: string; label: string; durationMinutes: number; price: number; status: string; special: boolean; pernocta: boolean }
+export interface PmsRoomType {
+  id: string; name: string; description: string | null; capacity: number; status: string;
+  attributes: PmsAttribute[]; rates: PmsRate[]; roomsCount: number;
+}
+export interface PmsRoom {
+  id: string; number: string; floor: string | null; typeId: string; status: string; blocked: boolean; hasPmsPhoto: boolean;
+  attributes: { id: string; name: string; icon: string | null }[];
+}
+export interface CatalogSource { currency: string; types: PmsRoomType[]; rooms: PmsRoom[]; seed: CatalogConfig }
+export interface ImportPhotosResult {
+  imported: { roomId: string; asset: PublicAsset; reused: boolean }[];
+  skipped: { roomId: string; number: string | null; reason: string }[];
+}
 
 export interface MediaItem extends PublicAsset {
   folder: MediaFolder;
@@ -51,7 +69,7 @@ export interface MediaItem extends PublicAsset {
 export interface MediaList {
   items: MediaItem[];
   storage: { usedBytes: number; quotaBytes: number };
-  limits: { imageMaxBytes: number; videoMaxBytes: number; videoMaxSeconds: number };
+  limits: { imageMaxBytes: number; videoMaxBytes: number; videoMaxSeconds: number; audioMaxBytes: number; audioMaxSeconds: number };
 }
 
 export interface UploadInput {
@@ -103,6 +121,15 @@ export class WebSiteApiService {
   }
   updateMedia(id: string, dto: { name?: string; folder?: MediaFolder }): Observable<ApiResponse<MediaItem>> {
     return this.http.patch<ApiResponse<MediaItem>>(`${this.base}/media/${id}`, dto);
+  }
+  catalogSource(): Observable<ApiResponse<CatalogSource>> {
+    return this.http.get<ApiResponse<CatalogSource>>(`${this.base}/catalog/source`);
+  }
+  catalogPreview(catalog: CatalogConfig): Observable<ApiResponse<{ catalog: ResolvedCatalog; assets: Record<string, PublicAsset> }>> {
+    return this.http.post<ApiResponse<{ catalog: ResolvedCatalog; assets: Record<string, PublicAsset> }>>(`${this.base}/catalog/preview`, { catalog });
+  }
+  importRoomPhotos(roomIds: string[]): Observable<ApiResponse<ImportPhotosResult>> {
+    return this.http.post<ApiResponse<ImportPhotosResult>>(`${this.base}/catalog/import-photos`, { roomIds });
   }
   deleteMedia(id: string, confirm: boolean): Observable<ApiResponse<{ id: string; removedFromDraft: string[] }>> {
     return this.http.delete<ApiResponse<{ id: string; removedFromDraft: string[] }>>(`${this.base}/media/${id}`, { params: confirm ? { confirm: '1' } : {} });

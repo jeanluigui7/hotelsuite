@@ -83,6 +83,19 @@ export const publicService = {
       };
     });
 
+    // WEB · FASE 03: with a published web, the room list comes from the published catalog (only what is
+    // sold on the web: published + active in the PMS + not blocked). Without it, the list is the usual one.
+    const web = await siteService.publicSite(id);
+    const sold = web.catalog;
+    const listed = sold
+      ? sold.rooms.map((r) => ({
+          id: r.id, number: r.number, floor: r.floor, available: r.available, typeId: r.typeId, typeName: r.typeName,
+          description: r.description || null, capacity: r.capacity,
+          attributes: r.attributes.map((a) => ({ name: a.name, icon: a.icon })),
+          rates: r.rates.map((x) => ({ label: x.label, durationMinutes: x.durationMinutes, price: x.price })),
+          name: r.name, featured: r.featured, galleryAssetIds: r.galleryAssetIds,
+        }))
+      : roomsOut;
     return {
       hotel: {
         id: branch.id,
@@ -105,11 +118,11 @@ export const publicService = {
         tiktok: branch.tiktok,
       },
       // WEB · FASE 02: SOLO la configuración publicada (null = nunca se publicó → la página se ve como siempre).
-      web: await siteService.publicSite(id),
+      web,
       services: [...serviceMap.values()],
-      roomTypes: roomTypes.map((rt) => ({ id: rt.id, name: rt.name })),
-      rooms: roomsOut,
-      counts: { total: roomsOut.length, available: roomsOut.filter((r) => r.available).length },
+      roomTypes: sold ? sold.categories.map((c) => ({ id: c.id, name: c.name })) : roomTypes.map((rt) => ({ id: rt.id, name: rt.name })),
+      rooms: listed,
+      counts: { total: listed.length, available: listed.filter((r) => r.available).length },
     };
   },
 
@@ -125,8 +138,11 @@ export const publicService = {
       },
       orderBy: { name: 'asc' },
     });
+    // With a published web the catalog lives in the main page (#habitaciones); this page redirects there.
+    const published = (await siteService.publicSite(id)).site !== null;
     return {
       hotel: { id: branch.id, name: branch.name, currency: branch.currency },
+      published,
       roomTypes: roomTypes.map((rt) => ({
         id: rt.id,
         name: rt.name,

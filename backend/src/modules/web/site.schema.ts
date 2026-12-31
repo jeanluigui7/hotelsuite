@@ -96,6 +96,7 @@ const sectionSchema = z.object({
   items: z.array(itemSchema).max(20).default([]),
   embedInHero: z.boolean().default(false), // disponibilidad: buscador dentro de la portada
   showMap: z.boolean().default(true), // ubicación: mapa embebido
+  roomsMode: z.enum(['CATEGORIES', 'ROOMS', 'BOTH']).default('CATEGORIES'), // habitaciones: cómo se muestra el catálogo
 });
 
 const navItemSchema = z.object({
@@ -122,7 +123,55 @@ const navigationSchema = z.object({
     position: z.enum(['RIGHT', 'LEFT']).default('RIGHT'),
   }),
   social: z.object({ inHeader: z.boolean().default(false), inFooter: z.boolean().default(true) }),
+  // FASE 03: background music. It NEVER starts by itself: the visitor has to press the button.
+  music: z.object({
+    enabled: z.boolean().default(false),
+    assetId: optAsset,
+    label: text(40),
+    position: z.enum(['LEFT', 'RIGHT']).default('LEFT'),
+    volume: z.number().int().min(5).max(100).default(50),
+    loop: z.boolean().default(true),
+  }).default({}),
 });
+
+// ── FASE 03 · Catálogo web ──────────────────────────────────────────────────────────────────────
+// Only web decisions are stored here. Names, capacity, attributes, rates and prices are read LIVE from
+// the PMS (Tipos de habitación, Tarifas, Atributos, Panel Operativo) and never copied.
+const uuid = z.string().uuid();
+
+const catalogTypeSchema = z.object({
+  roomTypeId: uuid,
+  published: z.boolean().default(false),
+  featured: z.boolean().default(false),
+  name: text(80), // '' = nombre de la categoría en el PMS
+  summary: text(300),
+  description: text(3000), // '' = descripción del PMS
+  coverAssetId: optAsset,
+  galleryAssetIds: z.array(assetId).max(24).default([]), // fotos y videos
+  hiddenAttributeIds: z.array(uuid).max(200).default([]),
+  rateIds: z.array(uuid).max(40).default([]), // tarifas del PMS elegidas para la web
+});
+
+const catalogRoomSchema = z.object({
+  roomId: uuid,
+  published: z.boolean().default(true), // hereda la publicación de su categoría; false = oculta
+  featured: z.boolean().default(false),
+  name: text(80),
+  description: text(2000),
+  galleryAssetIds: z.array(assetId).max(12).default([]),
+});
+
+export const catalogSchema = z.object({
+  // false = catálogo sin configurar → la web muestra lo de siempre (todo lo activo del PMS).
+  initialized: z.boolean().default(false),
+  types: z.array(catalogTypeSchema).max(200).default([]), // orden = orden de aparición
+  rooms: z.array(catalogRoomSchema).max(1000).default([]), // orden = orden de aparición
+}).superRefine((c, ctx) => {
+  if (new Set(c.types.map((t) => t.roomTypeId)).size !== c.types.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Categoría repetida en el catálogo' });
+  if (new Set(c.rooms.map((r) => r.roomId)).size !== c.rooms.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Habitación repetida en el catálogo' });
+});
+export type CatalogConfig = z.infer<typeof catalogSchema>;
+export const EMPTY_CATALOG: CatalogConfig = { initialized: false, types: [], rooms: [] };
 
 export const siteConfigSchema = z.object({
   schemaVersion: z.literal(1).default(1),
@@ -137,6 +186,7 @@ export const siteConfigSchema = z.object({
     for (const k of SECTION_KEYS) if (!seen.has(k)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Falta la sección ${SECTION_LABELS[k]}` });
   }),
   navigation: navigationSchema,
+  catalog: catalogSchema.default(EMPTY_CATALOG),
 });
 export type SiteConfig = z.infer<typeof siteConfigSchema>;
 export type SectionConfig = SiteConfig['sections'][number];
@@ -157,10 +207,26 @@ export function normalizeConfig(cfg: SiteConfig): SiteConfig {
 
 // ── Asset references (usage tracking, delete and replace) ───────────────────────────────────────
 
+/** Kind of file each slot accepts. MEDIA = image or video (galleries). */
+export type SlotKind = 'IMAGE' | 'VIDEO' | 'AUDIO' | 'MEDIA';
+type RefFn = (id: string, where: string, accept: SlotKind) => string | null;
+
+/**
+ * Labels of the catalog slots. Callers may pass PMS names so the library shows «Catálogo · Suite»;
+ * without them the slot still works (generic label).
+ */
+export interface CatalogLabels {
+  types?: Map<string, string>;
+  rooms?: Map<string, string>;
+}
+
 /** Visits every asset slot. `fn` returns the id to keep (same or new) or null to remove it. */
-export function mapAssetRefs(cfg: SiteConfig, fn: (id: string, where: string) => string | null): SiteConfig {
-  const one = (id: string | null, where: string): string | null => (id ? fn(id, where) : null);
-  const many = (ids: string[], where: string): string[] => ids.map((id) => fn(id, where)).filter((x): x is string => !!x);
+export function mapAssetRefs(cfg: SiteConfig, fn: RefFn, labels: CatalogLabels = {}): SiteConfig {
+  const one = (id: string | null, where: string, accept: SlotKind = 'IMAGE'): string | null => (id ? fn(id, where, accept) : null);
+  const many = (ids: string[], where: string, accept: SlotKind = 'IMAGE'): string[] =>
+    ids.map((id) => fn(id, where, accept)).filter((x): x is string => !!x);
+  const typeLabel = (t: CatalogConfig['types'][number]): string => t.name || labels.types?.get(t.roomTypeId) || 'categoría';
+  const roomLabel = (r: CatalogConfig['rooms'][number]): string => r.name || (labels.rooms?.get(r.roomId) ? `Hab. ${labels.rooms.get(r.roomId)}` : 'habitación');
   return {
     ...cfg,
     identity: {
@@ -171,7 +237,7 @@ export function mapAssetRefs(cfg: SiteConfig, fn: (id: string, where: string) =>
     hero: {
       ...cfg.hero,
       imageAssetId: one(cfg.hero.imageAssetId, 'Portada · Imagen'),
-      videoAssetId: one(cfg.hero.videoAssetId, 'Portada · Video'),
+      videoAssetId: one(cfg.hero.videoAssetId, 'Portada · Video', 'VIDEO'),
       fallbackAssetId: one(cfg.hero.fallbackAssetId, 'Portada · Imagen alternativa'),
       carouselAssetIds: many(cfg.hero.carouselAssetIds, 'Portada · Carrusel'),
     },
@@ -183,22 +249,40 @@ export function mapAssetRefs(cfg: SiteConfig, fn: (id: string, where: string) =>
         assetId: one(it.assetId, `Sección ${SECTION_LABELS[s.key]} · ${it.title || it.author || 'elemento'}`),
       })),
     })),
+    navigation: {
+      ...cfg.navigation,
+      music: { ...cfg.navigation.music, assetId: one(cfg.navigation.music.assetId, 'Música de ambiente', 'AUDIO') },
+    },
+    catalog: {
+      ...cfg.catalog,
+      types: cfg.catalog.types.map((t) => ({
+        ...t,
+        coverAssetId: one(t.coverAssetId, `Catálogo · ${typeLabel(t)} · portada`),
+        galleryAssetIds: many(t.galleryAssetIds, `Catálogo · ${typeLabel(t)} · galería`, 'MEDIA'),
+      })),
+      rooms: cfg.catalog.rooms.map((r) => ({
+        ...r,
+        galleryAssetIds: many(r.galleryAssetIds, `Catálogo · ${roomLabel(r)} · galería`, 'MEDIA'),
+      })),
+    },
   };
 }
 
 /** assetId → places where it is used (labels for the media library). */
-export function collectAssetRefs(cfg: SiteConfig): Map<string, string[]> {
+export function collectAssetRefs(cfg: SiteConfig, labels: CatalogLabels = {}): Map<string, string[]> {
   const out = new Map<string, string[]>();
   mapAssetRefs(cfg, (id, where) => {
     const list = out.get(id) ?? [];
     if (!list.includes(where)) list.push(where);
     out.set(id, list);
     return id;
-  });
+  }, labels);
   return out;
 }
 
-/** Slots that only accept videos (everything else only accepts images). */
-export function videoSlots(cfg: SiteConfig): Set<string> {
-  return new Set(cfg.hero.videoAssetId ? [cfg.hero.videoAssetId] : []);
+/** Every (asset, place, accepted kind) triple, for validation. */
+export function collectSlots(cfg: SiteConfig): { id: string; where: string; accept: SlotKind }[] {
+  const out: { id: string; where: string; accept: SlotKind }[] = [];
+  mapAssetRefs(cfg, (id, where, accept) => { out.push({ id, where, accept }); return id; });
+  return out;
 }

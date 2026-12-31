@@ -25,8 +25,8 @@ export const SECTION_META: Record<SectionKey, SectionMeta> = {
   hero: { label: 'Portada', icon: 'pi pi-image', source: 'Se configura en la pestaña Portada.', fields: {} },
   about: { label: 'Nosotros', icon: 'pi pi-building', source: 'Texto e imágenes escritos aquí.', fields: { description: true, media: true } },
   rooms: {
-    label: 'Habitaciones', icon: 'pi pi-home', source: 'Categorías activas, habitaciones y tarifas del PMS (no se duplican aquí).', fields: { description: true },
-    link: { label: 'Tipos de habitación', route: '/settings/tipos-habitacion' },
+    label: 'Habitaciones', icon: 'pi pi-home', source: 'Catálogo web: categorías y habitaciones publicadas, con sus fotos y tarifas elegidas (los datos vienen del PMS).', fields: { description: true },
+    link: { label: 'Catálogo web', route: '/web/catalogo' },
   },
   availability: {
     label: 'Disponibilidad', icon: 'pi pi-calendar', source: 'Buscador de fechas que consulta por WhatsApp. El motor de reservas online llegará en una fase posterior.', fields: {},
@@ -78,7 +78,39 @@ export interface SectionItem {
 export interface SectionConfig {
   key: SectionKey; enabled: boolean; eyebrow: string; title: string; subtitle: string; description: string;
   mediaAssetIds: string[]; items: SectionItem[]; embedInHero: boolean; showMap: boolean;
+  roomsMode: 'CATEGORIES' | 'ROOMS' | 'BOTH';
 }
+export interface MusicConfig {
+  enabled: boolean; assetId: string | null; label: string; position: 'LEFT' | 'RIGHT'; volume: number; loop: boolean;
+}
+
+/** FASE 03 — web decisions of one category (names/capacity/attributes/prices come live from the PMS). */
+export interface CatalogType {
+  roomTypeId: string; published: boolean; featured: boolean;
+  name: string; summary: string; description: string;
+  coverAssetId: string | null; galleryAssetIds: string[];
+  hiddenAttributeIds: string[]; rateIds: string[];
+}
+export interface CatalogRoom {
+  roomId: string; published: boolean; featured: boolean; name: string; description: string; galleryAssetIds: string[];
+}
+export interface CatalogConfig { initialized: boolean; types: CatalogType[]; rooms: CatalogRoom[] }
+export const EMPTY_CATALOG: CatalogConfig = { initialized: false, types: [], rooms: [] };
+
+/** Catalog as the public page receives it: only what is sold on the web (resolved on the server). */
+export interface CatalogAttribute { id: string; name: string; icon: string | null }
+export interface CatalogRate { id: string; label: string; durationMinutes: number; price: number }
+export interface ResolvedCategory {
+  id: string; name: string; summary: string; description: string; capacity: number; featured: boolean;
+  coverAssetId: string | null; galleryAssetIds: string[]; attributes: CatalogAttribute[]; rates: CatalogRate[];
+  priceFrom: { price: number; label: string } | null; roomsTotal: number; roomsAvailable: number;
+}
+export interface ResolvedRoom {
+  id: string; number: string; floor: string | null; typeId: string; typeName: string; name: string; description: string;
+  capacity: number; featured: boolean; galleryAssetIds: string[]; attributes: CatalogAttribute[]; rates: CatalogRate[]; available: boolean;
+}
+export interface ResolvedCatalog { configured: boolean; categories: ResolvedCategory[]; rooms: ResolvedRoom[] }
+
 export interface NavItem { id: string; label: string; visible: boolean; type: 'SECTION' | 'URL'; target: string; newTab: boolean }
 export interface SiteConfig {
   schemaVersion: 1;
@@ -97,13 +129,16 @@ export interface SiteConfig {
     items: NavItem[];
     whatsapp: { enabled: boolean; message: string; position: 'RIGHT' | 'LEFT' };
     social: { inHeader: boolean; inFooter: boolean };
+    music: MusicConfig;
   };
+  catalog: CatalogConfig;
 }
 
 /** Library file resolved to URLs (paths relative to the API root). */
 export interface PublicAsset {
-  id: string; kind: 'IMAGE' | 'VIDEO'; name: string; mime: string; width: number | null; height: number | null;
-  lg: string | null; md: string | null; sm: string | null; video: string | null;
+  id: string; kind: 'IMAGE' | 'VIDEO' | 'AUDIO'; name: string; mime: string; width: number | null; height: number | null;
+  durationSec: number | null;
+  lg: string | null; md: string | null; sm: string | null; video: string | null; audio: string | null;
   poster: { lg: string; md: string; sm: string } | null;
 }
 export interface PublicPromotion { id: string; name: string; description: string | null; endsAt?: string | null }
@@ -146,7 +181,7 @@ export const PALETTES: { key: string; label: string; colors: SiteColors; heading
 ];
 
 const legacySection = (key: SectionKey, enabled: boolean, eyebrow: string, title: string, subtitle = '', extra: Partial<SectionConfig> = {}): SectionConfig => ({
-  key, enabled, eyebrow, title, subtitle, description: '', mediaAssetIds: [], items: [], embedInHero: false, showMap: true, ...extra,
+  key, enabled, eyebrow, title, subtitle, description: '', mediaAssetIds: [], items: [], embedInHero: false, showMap: true, roomsMode: 'ROOMS', ...extra,
 });
 
 /**
@@ -191,7 +226,9 @@ export function legacySiteConfig(hotelName: string, welcome: string | null | und
       ],
       whatsapp: { enabled: true, message: 'Hola, quisiera información sobre disponibilidad.', position: 'RIGHT' },
       social: { inHeader: false, inFooter: false },
+      music: { enabled: false, assetId: null, label: '', position: 'LEFT', volume: 50, loop: true },
     },
+    catalog: EMPTY_CATALOG,
   };
 }
 
@@ -201,6 +238,8 @@ export interface PreviewMessage {
   site: SiteConfig;
   assets: Record<string, PublicAsset>;
   promotions: PublicPromotion[];
+  /** Draft catalog resolved by the server with the same rule as the public page (null while loading). */
+  catalog: ResolvedCatalog | null;
 }
 
 export const newId = (prefix: string): string => `${prefix}-${Math.random().toString(36).slice(2, 9)}`;

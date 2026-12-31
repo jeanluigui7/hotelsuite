@@ -8,7 +8,17 @@ import { mediaUrl } from '../site-model';
 import { FOLDER_LABEL, MEDIA_FOLDERS, type MediaFolder, type MediaItem } from '../services/web-site-api.service';
 import { WebDesignStore } from './web-design.store';
 
-export interface PickRequest { kind: 'IMAGE' | 'VIDEO'; multiple: boolean; folder: MediaFolder; title: string; selected: string[] }
+/** MEDIA = images and videos (catalog galleries). */
+export type PickKind = 'IMAGE' | 'VIDEO' | 'AUDIO' | 'MEDIA';
+export interface PickRequest { kind: PickKind; multiple: boolean; folder: MediaFolder; title: string; selected: string[] }
+
+const PICK_TEXT: Record<PickKind, { up: string; none: string; accept: string; multi: boolean }> = {
+  IMAGE: { up: 'imágenes', none: 'imágenes', accept: 'image/jpeg,image/png,image/webp', multi: true },
+  VIDEO: { up: 'video', none: 'videos', accept: 'video/mp4,video/webm', multi: false },
+  AUDIO: { up: 'audio', none: 'audios', accept: 'audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,audio/wav,.mp3,.m4a,.ogg,.wav', multi: false },
+  MEDIA: { up: 'fotos o videos', none: 'fotos ni videos', accept: 'image/jpeg,image/png,image/webp,video/mp4,video/webm', multi: true },
+};
+const matches = (k: PickKind, m: MediaItem): boolean => (k === 'MEDIA' ? m.kind === 'IMAGE' || m.kind === 'VIDEO' : m.kind === k);
 
 /** Opens the single library picker rendered by the editor shell. */
 @Injectable()
@@ -25,7 +35,15 @@ export class MediaPickerService {
 }
 
 export const thumbOf = (m: MediaItem | undefined | null): string | null =>
-  m ? mediaUrl(m.kind === 'VIDEO' ? m.poster?.sm ?? null : m.sm) : null;
+  m && m.kind !== 'AUDIO' ? mediaUrl(m.kind === 'VIDEO' ? m.poster?.sm ?? null : m.sm) : null;
+
+/** 125 → «2:05». */
+export const formatDuration = (sec: number | null | undefined): string => {
+  if (!sec || !Number.isFinite(sec)) return '';
+  const s = Math.round(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+const KIND_TEXT: Record<string, string> = { IMAGE: 'Imagen', VIDEO: 'Video', AUDIO: 'Audio' };
 
 @Component({
   selector: 'app-media-picker',
@@ -42,8 +60,8 @@ export const thumbOf = (m: MediaItem | undefined | null): string | null =>
           </select>
           @if (store.canEdit) {
             <label class="btn-lite up">
-              <i class="pi pi-upload"></i> Subir {{ req.kind === 'VIDEO' ? 'video' : 'imágenes' }}
-              <input type="file" hidden [accept]="req.kind === 'VIDEO' ? 'video/mp4,video/webm' : 'image/jpeg,image/png,image/webp'" [multiple]="req.kind === 'IMAGE'" (change)="upload($event, req)" />
+              <i class="pi pi-upload"></i> Subir {{ T[req.kind].up }}
+              <input type="file" hidden [accept]="T[req.kind].accept" [multiple]="T[req.kind].multi" (change)="upload($event, req)" />
             </label>
           }
         </div>
@@ -53,13 +71,14 @@ export const thumbOf = (m: MediaItem | undefined | null): string | null =>
         <div class="grid" role="listbox" [attr.aria-multiselectable]="req.multiple">
           @for (m of items(); track m.id) {
             <button type="button" class="card" role="option" [attr.aria-selected]="sel().includes(m.id)" [class.on]="sel().includes(m.id)" (click)="toggle(m.id, req)">
-              @if (thumbOf(m); as t) { <img [src]="t" [alt]="m.name" loading="lazy" /> } @else { <span class="ph"><i class="pi pi-video"></i></span> }
+              @if (thumbOf(m); as t) { <img [src]="t" [alt]="m.name" loading="lazy" /> } @else { <span class="ph"><i class="pi" [class.pi-volume-up]="m.kind === 'AUDIO'" [class.pi-video]="m.kind !== 'AUDIO'"></i></span> }
+              @if (m.kind === 'AUDIO') { <span class="play"><i class="pi pi-volume-up"></i> {{ dur(m.durationSec) }}</span> }
               @if (m.kind === 'VIDEO') { <span class="play"><i class="pi pi-play"></i> {{ m.durationSec ? (m.durationSec | number: '1.0-0') + ' s' : '' }}</span> }
               <span class="nm">{{ m.name }}</span>
               <span class="ck"><i class="pi" [class.pi-check]="sel().includes(m.id)"></i></span>
             </button>
           } @empty {
-            <p class="empty">No hay {{ req.kind === 'VIDEO' ? 'videos' : 'imágenes' }} en la biblioteca{{ q() || folder() ? ' con ese filtro' : '' }}. Súbelos con el botón «Subir».</p>
+            <p class="empty">No hay {{ T[req.kind].none }} en la biblioteca{{ q() || folder() ? ' con ese filtro' : '' }}. Súbelos con el botón «Subir».</p>
           }
         </div>
         <ng-template pTemplate="footer">
@@ -97,6 +116,8 @@ export class MediaPickerComponent {
   readonly FOLDERS = MEDIA_FOLDERS;
   readonly FOLDER_LABEL = FOLDER_LABEL;
   readonly thumbOf = thumbOf;
+  readonly T = PICK_TEXT;
+  readonly dur = formatDuration;
   readonly q = signal('');
   readonly folder = signal<MediaFolder | ''>('');
   readonly sel = signal<string[]>([]);
@@ -118,7 +139,7 @@ export class MediaPickerComponent {
     if (!req) return [];
     const q = this.q().trim().toLowerCase();
     const folder = this.folder();
-    return this.store.media().filter((m) => m.kind === req.kind && (!folder || m.folder === folder) && (!q || m.name.toLowerCase().includes(q)));
+    return this.store.media().filter((m) => matches(req.kind, m) && (!folder || m.folder === folder) && (!q || m.name.toLowerCase().includes(q)));
   });
 
   toggle(id: string, req: PickRequest): void {
@@ -131,7 +152,8 @@ export class MediaPickerComponent {
     const files = Array.from(input.files ?? []);
     input.value = '';
     for (const f of files) {
-      const item = await this.store.upload(f, req.kind === 'VIDEO' ? 'VIDEOS' : req.folder);
+      const isVideo = f.type.startsWith('video/');
+      const item = await this.store.upload(f, req.kind === 'AUDIO' ? 'AUDIO' : isVideo && req.kind !== 'MEDIA' ? 'VIDEOS' : req.folder);
       if (item) this.toggle(item.id, req);
     }
   }
@@ -145,10 +167,10 @@ export class MediaPickerComponent {
   template: `
     <div class="slot">
       @if (item(); as m) {
-        @if (thumb(); as t) { <img class="thumb" [src]="t" [alt]="m.name" /> } @else { <span class="thumb"><i class="pi pi-video"></i></span> }
-        <div class="meta"><strong>{{ m.name }}</strong><small>{{ m.kind === 'VIDEO' ? 'Video' : 'Imagen' }}{{ m.width ? ' · ' + m.width + '×' + m.height : '' }}</small></div>
+        @if (thumb(); as t) { <img class="thumb" [src]="t" [alt]="m.name" /> } @else { <span class="thumb"><i class="pi" [class.pi-volume-up]="m.kind === 'AUDIO'" [class.pi-video]="m.kind !== 'AUDIO'"></i></span> }
+        <div class="meta"><strong>{{ m.name }}</strong><small>{{ KIND_TEXT[m.kind] }}{{ m.width ? ' · ' + m.width + '×' + m.height : '' }}{{ m.kind === 'AUDIO' && m.durationSec ? ' · ' + dur(m.durationSec) : '' }}</small></div>
       } @else {
-        <span class="thumb"><i class="pi" [class.pi-video]="kind === 'VIDEO'" [class.pi-image]="kind !== 'VIDEO'"></i></span>
+        <span class="thumb"><i class="pi" [class.pi-video]="kind === 'VIDEO'" [class.pi-volume-up]="kind === 'AUDIO'" [class.pi-image]="kind === 'IMAGE'"></i></span>
         <div class="meta"><strong>{{ assetId ? 'Archivo no disponible' : 'Sin seleccionar' }}</strong><small>{{ help }}</small></div>
       }
       @if (!disabled) {
@@ -165,7 +187,9 @@ export class MediaSlotComponent {
   private readonly picker = inject(MediaPickerService);
   private readonly store = inject(WebDesignStore);
   @Input() assetId: string | null = null;
-  @Input() kind: 'IMAGE' | 'VIDEO' = 'IMAGE';
+  @Input() kind: 'IMAGE' | 'VIDEO' | 'AUDIO' = 'IMAGE';
+  readonly KIND_TEXT = KIND_TEXT;
+  readonly dur = formatDuration;
   @Input() label = 'archivo';
   @Input() help = '';
   @Input() folder: MediaFolder = 'FOTOS';

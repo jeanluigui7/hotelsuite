@@ -1,12 +1,13 @@
 import { Component, HostListener, Input, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { PublicApiService, type PublicLanding, type PublicRoom } from './public-api.service';
 import {
   SERIF_FONTS, fontsHref, legacySiteConfig, mediaUrl,
-  type PreviewMessage, type PublicAsset, type PublicPromotion, type SectionConfig, type SectionKey, type SiteConfig,
+  type PreviewMessage, type PublicAsset, type PublicPromotion, type ResolvedCatalog, type ResolvedCategory, type SectionConfig, type SectionKey, type SiteConfig,
 } from '../web/site-model';
 
 /** Anchor ids (kept from the previous page so old links still work). */
@@ -78,7 +79,77 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
           </div>
         </ng-template>
 
-        @for (s of sections(); track s.key) {
+        @if (detail(); as c) {
+          <section class="section detail" id="categoria">
+            <div class="wrap">
+              <button type="button" class="back" (click)="closeCategory()"><i class="pi pi-arrow-left"></i> Todas las habitaciones</button>
+              <div class="det-grid">
+                <div class="det-media">
+                  @if (galleryOf(c)[galleryIdx()]; as m) {
+                    @if (m.kind === 'VIDEO') {
+                      <video class="det-main" [src]="mediaSrc(m.video)" [poster]="mediaSrc(m.poster?.lg) || ''" controls playsinline preload="metadata"></video>
+                    } @else {
+                      <img class="det-main" [src]="mediaSrc(m.lg)" [attr.srcset]="srcset(m.id)" sizes="(max-width: 900px) 100vw, 60vw" [alt]="c.name" />
+                    }
+                  } @else {
+                    <div class="det-main ph-ic"><i class="pi pi-image"></i></div>
+                  }
+                  @if (galleryOf(c).length > 1) {
+                    <div class="det-thumbs" role="tablist" aria-label="Galería">
+                      @for (m of galleryOf(c); track m.id; let i = $index) {
+                        <button type="button" role="tab" [class.on]="i === galleryIdx()" [attr.aria-selected]="i === galleryIdx()" (click)="galleryIdx.set(i)" [attr.aria-label]="(m.kind === 'VIDEO' ? 'Video ' : 'Foto ') + (i + 1)">
+                          @if (thumbSrc(m); as t) { <img [src]="t" alt="" loading="lazy" /> }
+                          @if (m.kind === 'VIDEO') { <span class="vid"><i class="pi pi-play"></i></span> }
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
+                <div class="det-info">
+                  @if (c.featured && cfg().identity.appearance !== 'MINIMAL') { <div class="eyebrow"><i class="pi pi-star-fill"></i> DESTACADA</div> }
+                  <h1 class="serif">{{ c.name }}</h1>
+                  @if (c.summary) { <p class="det-sum">{{ c.summary }}</p> }
+                  @if (c.description) { <p class="desc left">{{ c.description }}</p> }
+                  <div class="cap"><i class="pi pi-users"></i> Hasta {{ c.capacity }} persona{{ c.capacity === 1 ? '' : 's' }} · {{ c.roomsAvailable }} de {{ c.roomsTotal }} disponible{{ c.roomsTotal === 1 ? '' : 's' }} ahora</div>
+                  @if (c.attributes.length) {
+                    <div class="attrs">@for (a of c.attributes; track a.id) { <span class="chip-attr"><i [class]="a.icon || 'pi pi-check-circle'"></i> {{ a.name }}</span> }</div>
+                  }
+                  <div class="tarifas">
+                    <div class="t-head"><i class="pi pi-wallet"></i> TARIFAS</div>
+                    @for (rate of c.rates; track rate.id) {
+                      <div class="t-row"><span>{{ rate.label }}</span><strong>{{ cur(d) }} {{ rate.price | number: '1.2-2' }}</strong></div>
+                    } @empty { <div class="t-row"><span>Consultar tarifas</span></div> }
+                  </div>
+                  <button class="btn-primary full" (click)="reserveCategory(d, c.name)"><i class="pi pi-whatsapp"></i> Consultar disponibilidad</button>
+                </div>
+              </div>
+
+              @if (detailRooms().length) {
+                <h2 class="serif sub-h">Habitaciones de esta categoría</h2>
+                <div class="grid">
+                  @for (r of detailRooms(); track r.id) {
+                    <article class="room" [class.unavailable]="!r.available">
+                      <div class="room-photo small" [class.has-img]="!!roomPhoto(r)">
+                        @if (roomPhoto(r); as src) { <img class="room-img" [src]="src" alt="" loading="lazy" /> } @else { <i class="pi pi-image"></i> }
+                        <span class="badge" [class.up]="r.available">{{ r.available ? '● Disponible' : 'No disponible' }}</span>
+                        @if (r.featured) { <span class="feat"><i class="pi pi-star-fill"></i> Destacada</span> }
+                      </div>
+                      <div class="room-body">
+                        <div class="room-no">N° {{ r.number }} · PISO {{ r.floor || '-' }}</div>
+                        <h3>{{ r.name || 'Habitación ' + r.number }}</h3>
+                        @if (r.description && r.description !== c.description && r.description !== c.summary) { <p class="room-desc">{{ r.description }}</p> }
+                        @if (r.available) { <button class="btn-primary full" (click)="reserve(d, r)">Reservar</button> }
+                        @else { <button class="btn-disabled full" disabled>No disponible</button> }
+                      </div>
+                    </article>
+                  }
+                </div>
+              }
+            </div>
+          </section>
+        }
+
+        @for (s of renderSections(); track s.key) {
           @switch (s.key) {
             @case ('hero') {
               <section id="top" class="hero" [class.has-media]="heroHasMedia()">
@@ -149,44 +220,84 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
             @case ('rooms') {
               <section [id]="anchor(s.key)" class="section" [class.alt]="s.alt">
                 <div class="wrap center"><ng-container [ngTemplateOutlet]="head" [ngTemplateOutletContext]="{ $implicit: s }" /></div>
-                <div class="wrap rooms-head">
-                  <div class="count"><strong>{{ d.counts.total }}</strong> habitaciones · <strong class="ok">{{ d.counts.available }} disponibles</strong></div>
-                  <label class="only-avail"><p-toggleswitch [(ngModel)]="onlyAvailable" /><span>Solo disponibles</span></label>
-                </div>
-                <div class="wrap chips">
-                  <button class="chip" [class.active]="typeFilter() === null" (click)="setType(null)">Todos los tipos</button>
-                  @for (t of d.roomTypes; track t.id) { <button class="chip" [class.active]="typeFilter() === t.id" (click)="setType(t.id)">{{ t.name }}</button> }
-                </div>
-                <div class="wrap grid">
-                  @for (r of filteredRooms(); track r.id) {
-                    <article class="room" [class.unavailable]="!r.available">
-                      <div class="room-photo">
-                        <span class="badge" [class.up]="r.available">{{ r.available ? '● Disponible' : 'No disponible' }}</span>
-                        <i class="pi pi-image"></i>
-                        <div class="photo-text serif">Imagen no disponible</div>
-                        <div class="photo-sub">FOTOGRAFÍA PRÓXIMAMENTE</div>
-                      </div>
-                      <div class="room-body">
-                        <div class="room-no">N° {{ r.number }} · PISO {{ r.floor || '-' }}</div>
-                        <h3>{{ r.typeName }}</h3>
-                        @if (r.description) { <p class="room-desc">{{ r.description }}</p> }
-                        @if (r.attributes.length) { <div class="chip-attr"><i class="pi pi-check-circle"></i> {{ r.attributes[0].name }}</div> }
-                        <div class="cap"><i class="pi pi-users"></i> Capacidad: {{ r.capacity }} persona{{ r.capacity === 1 ? '' : 's' }}</div>
-                        @if (r.rates.length) {
-                          <div class="tarifas">
-                            <div class="t-head"><i class="pi pi-wallet"></i> TARIFAS</div>
-                            @for (rate of r.rates.slice(0, 2); track rate.label) {
-                              <div class="t-row"><span>{{ rate.label }}</span><strong>{{ cur(d) }} {{ rate.price | number: '1.2-2' }}</strong></div>
+                @if (catalog(); as cat) {
+                  @if (s.roomsMode !== 'ROOMS') {
+                    <div class="wrap cats">
+                      @for (c of cat.categories; track c.id) {
+                        <article class="cat" [class.featured]="c.featured">
+                          <button type="button" class="cat-photo" (click)="openCategory(c.id)" [attr.aria-label]="'Ver ' + c.name">
+                            @if (categoryCover(c); as src) { <img [src]="src" alt="" loading="lazy" /> } @else { <span class="ph-ic"><i class="pi pi-image"></i></span> }
+                            @if (c.featured) { <span class="feat"><i class="pi pi-star-fill"></i> Destacada</span> }
+                            @if (hasVideo(c.galleryAssetIds)) { <span class="has-vid"><i class="pi pi-video"></i> Video</span> }
+                          </button>
+                          <div class="cat-body">
+                            <h3 class="serif">{{ c.name }}</h3>
+                            @if (c.summary || c.description) { <p class="room-desc clamp">{{ c.summary || c.description }}</p> }
+                            <div class="cap"><i class="pi pi-users"></i> Hasta {{ c.capacity }} persona{{ c.capacity === 1 ? '' : 's' }}</div>
+                            @if (c.attributes.length) {
+                              <div class="attrs">
+                                @for (a of c.attributes.slice(0, 4); track a.id) { <span class="chip-attr"><i [class]="a.icon || 'pi pi-check-circle'"></i> {{ a.name }}</span> }
+                                @if (c.attributes.length > 4) { <span class="chip-attr">+{{ c.attributes.length - 4 }}</span> }
+                              </div>
                             }
-                            @if (r.rates.length > 2) { <div class="t-more">+ {{ r.rates.length - 2 }} opciones más</div> }
+                            <div class="cat-foot">
+                              @if (c.priceFrom; as pf) {
+                                <div class="from"><small>Desde</small><strong>{{ cur(d) }} {{ pf.price | number: '1.2-2' }}</strong><small>{{ pf.label }}</small></div>
+                              } @else { <div class="from"><small>Consultar tarifas</small></div> }
+                              <button class="btn-primary" (click)="openCategory(c.id)">Ver detalle</button>
+                            </div>
                           </div>
-                        }
-                        @if (r.available) { <button class="btn-primary full" (click)="reserve(d, r)">Reservar</button> }
-                        @else { <button class="btn-disabled full" disabled>No disponible</button> }
-                      </div>
-                    </article>
-                  } @empty { <p class="muted center" style="grid-column:1/-1">No hay habitaciones que coincidan con el filtro.</p> }
-                </div>
+                        </article>
+                      } @empty { <p class="muted center" style="grid-column:1/-1">Pronto publicaremos nuestras habitaciones.</p> }
+                    </div>
+                  }
+                }
+                @if (!catalog() || s.roomsMode !== 'CATEGORIES') {
+                  <div class="wrap rooms-head">
+                    <div class="count"><strong>{{ roomsList().length }}</strong> habitaciones · <strong class="ok">{{ availableCount() }} disponibles</strong></div>
+                    <label class="only-avail"><p-toggleswitch [(ngModel)]="onlyAvailable" /><span>Solo disponibles</span></label>
+                  </div>
+                  <div class="wrap chips">
+                    <button class="chip" [class.active]="typeFilter() === null" (click)="setType(null)">Todos los tipos</button>
+                    @for (t of roomTypesList(); track t.id) { <button class="chip" [class.active]="typeFilter() === t.id" (click)="setType(t.id)">{{ t.name }}</button> }
+                  </div>
+                  <div class="wrap grid">
+                    @for (r of filteredRooms(); track r.id) {
+                      <article class="room" [class.unavailable]="!r.available">
+                        <div class="room-photo" [class.has-img]="!!roomPhoto(r)">
+                          @if (roomPhoto(r); as src) { <img class="room-img" [src]="src" alt="" loading="lazy" /> }
+                          <span class="badge" [class.up]="r.available">{{ r.available ? '● Disponible' : 'No disponible' }}</span>
+                          @if (r.featured) { <span class="feat"><i class="pi pi-star-fill"></i> Destacada</span> }
+                          @if (!roomPhoto(r)) {
+                            <i class="pi pi-image"></i>
+                            <div class="photo-text serif">Imagen no disponible</div>
+                            <div class="photo-sub">FOTOGRAFÍA PRÓXIMAMENTE</div>
+                          }
+                        </div>
+                        <div class="room-body">
+                          <div class="room-no">N° {{ r.number }} · PISO {{ r.floor || '-' }}</div>
+                          <h3>{{ r.name || r.typeName }}</h3>
+                          @if (r.name) { <div class="room-type">{{ r.typeName }}</div> }
+                          @if (r.description) { <p class="room-desc">{{ r.description }}</p> }
+                          @if (r.attributes.length) { <div class="chip-attr"><i class="pi pi-check-circle"></i> {{ r.attributes[0].name }}</div> }
+                          <div class="cap"><i class="pi pi-users"></i> Capacidad: {{ r.capacity }} persona{{ r.capacity === 1 ? '' : 's' }}</div>
+                          @if (r.rates.length) {
+                            <div class="tarifas">
+                              <div class="t-head"><i class="pi pi-wallet"></i> TARIFAS</div>
+                              @for (rate of r.rates.slice(0, 2); track rate.label) {
+                                <div class="t-row"><span>{{ rate.label }}</span><strong>{{ cur(d) }} {{ rate.price | number: '1.2-2' }}</strong></div>
+                              }
+                              @if (r.rates.length > 2) { <div class="t-more">+ {{ r.rates.length - 2 }} opciones más</div> }
+                            </div>
+                          }
+                          @if (catalog()) { <button type="button" class="link-btn" (click)="openCategory(r.typeId)">Ver categoría</button> }
+                          @if (r.available) { <button class="btn-primary full" (click)="reserve(d, r)">Reservar</button> }
+                          @else { <button class="btn-disabled full" disabled>No disponible</button> }
+                        </div>
+                      </article>
+                    } @empty { <p class="muted center" style="grid-column:1/-1">No hay habitaciones que coincidan con el filtro.</p> }
+                  </div>
+                }
               </section>
             }
 
@@ -312,6 +423,14 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
           <div class="ph-empty"><i class="pi pi-eye-slash"></i> <span><b>Vista previa:</b> {{ msg }}</span></div>
         </ng-template>
 
+        <!-- MÚSICA DE AMBIENTE: solo suena cuando el visitante pulsa el botón -->
+        @if (music(); as mu) {
+          <audio #bgm [src]="mu.src" [loop]="mu.loop" preload="none" (play)="musicOn.set(true)" (pause)="musicOn.set(false)" (ended)="musicOn.set(false)"></audio>
+          <button type="button" class="music-float" [class.left]="mu.left" [class.stack]="mu.stack" (click)="toggleMusic(bgm, mu.volume)" [attr.aria-pressed]="musicOn()" [attr.aria-label]="musicOn() ? 'Pausar la música' : 'Reproducir música de ambiente'">
+            <i class="pi" [class.pi-pause]="musicOn()" [class.pi-volume-up]="!musicOn()"></i><span>{{ mu.label }}</span>
+          </button>
+        }
+
         <!-- WHATSAPP FLOTANTE -->
         @if (showWaFloat()) {
           <button class="wa-float" [class.left]="cfg().navigation.whatsapp.position === 'LEFT'" (click)="openWa(waFloatMessage())" aria-label="Escríbenos por WhatsApp">
@@ -430,6 +549,57 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
       .t-head { color: var(--muted); font-size: 0.75rem; letter-spacing: 0.1em; display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
       .t-row { display: flex; justify-content: space-between; padding: 0.2rem 0; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
       .t-more { color: var(--pr); font-size: 0.82rem; text-align: right; margin-top: 0.3rem; }
+      .room-photo.has-img { background: #000; }
+      .room-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .room-photo.small { height: 170px; }
+      .room-type { color: var(--muted); font-size: 0.85rem; margin-top: -0.25rem; }
+      .feat { position: absolute; top: 0.85rem; left: 0.85rem; background: var(--pr); color: var(--btn-tx); padding: 0.25rem 0.7rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; display: inline-flex; gap: 0.3rem; align-items: center; }
+      .link-btn { background: none; border: 0; color: var(--pr); font: inherit; font-size: 0.85rem; cursor: pointer; padding: 0; text-align: left; width: fit-content; }
+      .link-btn:hover { text-decoration: underline; }
+
+      /* CATÁLOGO · CATEGORÍAS */
+      .cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1.5rem; margin-top: 2.5rem; margin-bottom: 1rem; }
+      .cat { background: var(--sf2); border: 1px solid var(--bd); border-radius: var(--r-lg); overflow: hidden; display: flex; flex-direction: column; }
+      .cat.featured { border-color: color-mix(in srgb, var(--pr) 55%, var(--bd)); }
+      .cat-photo { position: relative; aspect-ratio: 16 / 10; border: 0; padding: 0; cursor: pointer; background: var(--photo-bg); display: block; width: 100%; overflow: hidden; }
+      .cat-photo img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.5s ease; }
+      .cat-photo:hover img { transform: scale(1.04); }
+      .cat-photo:focus-visible { outline: 2px solid var(--pr); outline-offset: -2px; }
+      .ph-ic { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; color: var(--photo-ic); font-size: 2.4rem; background: var(--photo-bg); }
+      .has-vid { position: absolute; bottom: 0.75rem; right: 0.75rem; background: rgba(0,0,0,0.6); color: #fff; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.75rem; }
+      .cat-body { padding: 1.25rem; display: flex; flex-direction: column; gap: 0.55rem; flex: 1; }
+      .cat-body h3 { margin: 0; font-size: 1.5rem; font-weight: 600; }
+      .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+      .attrs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+      .attrs .chip-attr i { color: var(--pr); }
+      .cat-foot { margin-top: auto; padding-top: 0.6rem; display: flex; align-items: flex-end; justify-content: space-between; gap: 0.8rem; flex-wrap: wrap; }
+      .from { display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+      .from small { color: var(--muted); font-size: 0.78rem; }
+      .from strong { font-size: 1.35rem; color: var(--tx); }
+
+      /* CATÁLOGO · DETALLE */
+      .detail { padding-top: 2rem; }
+      .back { background: none; border: 1px solid var(--bd2); color: var(--soft); border-radius: var(--br); padding: 0.5rem 1rem; cursor: pointer; font: inherit; font-size: 0.9rem; display: inline-flex; gap: 0.45rem; align-items: center; margin-bottom: 1.5rem; }
+      .back:hover { border-color: var(--pr); color: var(--pr); }
+      .det-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 2rem; align-items: start; }
+      .det-main { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--r-lg); display: block; background: #000; }
+      .det-thumbs { display: flex; gap: 0.5rem; margin-top: 0.6rem; overflow-x: auto; padding-bottom: 0.2rem; }
+      .det-thumbs button { position: relative; flex: none; width: 92px; height: 64px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; padding: 0; cursor: pointer; background: var(--photo-bg); }
+      .det-thumbs button.on { border-color: var(--pr); }
+      .det-thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .det-thumbs .vid { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; background: rgba(0,0,0,0.35); }
+      .det-info { display: flex; flex-direction: column; gap: 0.8rem; }
+      .det-info h1 { font-size: clamp(2rem, 4vw, 3rem); margin: 0; line-height: 1.1; font-weight: 600; text-wrap: balance; }
+      .det-sum { font-size: 1.15rem; color: var(--soft); margin: 0; }
+      .desc.left { margin: 0; }
+      h2.serif.sub-h { font-size: 1.8rem; margin: 3rem 0 1.25rem; }
+
+      /* MÚSICA */
+      .music-float { position: fixed; bottom: 1.5rem; left: auto; right: 1.5rem; z-index: 60; display: inline-flex; align-items: center; gap: 0.5rem; height: 48px; padding: 0 1.1rem; border-radius: 999px; border: 1px solid var(--bd2); background: var(--sf); color: var(--tx); cursor: pointer; font: inherit; font-size: 0.9rem; box-shadow: 0 6px 18px rgba(0,0,0,0.3); }
+      .music-float.left { right: auto; left: 1.5rem; }
+      .music-float.stack { bottom: calc(1.5rem + 70px); }
+      .music-float[aria-pressed='true'] { border-color: var(--pr); color: var(--pr); }
+      .music-float:focus-visible { outline: 2px solid var(--pr); outline-offset: 3px; }
 
       /* EXPERIENCIAS */
       .exps { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.5rem; margin-top: 2.5rem; }
@@ -502,9 +672,17 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
         .hero { min-height: 82vh; }
         .wa-float { bottom: 1rem; right: 1rem; }
         .wa-float.left { left: 1rem; }
+        .det-grid { grid-template-columns: 1fr; }
+        .cats { grid-template-columns: 1fr; }
+        .music-float { bottom: 1rem; right: 1rem; }
+        .music-float.left { left: 1rem; }
+        .music-float.stack { bottom: calc(1rem + 70px); }
+        .music-float span { display: none; }
+        .music-float { width: 48px; padding: 0; justify-content: center; }
       }
       @media (prefers-reduced-motion: reduce) {
         .slide { transition: none; }
+        .cat-photo img { transition: none; }
       }
     `,
   ],
@@ -516,6 +694,8 @@ export class LandingComponent implements OnInit, OnDestroy {
 
   private readonly api = inject(PublicApiService);
   private readonly sanitizer = inject(DomSanitizer);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
 
   readonly data = signal<PublicLanding | null>(null);
   readonly notFound = signal(false);
@@ -524,6 +704,11 @@ export class LandingComponent implements OnInit, OnDestroy {
   readonly menuOpen = signal(false);
   readonly slide = signal(0);
   readonly videoFailed = signal(false);
+  /** Category shown in detail (?categoria=<id>). */
+  readonly detailId = signal<string | null>(null);
+  readonly galleryIdx = signal(0);
+  readonly musicOn = signal(false);
+  private scrolledToHash = false;
   onlyAvailable = false;
   readonly year = new Date().getFullYear();
   private readonly reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -554,6 +739,47 @@ export class LandingComponent implements OnInit, OnDestroy {
   });
   readonly assets = computed<Record<string, PublicAsset>>(() => (this.preview ? this.previewMsg()?.assets : this.data()?.web?.assets) ?? {});
   readonly promotions = computed<PublicPromotion[]>(() => (this.preview ? this.previewMsg()?.promotions : this.data()?.web?.promotions) ?? []);
+
+  // ── FASE 03 · Catálogo (resolved on the server: only what is sold on the web) ──
+  readonly catalog = computed<ResolvedCatalog | null>(() => (this.preview ? this.previewMsg()?.catalog : this.data()?.web?.catalog) ?? null);
+  /** Rooms shown by the room grid: the catalog when there is one, otherwise the usual list. */
+  readonly roomsList = computed<PublicRoom[]>(() => {
+    const c = this.catalog();
+    if (!c) return this.data()?.rooms ?? [];
+    return c.rooms.map((r) => ({
+      id: r.id, number: r.number, floor: r.floor, available: r.available, typeId: r.typeId, typeName: r.typeName,
+      description: r.description || null, capacity: r.capacity, attributes: r.attributes, rates: r.rates,
+      name: r.name, featured: r.featured, galleryAssetIds: r.galleryAssetIds,
+    }));
+  });
+  readonly roomTypesList = computed(() => {
+    const c = this.catalog();
+    return c ? c.categories.map((k) => ({ id: k.id, name: k.name })) : this.data()?.roomTypes ?? [];
+  });
+  readonly availableCount = computed(() => this.roomsList().filter((r) => r.available).length);
+  readonly detail = computed<ResolvedCategory | null>(() => {
+    const id = this.detailId();
+    return id ? this.catalog()?.categories.find((c) => c.id === id) ?? null : null;
+  });
+  readonly detailRooms = computed(() => {
+    const c = this.detail();
+    return c ? this.roomsList().filter((r) => r.typeId === c.id) : [];
+  });
+  /** In the category detail only the footer follows. */
+  readonly renderSections = computed<RenderSection[]>(() => (this.detail() ? this.sections().filter((s) => s.key === 'footer') : this.sections()));
+
+  /** Background music button (never plays by itself). */
+  readonly music = computed(() => {
+    if (this.legacy()) return null;
+    const m = this.cfg().navigation.music;
+    const a = m?.enabled && m.assetId ? this.assets()[m.assetId] : undefined;
+    if (!a || a.kind !== 'AUDIO' || !a.audio) return null;
+    const wa = this.cfg().navigation.whatsapp;
+    return {
+      src: mediaUrl(a.audio) ?? '', loop: m.loop, volume: m.volume, label: m.label || 'Música',
+      left: m.position === 'LEFT', stack: this.showWaFloat() && wa.position === m.position,
+    };
+  });
 
   readonly brand = computed(() => this.cfg().identity.displayName || this.data()?.hotel.name || '');
   readonly logo = computed(() => {
@@ -642,7 +868,7 @@ export class LandingComponent implements OnInit, OnDestroy {
   readonly filteredRooms = computed<PublicRoom[]>(() => {
     const d = this.data();
     if (!d) return [];
-    let rooms = d.rooms;
+    let rooms = this.roomsList();
     const t = this.typeFilter();
     if (t) rooms = rooms.filter((r) => r.typeId === t);
     if (this.onlyAvailable) rooms = rooms.filter((r) => r.available);
@@ -735,8 +961,12 @@ export class LandingComponent implements OnInit, OnDestroy {
     this.originalTitle = document.title;
     this.originalFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.getAttribute('href') ?? null;
     if (!this.branchId) return;
+    this.route.queryParamMap.subscribe((q) => {
+      const id = q.get('categoria');
+      if (id !== this.detailId()) { this.detailId.set(id); this.galleryIdx.set(0); }
+    });
     this.api.landing(this.branchId).subscribe({
-      next: (res) => this.data.set(res.data),
+      next: (res) => { this.data.set(res.data); this.scrollToHashSoon(); },
       error: () => this.notFound.set(true),
     });
     if (this.preview && window.parent !== window) {
@@ -760,7 +990,19 @@ export class LandingComponent implements OnInit, OnDestroy {
     if (msg?.type !== 'rizzos-web-preview' || !msg.site) return;
     this.videoFailed.set(false);
     if (this.slide() >= (msg.site.hero.carouselAssetIds.length || 1)) this.slide.set(0);
+    // A different background audio stops the current one.
+    if (this.previewMsg()?.site.navigation.music?.assetId !== msg.site.navigation.music?.assetId) this.musicOn.set(false);
     this.previewMsg.set(msg);
+    this.scrollToHashSoon();
+  }
+
+  /** Opening the page at #habitaciones (links, redirect from /habitaciones, preview of the catalog). */
+  private scrollToHashSoon(): void {
+    if (this.scrolledToHash) return;
+    const hash = window.location.hash.replace('#', '');
+    if (!hash) return;
+    this.scrolledToHash = true;
+    setTimeout(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }), 350);
   }
 
   private isEmpty(s: SectionConfig, d: PublicLanding | null): boolean {
@@ -772,7 +1014,7 @@ export class LandingComponent implements OnInit, OnDestroy {
       case 'social': return !this.socials().length;
       case 'club': return true;
       case 'services': return false;
-      case 'rooms': return false;
+      case 'rooms': { const c = this.catalog(); return !!c && !c.categories.length; }
       default: return !d;
     }
   }
@@ -824,6 +1066,54 @@ export class LandingComponent implements OnInit, OnDestroy {
       this.openWa(this.waFloatMessage());
     } else if (t.value) {
       window.open(t.value, /^https?:\/\//i.test(t.value) ? '_blank' : '_self', 'noopener');
+    }
+  }
+
+  // ── Catálogo ──
+  openCategory(id: string): void {
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { categoria: id }, queryParamsHandling: 'merge' });
+    window.scrollTo({ top: 0 });
+  }
+  closeCategory(): void {
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { categoria: null }, queryParamsHandling: 'merge' }).then(() => {
+      setTimeout(() => document.getElementById(this.anchor('rooms'))?.scrollIntoView({ block: 'start' }), 60);
+    });
+  }
+  /** Cover + gallery of a category, without repeats, only files that exist. */
+  galleryOf(c: ResolvedCategory): PublicAsset[] {
+    const ids = [...new Set([c.coverAssetId, ...c.galleryAssetIds].filter((x): x is string => !!x))];
+    return ids.map((id) => this.assets()[id]).filter((a): a is PublicAsset => !!a && a.kind !== 'AUDIO');
+  }
+  categoryCover(c: ResolvedCategory): string | null {
+    const first = this.galleryOf(c)[0];
+    return first ? this.thumbSrc(first, 'md') : null;
+  }
+  /** Photo of a room card: its own gallery, otherwise its category cover. */
+  roomPhoto(r: PublicRoom): string | null {
+    const own = (r.galleryAssetIds ?? []).map((id) => this.assets()[id]).find((a) => !!a && a.kind !== 'AUDIO');
+    if (own) return this.thumbSrc(own, 'md');
+    const cat = this.catalog()?.categories.find((c) => c.id === r.typeId);
+    return cat ? this.categoryCover(cat) : null;
+  }
+  hasVideo(ids: string[]): boolean {
+    return ids.some((id) => this.assets()[id]?.kind === 'VIDEO');
+  }
+  thumbSrc(a: PublicAsset, size: 'md' | 'sm' = 'sm'): string | null {
+    return a.kind === 'VIDEO' ? mediaUrl(a.poster?.[size] ?? null) : mediaUrl(a[size] ?? a.lg);
+  }
+  mediaSrc(p: string | null | undefined): string | null {
+    return mediaUrl(p ?? null);
+  }
+  reserveCategory(d: PublicLanding, name: string): void {
+    this.openWa(`Hola, quisiera consultar disponibilidad para ${name} en ${this.brand() || d.hotel.name}.`);
+  }
+  /** Plays/pauses the background music. It only ever starts from this click. */
+  toggleMusic(a: HTMLAudioElement, volume: number): void {
+    if (a.paused) {
+      a.volume = Math.min(1, Math.max(0.05, volume / 100));
+      void a.play().catch(() => this.musicOn.set(false));
+    } else {
+      a.pause();
     }
   }
 

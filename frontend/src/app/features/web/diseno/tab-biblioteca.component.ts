@@ -6,7 +6,7 @@ import { ButtonModule } from 'primeng/button';
 import { PrimeTemplate } from 'primeng/api';
 import { mediaUrl } from '../site-model';
 import { FOLDER_LABEL, MEDIA_FOLDERS, type MediaFolder, type MediaItem } from '../services/web-site-api.service';
-import { thumbOf } from './media-picker.component';
+import { formatDuration, thumbOf } from './media-picker.component';
 import { WebDesignStore, formatBytes } from './web-design.store';
 
 @Component({
@@ -18,7 +18,7 @@ import { WebDesignStore, formatBytes } from './web-design.store';
       <div class="top">
         <div>
           <h3><i class="pi pi-images"></i> Biblioteca multimedia</h3>
-          <p class="sub">Archivos de la web de esta sucursal. Las fotos se optimizan al subirlas (WebP en 3 tamaños, sin datos de ubicación); los videos se guardan tal cual.</p>
+          <p class="sub">Archivos de la web de esta sucursal. Las fotos se optimizan al subirlas (WebP en 3 tamaños, sin datos de ubicación); los videos y audios se guardan tal cual.</p>
         </div>
         @if (store.canEdit) {
           <div class="ups">
@@ -27,7 +27,7 @@ import { WebDesignStore, formatBytes } from './web-design.store';
             </select>
             <label class="btn-main">
               <i class="pi pi-upload"></i> Subir archivos
-              <input type="file" hidden multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" (change)="upload($event)" />
+              <input type="file" hidden multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,audio/wav,.mp3,.m4a,.ogg,.wav" (change)="upload($event)" />
             </label>
           </div>
         }
@@ -36,7 +36,7 @@ import { WebDesignStore, formatBytes } from './web-design.store';
       @if (store.storage(); as st) {
         <div class="quota" [attr.aria-label]="'Espacio usado ' + fb(st.usedBytes) + ' de ' + fb(st.quotaBytes)">
           <div class="bar"><span [style.width.%]="(st.usedBytes / st.quotaBytes) * 100"></span></div>
-          <small>{{ fb(st.usedBytes) }} de {{ fb(st.quotaBytes) }} usados · Fotos hasta {{ fb(store.limits().imageMaxBytes) }} (JPG, PNG, WebP) · Videos hasta {{ fb(store.limits().videoMaxBytes) }} y {{ store.limits().videoMaxSeconds }} s (MP4 H.264 o WebM)</small>
+          <small>{{ fb(st.usedBytes) }} de {{ fb(st.quotaBytes) }} usados · Fotos hasta {{ fb(store.limits().imageMaxBytes) }} (JPG, PNG, WebP) · Videos hasta {{ fb(store.limits().videoMaxBytes) }} y {{ store.limits().videoMaxSeconds }} s (MP4 H.264 o WebM) · Audios hasta {{ fb(store.limits().audioMaxBytes) }} y {{ store.limits().audioMaxSeconds / 60 }} min (MP3, M4A, OGG, WAV)</small>
         </div>
       }
       @for (u of store.uploads(); track u.id) {
@@ -52,6 +52,7 @@ import { WebDesignStore, formatBytes } from './web-design.store';
           <button type="button" [class.on]="kind() === ''" (click)="kind.set('')">Todos</button>
           <button type="button" [class.on]="kind() === 'IMAGE'" (click)="kind.set('IMAGE')"><i class="pi pi-image"></i> Imágenes</button>
           <button type="button" [class.on]="kind() === 'VIDEO'" (click)="kind.set('VIDEO')"><i class="pi pi-video"></i> Videos</button>
+          <button type="button" [class.on]="kind() === 'AUDIO'" (click)="kind.set('AUDIO')"><i class="pi pi-volume-up"></i> Audios</button>
         </div>
         <select class="sel w" [ngModel]="folder()" (ngModelChange)="folder.set($event)" aria-label="Carpeta">
           <option value="">Todas las carpetas</option>
@@ -73,7 +74,8 @@ import { WebDesignStore, formatBytes } from './web-design.store';
           @for (m of items(); track m.id) {
             <article class="card">
               <button type="button" class="ph" (click)="open(m)" [attr.aria-label]="'Ver ' + m.name">
-                @if (thumbOf(m); as t) { <img [src]="t" [alt]="m.name" loading="lazy" /> } @else { <i class="pi pi-video"></i> }
+                @if (thumbOf(m); as t) { <img [src]="t" [alt]="m.name" loading="lazy" /> } @else { <i class="pi" [class.pi-volume-up]="m.kind === 'AUDIO'" [class.pi-video]="m.kind !== 'AUDIO'"></i> }
+                @if (m.kind === 'AUDIO') { <span class="play"><i class="pi pi-volume-up"></i>{{ m.durationSec ? ' ' + dur(m.durationSec) : '' }}</span> }
                 @if (m.kind === 'VIDEO') { <span class="play"><i class="pi pi-play"></i>{{ m.durationSec ? ' ' + (m.durationSec | number: '1.0-0') + ' s' : '' }}</span> }
               </button>
               <div class="body">
@@ -95,7 +97,7 @@ import { WebDesignStore, formatBytes } from './web-design.store';
             <tbody>
               @for (m of items(); track m.id) {
                 <tr (click)="open(m)" tabindex="0" (keydown.enter)="open(m)">
-                  <td>@if (thumbOf(m); as t) { <img [src]="t" alt="" /> }</td>
+                  <td>@if (thumbOf(m); as t) { <img [src]="t" alt="" /> } @else if (m.kind === 'AUDIO') { <i class="pi pi-volume-up"></i> }</td>
                   <td><strong>{{ m.name }}</strong><br /><small>{{ m.originalName }}</small></td>
                   <td>{{ fmt(m) }}{{ m.width ? ' · ' + m.width + '×' + m.height : '' }}</td>
                   <td class="num">{{ fb(m.sizeBytes) }}<br /><small>original {{ fb(m.originalSizeBytes) }}</small></td>
@@ -116,6 +118,8 @@ import { WebDesignStore, formatBytes } from './web-design.store';
           <div class="media">
             @if (m.kind === 'VIDEO') {
               <video [src]="url(m.video)" [poster]="url(m.poster?.md) || ''" controls muted playsinline preload="metadata"></video>
+            } @else if (m.kind === 'AUDIO') {
+              <div class="audio-box"><i class="pi pi-volume-up"></i><audio [src]="url(m.audio)" controls preload="metadata"></audio></div>
             } @else {
               <img [src]="url(m.md)" [alt]="m.name" />
             }
@@ -150,7 +154,7 @@ import { WebDesignStore, formatBytes } from './web-design.store';
                   <button type="button" class="btn-lite" (click)="startRename(m)"><i class="pi pi-pencil"></i> Renombrar / mover</button>
                   <label class="btn-lite">
                     <i class="pi pi-refresh"></i> Reemplazar
-                    <input type="file" hidden [accept]="m.kind === 'VIDEO' ? 'video/mp4,video/webm' : 'image/jpeg,image/png,image/webp'" (change)="replace($event, m)" />
+                    <input type="file" hidden [accept]="m.kind === 'VIDEO' ? 'video/mp4,video/webm' : m.kind === 'AUDIO' ? 'audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,audio/wav,.mp3,.m4a,.ogg,.wav' : 'image/jpeg,image/png,image/webp'" (change)="replace($event, m)" />
                   </label>
                   @if (store.canDelete) {
                     <button type="button" class="btn-lite danger" [disabled]="m.usage.published.length > 0" [title]="m.usage.published.length ? 'Está en la página publicada' : ''" (click)="askDelete(m)"><i class="pi pi-trash"></i> Eliminar</button>
@@ -218,6 +222,8 @@ import { WebDesignStore, formatBytes } from './web-design.store';
     @media (max-width: 760px) { .det { grid-template-columns: 1fr; } }
     .media { background: rgba(0,0,0,0.25); border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 220px; }
     .media img, .media video { width: 100%; max-height: 60vh; object-fit: contain; display: block; }
+    .audio-box { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 2.5rem 1rem; font-size: 2.4rem; color: var(--p-text-muted-color, #a1a1aa); }
+    .audio-box audio { width: 100%; max-width: 32rem; }
     dl { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 0.8rem; margin: 0 0 1rem; font-size: 0.83rem; }
     dt { color: var(--p-text-muted-color, #a1a1aa); }
     dd { margin: 0; word-break: break-word; }
@@ -237,7 +243,8 @@ export class TabBibliotecaComponent {
   uploadFolder: MediaFolder = 'FOTOS';
 
   readonly q = signal('');
-  readonly kind = signal<'' | 'IMAGE' | 'VIDEO'>('');
+  readonly kind = signal<'' | 'IMAGE' | 'VIDEO' | 'AUDIO'>('');
+  readonly dur = formatDuration;
   readonly folder = signal<MediaFolder | ''>('');
   readonly usageFilter = signal<'' | 'used' | 'unused'>('');
   readonly view = signal<'grid' | 'list'>('grid');
@@ -269,6 +276,7 @@ export class TabBibliotecaComponent {
   }
   fmt(m: MediaItem): string {
     if (m.kind === 'VIDEO') return m.mime === 'video/webm' ? 'WebM' : 'MP4';
+    if (m.kind === 'AUDIO') return ({ 'audio/mpeg': 'MP3', 'audio/mp4': 'M4A', 'audio/ogg': 'OGG', 'audio/wav': 'WAV' } as Record<string, string>)[m.mime] ?? 'Audio';
     return 'WebP';
   }
   url(p: string | null | undefined): string | null {
@@ -285,7 +293,11 @@ export class TabBibliotecaComponent {
     const input = ev.target as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     input.value = '';
-    for (const f of files) await this.store.upload(f, f.type.startsWith('video/') && this.uploadFolder === 'FOTOS' ? 'VIDEOS' : this.uploadFolder);
+    for (const f of files) {
+      const isAudio = f.type.startsWith('audio/') || /\.(mp3|m4a|ogg|wav)$/i.test(f.name);
+      const folder = isAudio && this.uploadFolder === 'FOTOS' ? 'AUDIO' : f.type.startsWith('video/') && this.uploadFolder === 'FOTOS' ? 'VIDEOS' : this.uploadFolder;
+      await this.store.upload(f, folder);
+    }
   }
   async replace(ev: Event, m: MediaItem): Promise<void> {
     const input = ev.target as HTMLInputElement;

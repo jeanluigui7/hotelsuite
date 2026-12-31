@@ -1,6 +1,6 @@
 import { Component, Input, OnInit, inject, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { TagModule } from 'primeng/tag';
 import { PublicApiService, type PublicRooms } from './public-api.service';
 
@@ -65,6 +65,7 @@ import { PublicApiService, type PublicRooms } from './public-api.service';
 })
 export class LandingRoomsComponent implements OnInit {
   private readonly api = inject(PublicApiService);
+  private readonly router = inject(Router);
   @Input() branchId = '';
 
   readonly data = signal<PublicRooms | null>(null);
@@ -76,7 +77,14 @@ export class LandingRoomsComponent implements OnInit {
       return;
     }
     this.api.rooms(this.branchId).subscribe({
-      next: (res) => this.data.set(res.data),
+      next: (res) => {
+        // With a published web (FASE 03) the catalog lives in the main page.
+        if (res.data.published) {
+          void this.router.navigate(['/landing', this.branchId], { fragment: 'habitaciones', replaceUrl: true });
+          return;
+        }
+        this.data.set(res.data);
+      },
       error: () => this.notFound.set(true),
     });
   }

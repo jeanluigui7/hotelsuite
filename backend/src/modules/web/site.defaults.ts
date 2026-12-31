@@ -1,4 +1,4 @@
-import { type SectionConfig, type SectionKey, type SiteConfig } from './site.schema';
+import { EMPTY_CATALOG, type SectionConfig, type SectionKey, type SiteConfig } from './site.schema';
 
 /**
  * Initial draft for a branch that has never edited its web. It proposes an original RIZZOS identity
@@ -9,7 +9,7 @@ import { type SectionConfig, type SectionKey, type SiteConfig } from './site.sch
 export function initialSiteConfig(input: { branchName: string; hasLogo: boolean; welcome: string }): SiteConfig {
   const name = input.branchName.trim() || 'nuestro hotel';
   const sec = (key: SectionKey, enabled: boolean, eyebrow: string, title: string, subtitle = '', extra: Partial<SectionConfig> = {}): SectionConfig => ({
-    key, enabled, eyebrow, title, subtitle, description: '', mediaAssetIds: [], items: [], embedInHero: false, showMap: true, ...extra,
+    key, enabled, eyebrow, title, subtitle, description: '', mediaAssetIds: [], items: [], embedInHero: false, showMap: true, roomsMode: 'CATEGORIES', ...extra,
   });
   return {
     schemaVersion: 1,
@@ -57,6 +57,9 @@ export function initialSiteConfig(input: { branchName: string; hasLogo: boolean;
       ],
       whatsapp: { enabled: true, message: 'Hola, quisiera información sobre disponibilidad.', position: 'RIGHT' },
       social: { inHeader: false, inFooter: true },
+      music: { enabled: false, assetId: null, label: '', position: 'LEFT', volume: 50, loop: true },
     },
+    // Catálogo sin configurar: la web muestra lo de siempre hasta que se publique un catálogo.
+    catalog: EMPTY_CATALOG,
   };
 }

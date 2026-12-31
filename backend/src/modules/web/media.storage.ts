@@ -15,6 +15,8 @@ export const MEDIA_ROOT = path.resolve(env.MEDIA_DIR);
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const VIDEO_MAX_BYTES = 40 * 1024 * 1024;
 export const VIDEO_MAX_SECONDS = 60;
+export const AUDIO_MAX_BYTES = 15 * 1024 * 1024;
+export const AUDIO_MAX_SECONDS = 600;
 export const BRANCH_QUOTA_BYTES = 3 * 1024 * 1024 * 1024;
 
 const IMAGE_SIZES = { lg: 2400, md: 1200, sm: 480 } as const;
@@ -26,6 +28,7 @@ export interface Variants {
   md?: string;
   sm?: string;
   video?: string;
+  audio?: string;
   poster?: ImageFiles | null;
 }
 
@@ -141,6 +144,55 @@ export async function storeVideo(branchId: string, assetId: string, buf: Buffer,
   return { file, mime: isWebm ? 'video/webm' : 'video/mp4', bytes: buf.length, durationSec };
 }
 
+export type AudioMime = 'audio/mpeg' | 'audio/mp4' | 'audio/ogg' | 'audio/wav';
+
+export interface StoredAudio {
+  file: string;
+  mime: AudioMime;
+  bytes: number;
+  durationSec: number | null;
+}
+
+/** WAV duration from the RIFF header (byte rate) — null if the header is not the usual PCM layout. */
+function wavDuration(buf: Buffer): number | null {
+  try {
+    const byteRate = buf.readUInt32LE(28);
+    const data = buf.indexOf('data', 12);
+    if (!byteRate || data < 0) return null;
+    return buf.readUInt32LE(data + 4) / byteRate;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Audio files are stored as uploaded (no re-encoding). The real content decides the format, not the
+ * extension: MP3, M4A (AAC), OGG or WAV.
+ */
+export async function storeAudio(branchId: string, assetId: string, buf: Buffer, version: number, clientDuration: number | null): Promise<StoredAudio> {
+  const head = (a: number, b: number): string => (buf.length >= b ? buf.toString('latin1', a, b) : '');
+  let mime: AudioMime | null = null;
+  let ext = '';
+  let duration: number | null = null;
+  if (head(0, 3) === 'ID3' || (buf.length > 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) { mime = 'audio/mpeg'; ext = 'mp3'; }
+  else if (head(0, 4) === 'OggS') { mime = 'audio/ogg'; ext = 'ogg'; }
+  else if (head(0, 4) === 'RIFF' && head(8, 12) === 'WAVE') { mime = 'audio/wav'; ext = 'wav'; duration = wavDuration(buf); }
+  else if (head(4, 8) === 'ftyp') {
+    if (head(8, 12) === 'qt  ') throw new ValidationError('Formato de audio no permitido. Use MP3, M4A, OGG o WAV.');
+    mime = 'audio/mp4'; ext = 'm4a'; duration = mp4Duration(buf);
+  }
+  if (!mime) throw new ValidationError('Formato de audio no permitido. Use MP3, M4A, OGG o WAV.');
+  const durationSec = duration ?? clientDuration;
+  if (durationSec !== null && durationSec > AUDIO_MAX_SECONDS + 0.5) {
+    throw new ValidationError(`El audio dura ${Math.round(durationSec / 60)} min; el máximo es ${AUDIO_MAX_SECONDS / 60} min.`);
+  }
+  const dir = assetDir(branchId, assetId);
+  await fs.mkdir(dir, { recursive: true });
+  const file = `audio-v${version}.${ext}`;
+  await fs.writeFile(path.join(dir, file), buf);
+  return { file, mime, bytes: buf.length, durationSec };
+}
+
 /** Deletes the given files of one asset (missing files are ignored). */
 export async function removeFiles(branchId: string, assetId: string, files: string[]): Promise<void> {
   const dir = assetDir(branchId, assetId);
@@ -153,5 +205,5 @@ export async function removeAssetDir(branchId: string, assetId: string): Promise
 }
 
 export function variantFiles(v: Variants): string[] {
-  return [v.lg, v.md, v.sm, v.video, v.poster?.lg, v.poster?.md, v.poster?.sm].filter((x): x is string => !!x);
+  return [v.lg, v.md, v.sm, v.video, v.audio, v.poster?.lg, v.poster?.md, v.poster?.sm].filter((x): x is string => !!x);
 }

@@ -4,9 +4,9 @@ import { MessageService } from 'primeng/api';
 import { Observable, firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/auth/auth.service';
 import type { ApiResponse } from '../../../core/models/api-response.model';
-import type { PublicAsset, SiteConfig } from '../site-model';
+import type { CatalogConfig, PublicAsset, ResolvedCatalog, SiteConfig } from '../site-model';
 import {
-  WebSiteApiService, type MediaFolder, type MediaItem, type MediaList, type SiteState,
+  WebSiteApiService, type CatalogSource, type ImportPhotosResult, type MediaFolder, type MediaItem, type MediaList, type SiteState,
 } from '../services/web-site-api.service';
 
 export interface UploadJob { id: string; name: string; progress: number; error: string | null }
@@ -20,6 +20,31 @@ export const formatBytes = (n: number): string => {
   if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 };
+
+const AUDIO_EXT: Record<string, string> = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/mp4', ogg: 'audio/ogg', oga: 'audio/ogg', wav: 'audio/wav' };
+const AUDIO_TYPES = ['audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave'];
+
+/** Audio file with a usable MIME type (some systems report .m4a/.wav without one). Null = not audio. */
+function asAudio(file: File): File | null {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (file.type.startsWith('audio/')) return file;
+  if (!file.type && AUDIO_EXT[ext]) return new File([file], file.name, { type: AUDIO_EXT[ext] });
+  return null;
+}
+
+/** Reads the duration of a local audio file (null if the browser cannot tell). */
+function inspectAudio(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('audio');
+    const done = (d: number | null): void => { URL.revokeObjectURL(url); resolve(d); };
+    const timer = setTimeout(() => done(null), 8000);
+    a.preload = 'metadata';
+    a.onloadedmetadata = () => { clearTimeout(timer); done(Number.isFinite(a.duration) ? a.duration : null); };
+    a.onerror = () => { clearTimeout(timer); done(null); };
+    a.src = url;
+  });
+}
 
 /** Reads duration/size of a local video and grabs a frame (≈1 s) as JPEG for its poster image. */
 function inspectVideo(file: File): Promise<{ duration: number | null; width: number | null; height: number | null; poster: Blob | null }> {
@@ -80,7 +105,9 @@ export class WebDesignStore {
 
   readonly media = signal<MediaItem[]>([]);
   readonly storage = signal<MediaList['storage'] | null>(null);
-  readonly limits = signal<MediaList['limits']>({ imageMaxBytes: 10 * 1024 * 1024, videoMaxBytes: 40 * 1024 * 1024, videoMaxSeconds: 60 });
+  readonly limits = signal<MediaList['limits']>({
+    imageMaxBytes: 10 * 1024 * 1024, videoMaxBytes: 40 * 1024 * 1024, videoMaxSeconds: 60, audioMaxBytes: 15 * 1024 * 1024, audioMaxSeconds: 600,
+  });
   readonly uploads = signal<UploadJob[]>([]);
 
   /** Local edits not yet saved to the server draft. */
@@ -93,6 +120,68 @@ export class WebDesignStore {
   readonly mediaById = computed(() => new Map(this.media().map((m) => [m.id, m])));
   /** Library as the public page/preview expects it. */
   readonly assetMap = computed<Record<string, PublicAsset>>(() => Object.fromEntries(this.media().map((m) => [m.id, m])));
+
+  // ── FASE 03 · Catálogo web ──
+  /** PMS data for the catalog editor (loaded on demand). */
+  readonly catalogSource = signal<CatalogSource | null>(null);
+  /** Draft catalog resolved with the public rule, for the preview. */
+  readonly previewCatalog = signal<ResolvedCatalog | null>(null);
+  private previewTimer: ReturnType<typeof setTimeout> | null = null;
+  private previewSeq = 0;
+
+  /** Catalog being edited: the saved decisions, or the starting proposal (today's page) if never configured. */
+  readonly catalog = computed<CatalogConfig | null>(() => {
+    const d = this.draft();
+    const src = this.catalogSource();
+    if (!d) return null;
+    if (d.catalog.initialized) return d.catalog;
+    return src ? src.seed : null;
+  });
+
+  loadCatalogSource(): void {
+    this.api.catalogSource().subscribe({
+      next: (r) => this.catalogSource.set(r.data),
+      error: (e) => this.toastError(e, 'No se pudieron cargar las categorías y habitaciones del PMS.'),
+    });
+  }
+
+  /** Edits the catalog; the first edit turns the starting proposal into saved decisions. */
+  updateCatalog(fn: (c: CatalogConfig) => void): void {
+    const seed = this.catalogSource()?.seed;
+    this.update((cfg) => {
+      if (!cfg.catalog.initialized) {
+        if (!seed) return;
+        cfg.catalog = structuredClone(seed);
+      }
+      fn(cfg.catalog);
+    });
+  }
+
+  /** Asks the server to resolve the draft catalog (same rule as the public page), debounced. */
+  refreshPreviewCatalog(): void {
+    const d = this.draft();
+    if (!d) return;
+    if (this.previewTimer) clearTimeout(this.previewTimer);
+    const seq = ++this.previewSeq;
+    this.previewTimer = setTimeout(() => {
+      this.api.catalogPreview(d.catalog).subscribe({
+        next: (r) => { if (seq === this.previewSeq) this.previewCatalog.set(r.data.catalog); },
+        error: (e) => this.toastError(e, 'No se pudo preparar la vista previa del catálogo.'),
+      });
+    }, 350);
+  }
+
+  /** Copies the PMS photo of each room into the library. Returns null on error. */
+  async importRoomPhotos(roomIds: string[]): Promise<ImportPhotosResult | null> {
+    try {
+      const r = await firstValueFrom(this.api.importRoomPhotos(roomIds));
+      this.loadMedia();
+      return r.data;
+    } catch (e) {
+      this.toastError(e, 'No se pudieron importar las fotos del PMS.');
+      return null;
+    }
+  }
 
   load(): void {
     this.loading.set(true);
@@ -197,6 +286,9 @@ export class WebDesignStore {
   /** Client-side checks first (friendly messages), then upload with progress. Returns the stored item. */
   async upload(file: File, folder: MediaFolder, replaceId?: string): Promise<MediaItem | null> {
     const lim = this.limits();
+    const audioFile = asAudio(file);
+    if (audioFile) file = audioFile;
+    const isAudio = !!audioFile;
     const isVideo = file.type.startsWith('video/');
     const isImage = file.type.startsWith('image/');
     const job: UploadJob = { id: Math.random().toString(36).slice(2), name: file.name, progress: 0, error: null };
@@ -204,13 +296,20 @@ export class WebDesignStore {
       this.messages.add({ severity: 'warn', summary: file.name, detail: msg, life: 7000 });
       return null;
     };
-    if (!isVideo && !isImage) return fail('Solo se permiten fotografías (JPG, PNG, WebP) y videos cortos (MP4, WebM).');
+    if (!isVideo && !isImage && !isAudio) return fail('Solo se permiten fotografías (JPG, PNG, WebP), videos cortos (MP4, WebM) y audios (MP3, M4A, OGG, WAV).');
+    if (isAudio && !AUDIO_TYPES.includes(file.type)) return fail('Formato de audio no permitido. Use MP3, M4A, OGG o WAV.');
+    if (isAudio && file.size > lim.audioMaxBytes) return fail(`El audio pesa ${formatBytes(file.size)}; el máximo es ${formatBytes(lim.audioMaxBytes)}.`);
     if (isImage && !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return fail('Formato de imagen no permitido. Use JPG, PNG o WebP.');
     if (isVideo && !['video/mp4', 'video/webm'].includes(file.type)) return fail('Formato de video no permitido. Use MP4 (H.264) o WebM.');
     if (isImage && file.size > lim.imageMaxBytes) return fail(`La imagen pesa ${formatBytes(file.size)}; el máximo es ${formatBytes(lim.imageMaxBytes)}.`);
     if (isVideo && file.size > lim.videoMaxBytes) return fail(`El video pesa ${formatBytes(file.size)}; el máximo es ${formatBytes(lim.videoMaxBytes)}.`);
 
     let extra: { duration: number | null; width: number | null; height: number | null; poster: Blob | null } = { duration: null, width: null, height: null, poster: null };
+    if (isAudio) {
+      const duration = await inspectAudio(file);
+      if (duration && duration > lim.audioMaxSeconds + 0.5) return fail(`El audio dura ${Math.round(duration / 60)} min; el máximo es ${lim.audioMaxSeconds / 60} min.`);
+      extra = { ...extra, duration };
+    }
     if (isVideo) {
       extra = await inspectVideo(file);
       if (extra.duration && extra.duration > lim.videoMaxSeconds + 0.5) return fail(`El video dura ${Math.round(extra.duration)} s; el máximo es ${lim.videoMaxSeconds} s.`);
@@ -259,6 +358,8 @@ export class WebDesignStore {
         if (!newId) {
           swapped.hero.carouselAssetIds = swapped.hero.carouselAssetIds.filter(Boolean);
           for (const s of swapped.sections) s.mediaAssetIds = s.mediaAssetIds.filter(Boolean);
+          for (const t of swapped.catalog.types) t.galleryAssetIds = t.galleryAssetIds.filter(Boolean);
+          for (const r of swapped.catalog.rooms) r.galleryAssetIds = r.galleryAssetIds.filter(Boolean);
         }
         this.draft.set(swapped);
       } else {

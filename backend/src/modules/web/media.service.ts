@@ -6,16 +6,19 @@ import { requireActiveBranch } from '../../shared/scope';
 import { AppError, NotFoundError, ValidationError } from '../../shared/errors';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { siteRepository } from './site.repository';
-import { parseVariants, siteService, toPublicAsset } from './site.service';
+import { siteService } from './site.service';
+import { parseVariants, toPublicAsset } from './asset.view';
 import {
-  BRANCH_QUOTA_BYTES, IMAGE_MAX_BYTES, VIDEO_MAX_BYTES, VIDEO_MAX_SECONDS,
-  removeAssetDir, removeFiles, storeImage, storeVideo, variantFiles, type Variants,
+  AUDIO_MAX_BYTES, AUDIO_MAX_SECONDS, BRANCH_QUOTA_BYTES, IMAGE_MAX_BYTES, VIDEO_MAX_BYTES, VIDEO_MAX_SECONDS,
+  removeAssetDir, removeFiles, storeAudio, storeImage, storeVideo, variantFiles, type Variants,
 } from './media.storage';
 
-export const MEDIA_FOLDERS = ['FOTOS', 'VIDEOS', 'BANNERS', 'LOGOS', 'PROMOCIONES', 'GENERAL'] as const;
+export const MEDIA_FOLDERS = ['FOTOS', 'HABITACIONES', 'VIDEOS', 'AUDIO', 'BANNERS', 'LOGOS', 'PROMOCIONES', 'GENERAL'] as const;
+export type MediaKind = 'IMAGE' | 'VIDEO' | 'AUDIO';
+const KIND_NOUN: Record<MediaKind, string> = { IMAGE: 'la imagen', VIDEO: 'el video', AUDIO: 'el audio' };
 
 export const listMediaSchema = z.object({
-  kind: z.enum(['IMAGE', 'VIDEO']).optional(),
+  kind: z.enum(['IMAGE', 'VIDEO', 'AUDIO']).optional(),
   folder: z.enum(MEDIA_FOLDERS).optional(),
   q: z.string().trim().max(100).optional(),
 });
@@ -51,10 +54,11 @@ export function registerMediaUsageProvider(p: UsageProvider): void {
 
 const baseName = (file: string): string => file.replace(/\.[^.]+$/, '').slice(0, 200) || 'archivo';
 
-function kindOf(file: UploadedFile): 'IMAGE' | 'VIDEO' {
+function kindOf(file: UploadedFile): MediaKind {
   if (file.mimetype.startsWith('video/')) return 'VIDEO';
   if (file.mimetype.startsWith('image/')) return 'IMAGE';
-  throw new ValidationError('Solo se permiten fotografías (JPG, PNG, WebP) y videos cortos (MP4, WebM).');
+  if (file.mimetype.startsWith('audio/')) return 'AUDIO';
+  throw new ValidationError('Solo se permiten fotografías (JPG, PNG, WebP), videos cortos (MP4, WebM) y audios (MP3, M4A, OGG, WAV).');
 }
 
 async function usageOf(branchId: string) {
@@ -87,7 +91,7 @@ function view(a: MediaAsset, u: Awaited<ReturnType<typeof usageOf>>, names: Map<
 }
 
 interface StoredResult {
-  kind: 'IMAGE' | 'VIDEO';
+  kind: MediaKind;
   variants: Variants;
   mime: string;
   bytes: number;
@@ -103,6 +107,14 @@ async function storeUpload(branchId: string, assetId: string, version: number, f
     if (file.size > IMAGE_MAX_BYTES) throw new ValidationError('La imagen supera el máximo de 10 MB.');
     const img = await storeImage(branchId, assetId, file.buffer, version);
     return { kind, variants: { ...img.files }, mime: 'image/webp', bytes: img.bytes, width: img.width, height: img.height, durationSec: null };
+  }
+  if (kind === 'AUDIO') {
+    if (file.size > AUDIO_MAX_BYTES) throw new ValidationError('El audio supera el máximo de 15 MB.');
+    if (meta.durationSec !== undefined && meta.durationSec > AUDIO_MAX_SECONDS + 0.5) {
+      throw new ValidationError(`El audio dura ${Math.round(meta.durationSec / 60)} min; el máximo es ${AUDIO_MAX_SECONDS / 60} min.`);
+    }
+    const aud = await storeAudio(branchId, assetId, file.buffer, version, meta.durationSec ?? null);
+    return { kind, variants: { audio: aud.file }, mime: aud.mime, bytes: aud.bytes, width: null, height: null, durationSec: aud.durationSec };
   }
   if (file.size > VIDEO_MAX_BYTES) throw new ValidationError('El video supera el máximo de 40 MB.');
   if (meta.durationSec !== undefined && meta.durationSec > VIDEO_MAX_SECONDS + 0.5) {
@@ -141,7 +153,10 @@ export const mediaService = {
     return {
       items: rows.map((r) => view(r, u, names)),
       storage: { usedBytes: used, quotaBytes: BRANCH_QUOTA_BYTES },
-      limits: { imageMaxBytes: IMAGE_MAX_BYTES, videoMaxBytes: VIDEO_MAX_BYTES, videoMaxSeconds: VIDEO_MAX_SECONDS },
+      limits: {
+        imageMaxBytes: IMAGE_MAX_BYTES, videoMaxBytes: VIDEO_MAX_BYTES, videoMaxSeconds: VIDEO_MAX_SECONDS,
+        audioMaxBytes: AUDIO_MAX_BYTES, audioMaxSeconds: AUDIO_MAX_SECONDS,
+      },
     };
   },
 
@@ -157,7 +172,7 @@ export const mediaService = {
       await removeAssetDir(branchId, id).catch(() => undefined);
       throw e;
     }
-    const folder = meta.folder === 'GENERAL' && stored.kind === 'VIDEO' ? 'VIDEOS' : meta.folder;
+    const folder = meta.folder !== 'GENERAL' ? meta.folder : stored.kind === 'VIDEO' ? 'VIDEOS' : stored.kind === 'AUDIO' ? 'AUDIO' : 'GENERAL';
     const row = await siteRepository.createAsset({
       id, branchId, kind: stored.kind, folder,
       name: meta.name || baseName(file.originalname), originalName: file.originalname.slice(0, 300),
@@ -167,7 +182,7 @@ export const mediaService = {
     });
     void recordActivity(scope, {
       activity: 'WEB_MEDIA_UPLOADED', area: 'WEB', reference: row.name, entityId: row.id,
-      detail: `Subió ${row.kind === 'VIDEO' ? 'el video' : 'la imagen'} «${row.name}» a la biblioteca web`,
+      detail: `Subió ${KIND_NOUN[row.kind as MediaKind] ?? 'el archivo'} «${row.name}» a la biblioteca web`,
     });
     return this.one(branchId, row.id);
   },
@@ -197,7 +212,8 @@ export const mediaService = {
     const row = await siteRepository.findAsset(branchId, id);
     if (!row) throw new NotFoundError('Archivo no encontrado');
     if (kindOf(file) !== row.kind) {
-      throw new ValidationError(row.kind === 'VIDEO' ? 'Este archivo es un video: reemplácelo por otro video.' : 'Este archivo es una imagen: reemplácelo por otra imagen.');
+      const same: Record<string, string> = { VIDEO: 'Este archivo es un video: reemplácelo por otro video.', AUDIO: 'Este archivo es un audio: reemplácelo por otro audio.' };
+      throw new ValidationError(same[row.kind] ?? 'Este archivo es una imagen: reemplácelo por otra imagen.');
     }
     await checkQuota(branchId, file.size + (poster?.size ?? 0));
     const u = await usageOf(branchId);
@@ -233,7 +249,8 @@ export const mediaService = {
     } catch (e) {
       // Leave the current files intact; drop anything half-written for the new version.
       const partial = ['lg', 'md', 'sm', 'poster-lg', 'poster-md', 'poster-sm'].map((v) => `${v}-v${version}.webp`)
-        .concat([`video-v${version}.mp4`, `video-v${version}.webm`]);
+        .concat([`video-v${version}.mp4`, `video-v${version}.webm`])
+        .concat(['mp3', 'm4a', 'ogg', 'wav'].map((e) => `audio-v${version}.${e}`));
       await removeFiles(branchId, id, partial).catch(() => undefined);
       throw e;
     }

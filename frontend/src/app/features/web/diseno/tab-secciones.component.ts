@@ -103,6 +103,16 @@ const CLUB_DEFAULT: LandingClubConfig = { showClub: false, showLevels: false, sh
                       <p-toggleswitch [ngModel]="s.embedInHero" (ngModelChange)="set('embedInHero', $event)" [disabled]="!store.canEdit" ariaLabel="Buscador dentro de la portada" />
                     </div>
                   }
+                  @if (s.key === 'rooms') {
+                    <div class="field"><span class="lbl">Cómo se muestra el catálogo</span>
+                      <div class="seg" role="radiogroup" aria-label="Modo del catálogo">
+                        <button type="button" role="radio" [attr.aria-checked]="s.roomsMode === 'CATEGORIES'" [class.on]="s.roomsMode === 'CATEGORIES'" [disabled]="!store.canEdit" (click)="set('roomsMode', 'CATEGORIES')">Por categorías</button>
+                        <button type="button" role="radio" [attr.aria-checked]="s.roomsMode === 'ROOMS'" [class.on]="s.roomsMode === 'ROOMS'" [disabled]="!store.canEdit" (click)="set('roomsMode', 'ROOMS')">Por habitaciones</button>
+                        <button type="button" role="radio" [attr.aria-checked]="s.roomsMode === 'BOTH'" [class.on]="s.roomsMode === 'BOTH'" [disabled]="!store.canEdit" (click)="set('roomsMode', 'BOTH')">Ambas</button>
+                      </div>
+                    </div>
+                    <p class="hint"><i class="pi pi-th-large"></i><span>Qué categorías y habitaciones se publican, sus fotos, textos y tarifas se eligen en <a routerLink="/web/catalogo">Catálogo web</a>.</span></p>
+                  }
                   @if (s.key === 'location') {
                     <div class="row-sw">
                       <div><strong>Mostrar mapa</strong><small>Mapa de Google con la dirección del Hotel{{ hotel()?.address ? ': ' + hotel()?.address : ' (el Hotel no tiene dirección)' }}.</small></div>
