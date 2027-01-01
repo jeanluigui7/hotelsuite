@@ -3,6 +3,7 @@ import { DecimalPipe } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import { TagModule } from 'primeng/tag';
 import { PublicApiService, type PublicRooms } from './public-api.service';
+import { WebTrackerService } from './web-tracker.service';
 
 @Component({
   selector: 'app-landing-rooms',
@@ -66,6 +67,7 @@ import { PublicApiService, type PublicRooms } from './public-api.service';
 export class LandingRoomsComponent implements OnInit {
   private readonly api = inject(PublicApiService);
   private readonly router = inject(Router);
+  private readonly tracker = inject(WebTrackerService);
   @Input() branchId = '';
 
   readonly data = signal<PublicRooms | null>(null);
@@ -84,6 +86,7 @@ export class LandingRoomsComponent implements OnInit {
           return;
         }
         this.data.set(res.data);
+        this.tracker.track(this.branchId, 'PAGE_VIEW', {}, 'rooms-page');
       },
       error: () => this.notFound.set(true),
     });

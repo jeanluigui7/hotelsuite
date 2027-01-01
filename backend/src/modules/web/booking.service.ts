@@ -14,6 +14,7 @@ import { reservationsConfigService } from '../reservations-config/reservations-c
 import { bookingRepository } from './booking.repository';
 import { bookingTerms, type BookingCategory, type BookingRate, type PublicBooking } from './booking.view';
 import { siteService } from './site.service';
+import { attributionSchema, eventsService } from './events.service';
 
 /**
  * WEB · FASE 04 — Reservas online. The public page can quote and send a reservation REQUEST. Every
@@ -58,6 +59,8 @@ export const requestSchema = quoteSchema.extend({
   elapsedMs: z.coerce.number().int().min(0).default(0),
   // FASE 05: promotion the client came from (only a note for reception; the web never applies discounts).
   promotionId: z.string().trim().max(64).nullable().optional(),
+  // FASE 06: anonymous attribution of the visit (random ids + where it came from) for Estadísticas.
+  tracking: attributionSchema.optional().catch(undefined),
 });
 export type RequestDto = z.infer<typeof requestSchema>;
 
@@ -184,7 +187,7 @@ export const bookingService = {
     return quoteView(await plan(branchId, booking, q), q.rooms);
   },
 
-  async request(branchId: string, dto: RequestDto, ip: string) {
+  async request(branchId: string, dto: RequestDto, ip: string, userAgent?: string) {
     // Bots: hidden field filled or form sent faster than a person can fill it.
     if (dto.website.trim() || dto.elapsedMs < MIN_FILL_MS) throw new ValidationError('No se pudo enviar la solicitud. Revisa los datos e inténtalo nuevamente.');
     const { branch, booking, rules } = await loadBooking(branchId);
@@ -258,6 +261,10 @@ export const bookingService = {
 
     const created = await reservationsService.create(webScope(branchId), input, { linkPeople: false });
     ipRecord(ipKey, now);
+    // FASE 06 · Estadísticas: the request joins its visit (source, promotion). Never blocks the answer.
+    void eventsService.record(branchId, 'BOOKING_SUBMIT', dto.tracking ?? {}, userAgent, {
+      roomTypeId: p.category.id, promotionId: promo?.id ?? null, reservationId: created.id, force: true,
+    });
 
     waEvents.notify(WEB_REQUEST_EVENT, {
       branchId,

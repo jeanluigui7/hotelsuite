@@ -16,7 +16,7 @@ export const bookingController = {
   async request(req: Request, res: Response): Promise<void> {
     const { id } = branchParam.parse(req.params);
     const dto = requestSchema.parse(req.body);
-    res.status(201).json(ok(await bookingService.request(id, dto, req.ip ?? 'unknown')));
+    res.status(201).json(ok(await bookingService.request(id, dto, req.ip ?? 'unknown', req.get('user-agent'))));
   },
   async context(req: Request, res: Response): Promise<void> {
     if (!req.scope) throw new UnauthorizedError();

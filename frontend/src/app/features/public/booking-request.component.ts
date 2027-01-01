@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import type { BookingRate, PublicBooking } from '../web/site-model';
 import { PublicApiService, type BookingQuote, type BookingRequestResult } from './public-api.service';
+import { WebTrackerService } from './web-tracker.service';
 
 export interface BookingPreset {
   typeId?: string | null; from?: string; to?: string; guests?: number;
@@ -250,6 +251,7 @@ const errMsg = (e: unknown, fallback: string): string =>
 })
 export class BookingRequestComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly api = inject(PublicApiService);
+  private readonly tracker = inject(WebTrackerService);
 
   @Input({ required: true }) branchId = '';
   @Input({ required: true }) booking!: PublicBooking;
@@ -322,7 +324,11 @@ export class BookingRequestComponent implements OnInit, AfterViewInit, OnDestroy
       this.quoteTimer = setTimeout(() => {
         this.quoting.set(true);
         this.api.bookingQuote(this.branchId, q).subscribe({
-          next: (r) => { if (seq !== this.quoteSeq) return; this.quote.set(r.data); this.quoteError.set(''); this.quoting.set(false); },
+          next: (r) => {
+            if (seq !== this.quoteSeq) return;
+            this.quote.set(r.data); this.quoteError.set(''); this.quoting.set(false);
+            this.tracker.track(this.branchId, 'QUOTE', { roomTypeId: q.typeId, promotionId: this.preset.promotionId ?? null }, q.typeId);
+          },
           error: (e) => { if (seq !== this.quoteSeq) return; this.quote.set(null); this.quoteError.set(errMsg(e, 'No se pudo consultar la disponibilidad.')); this.quoting.set(false); },
         });
       }, 400);
@@ -345,6 +351,7 @@ export class BookingRequestComponent implements OnInit, AfterViewInit, OnDestroy
     this.lastFocus = document.activeElement as HTMLElement | null;
     this.openedAt = Date.now();
     document.body.style.overflow = 'hidden';
+    if (!this.preview) this.tracker.track(this.branchId, 'BOOKING_OPEN', { roomTypeId: this.typeId() || null, promotionId: this.preset.promotionId ?? null });
   }
 
   ngAfterViewInit(): void {
@@ -446,6 +453,7 @@ export class BookingRequestComponent implements OnInit, AfterViewInit, OnDestroy
       },
       parking: { required: this.parking, vehicles: this.parking ? 1 : 0 },
       promotionId: this.preset.promotionId || null,
+      tracking: this.tracker.attribution(),
       note: this.note.trim(), acceptTerms: this.accept, website: this.website, elapsedMs: Date.now() - this.openedAt,
     }).subscribe({
       next: (r) => { this.sending.set(false); this.result.set(r.data); this.box?.nativeElement.scrollTo({ top: 0 }); },
@@ -460,6 +468,7 @@ export class BookingRequestComponent implements OnInit, AfterViewInit, OnDestroy
 
   sendWa(r: BookingRequestResult): void {
     if (!this.waNumber) return;
+    this.tracker.track(this.branchId, 'WHATSAPP_CLICK');
     const text = `Hola, envié la solicitud de reserva ${r.code} (${r.categoryName}) en ${this.brand || r.hotel}. Quedo atento(a) a la confirmación.`;
     window.open(`https://wa.me/${this.waNumber}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
   }

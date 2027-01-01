@@ -6,6 +6,7 @@ import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { PublicApiService, type PublicLanding, type PublicRoom } from './public-api.service';
 import { BookingRequestComponent, type BookingPreset } from './booking-request.component';
+import { WebTrackerService, type WebTrackType } from './web-tracker.service';
 import {
   SERIF_FONTS, fontsHref, legacySiteConfig, mediaUrl,
   type PreviewMessage, type PublicAsset, type PublicBooking, type PublicPromotion, type PublicServices, type ResolvedCatalog, type ResolvedCategory, type SectionConfig, type SectionKey, type SiteConfig,
@@ -422,8 +423,8 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
                     @if (legacy()) {
                       @if (d.hotel.phone) { <div class="c-item"><i class="pi pi-phone"></i> {{ d.hotel.phone }}</div> }
                     } @else {
-                      @if (d.hotel.landline) { <a class="c-item" [href]="'tel:' + d.hotel.landline"><i class="pi pi-phone"></i> {{ d.hotel.landline }}</a> }
-                      @if (d.hotel.mobile) { <a class="c-item" [href]="'tel:' + d.hotel.mobile"><i class="pi pi-mobile"></i> {{ d.hotel.mobile }}</a> }
+                      @if (d.hotel.landline) { <a class="c-item" [href]="'tel:' + d.hotel.landline" (click)="track('PHONE_CLICK')"><i class="pi pi-phone"></i> {{ d.hotel.landline }}</a> }
+                      @if (d.hotel.mobile) { <a class="c-item" [href]="'tel:' + d.hotel.mobile" (click)="track('PHONE_CLICK')"><i class="pi pi-mobile"></i> {{ d.hotel.mobile }}</a> }
                     }
                     @if (d.hotel.email) { <a class="c-item" [href]="'mailto:' + d.hotel.email"><i class="pi pi-envelope"></i> {{ d.hotel.email }}</a> }
                     @if (d.hotel.address) { <div class="c-item"><i class="pi pi-map-marker"></i> {{ d.hotel.address }}</div> }
@@ -766,6 +767,7 @@ export class LandingComponent implements OnInit, OnDestroy {
   private readonly sanitizer = inject(DomSanitizer);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly tracker = inject(WebTrackerService);
 
   readonly data = signal<PublicLanding | null>(null);
   readonly notFound = signal(false);
@@ -1042,9 +1044,10 @@ export class LandingComponent implements OnInit, OnDestroy {
     this.route.queryParamMap.subscribe((q) => {
       const id = q.get('categoria');
       if (id !== this.detailId()) { this.detailId.set(id); this.galleryIdx.set(0); }
+      if (id) this.track('CATEGORY_VIEW', { roomTypeId: id }, id);
     });
     this.api.landing(this.branchId).subscribe({
-      next: (res) => { this.data.set(res.data); this.scrollToHashSoon(); },
+      next: (res) => { this.data.set(res.data); this.scrollToHashSoon(); this.track('PAGE_VIEW', {}, 'page'); },
       error: () => this.notFound.set(true),
     });
     if (this.preview && window.parent !== window) {
@@ -1190,6 +1193,7 @@ export class LandingComponent implements OnInit, OnDestroy {
   }
   /** FASE 05 · promotion button: booking form (tagged with the promotion) or WhatsApp. */
   promoAction(d: PublicLanding, p: PublicPromotion): void {
+    this.track('PROMO_CLICK', { promotionId: p.id });
     if (p.cta === 'BOOKING' && this.bookingOn()) {
       const typeId = p.roomTypeId && this.bookable(p.roomTypeId) ? p.roomTypeId : null;
       this.openBooking({ typeId, promotionId: p.id, promotionName: p.name });
@@ -1232,6 +1236,13 @@ export class LandingComponent implements OnInit, OnDestroy {
   openWa(text: string): void {
     const num = this.waNumber();
     if (!num) return;
+    this.track('WHATSAPP_CLICK');
     window.open(`https://wa.me/${num}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  }
+
+  /** FASE 06 · anonymous measurement (never from the editor preview). */
+  track(type: WebTrackType, extra: { roomTypeId?: string | null; promotionId?: string | null } = {}, once?: string): void {
+    if (this.preview || !this.branchId) return;
+    this.tracker.track(this.branchId, type, extra, once);
   }
 }

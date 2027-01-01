@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { asyncHandler } from '../../shared/async-handler';
 import { publicController } from './public.controller';
 import { bookingController } from '../web/booking.controller';
-import { bookingQuoteLimiter, bookingRequestLimiter } from '../../middlewares/rate-limit.middleware';
+import { statsController } from '../web/stats.controller';
+import { bookingQuoteLimiter, bookingRequestLimiter, webEventLimiter } from '../../middlewares/rate-limit.middleware';
 
 // PUBLIC endpoints — no authentication, for the landing pages. Read-only except the reservation
 // request (WEB · FASE 04), which creates a TENTATIVE reservation through the Reservas module.
@@ -15,3 +16,6 @@ publicRouter.get('/public/branches/:id/landing', asyncHandler(publicController.l
 // WEB · FASE 04 — Reservas online (only when the published web has online booking turned on).
 publicRouter.get('/public/branches/:id/booking/quote', bookingQuoteLimiter, asyncHandler(bookingController.quote));
 publicRouter.post('/public/branches/:id/booking/requests', bookingRequestLimiter, asyncHandler(bookingController.request));
+
+// WEB · FASE 06 — anonymous measurement of the page (no IP, no cookies, no personal data).
+publicRouter.post('/public/branches/:id/events', webEventLimiter, asyncHandler(statsController.track));

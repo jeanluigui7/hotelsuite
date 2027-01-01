@@ -2,7 +2,7 @@ import { Routes } from '@angular/router';
 
 /**
  * WEB Y RESERVAS ONLINE. Resumen (F01), Diseño y contenido (F02), Catálogo web (F03) y Reservas online
- * (F04) funcionales; el resto preparado
+ * (F04), Promociones y servicios (F05) y Estadísticas (F06) funcionales; el resto preparado
  * (sin funcionalidad todavía) y enlazado a los módulos del PMS que ya gestionan esos datos.
  */
 const pending = () => import('./web-pendiente.component').then((m) => m.WebPendienteComponent);
@@ -36,14 +36,7 @@ export default [
   },
   {
     path: 'estadisticas',
-    loadComponent: pending,
-    data: {
-      title: 'Estadísticas',
-      icon: 'pi-chart-line',
-      description: 'Rendimiento de la web y de las reservas online.',
-      items: ['Visitas a la web y al catálogo.', 'Solicitudes y reservas originadas en la web.', 'Conversión por categoría.'],
-      links: [],
-    },
+    loadComponent: () => import('./estadisticas/web-estadisticas.component').then((m) => m.WebEstadisticasComponent),
   },
   {
     path: 'configuracion',

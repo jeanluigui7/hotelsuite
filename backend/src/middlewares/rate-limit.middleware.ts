@@ -50,3 +50,12 @@ export const bookingRequestLimiter = rateLimit({
   legacyHeaders: false,
   handler: (_req, res) => res.status(429).json(tooMany),
 });
+
+/** WEB · FASE 06 — anonymous events of the public page (a visit sends a handful; extra ones get 429). */
+export const webEventLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json(tooMany),
+});

@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import type { ApiResponse } from '../../core/models/api-response.model';
+import type { WebAttribution } from './web-tracker.service';
 import type { PublicAsset, PublicBooking, PublicPromotion, PublicServices, ResolvedCatalog, SiteConfig } from '../web/site-model';
 
 export interface PublicBranch {
@@ -54,6 +55,8 @@ export interface BookingRequestBody extends BookingQuoteQuery {
   note: string; acceptTerms: boolean; website: string; elapsedMs: number;
   /** FASE 05: promotion the client came from (reception validates it). */
   promotionId?: string | null;
+  /** FASE 06: anonymous attribution of the visit (Estadísticas). */
+  tracking?: WebAttribution;
 }
 export interface BookingRequestResult extends BookingQuote {
   code: string | null; hotel: string; message: string; responseTime: string; advancePct: number;

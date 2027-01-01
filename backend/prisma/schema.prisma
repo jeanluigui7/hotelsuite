@@ -3250,3 +3250,24 @@ model MediaAsset {
 
   @@index([branchId, deletedAt])
 }
+
+/// WEB · FASE 06 — evento anónimo de la web pública (visitas, vistas de categoría, cotizaciones,
+/// formulario, solicitudes y clics). Sin IP, sin cookies ni datos personales: visitorId/sessionId son
+/// aleatorios generados en el navegador. Se conserva 13 meses (borrado automático). Sin FK a propósito.
+model WebEvent {
+  id            String   @id @default(uuid())
+  branchId      String
+  type          String // PAGE_VIEW | CATEGORY_VIEW | QUOTE | BOOKING_OPEN | BOOKING_SUBMIT | PROMO_CLICK | WHATSAPP_CLICK | PHONE_CLICK
+  visitorId     String?  @db.NVarChar(40)
+  sessionId     String?  @db.NVarChar(40)
+  device        String   @default("DESKTOP") @db.NVarChar(20) // MOBILE | TABLET | DESKTOP
+  source        String   @default("DIRECT") @db.NVarChar(20) // DIRECT | GOOGLE | FACEBOOK | INSTAGRAM | WHATSAPP | TIKTOK | OTHER_SEARCH | OTHER_SITE | CAMPAIGN
+  campaign      String?  @db.NVarChar(120) // utm_source / utm_campaign
+  roomTypeId    String?  @db.NVarChar(64)
+  promotionId   String?  @db.NVarChar(64)
+  reservationId String?  @db.NVarChar(64)
+  createdAt     DateTime @default(now())
+
+  @@index([branchId, createdAt])
+  @@index([createdAt])
+}

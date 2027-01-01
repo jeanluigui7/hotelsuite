@@ -7,6 +7,7 @@ import { webController } from './web.controller';
 import { catalogController, mediaController, parseUpload, siteController } from './site.controller';
 import { bookingController } from './booking.controller';
 import { offersController } from './offers.controller';
+import { statsController } from './stats.controller';
 
 /**
  * WEB Y RESERVAS ONLINE. Same permission family as the previous Landing config (settings):
@@ -44,3 +45,6 @@ webRouter.get('/web/booking/context', requirePermission('settings', 'view'), asy
 
 // FASE 05 · Promociones y servicios (the draft/publish endpoints are the site ones).
 webRouter.get('/web/offers/source', requirePermission('settings', 'view'), asyncHandler(offersController.source));
+
+// FASE 06 · Estadísticas (solo lectura: eventos anónimos de la web + reservas con origen Web).
+webRouter.get('/web/stats', requirePermission('settings', 'view'), asyncHandler(statsController.stats));
