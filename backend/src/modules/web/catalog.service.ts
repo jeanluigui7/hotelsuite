@@ -6,9 +6,12 @@ import { AppError } from '../../shared/errors';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { catalogRepository } from './catalog.repository';
 import { siteRepository } from './site.repository';
-import { catalogSchema, type CatalogConfig } from './site.schema';
+import { bookingSchema, catalogSchema, type BookingConfig, type CatalogConfig } from './site.schema';
 import { BRANCH_QUOTA_BYTES, IMAGE_MAX_BYTES, removeAssetDir, storeImage } from './media.storage';
 import { toPublicAsset, type PublicAsset } from './asset.view';
+import { isPernoctaRate } from '../reservations/reservation-pricing';
+import { reservationsConfigService } from '../reservations-config/reservations-config.service';
+import { resolveBooking } from './booking.view';
 
 /**
  * WEB · FASE 03 — Catálogo web. The web config only stores web decisions (published, featured, order,
@@ -19,7 +22,8 @@ import { toPublicAsset, type PublicAsset } from './asset.view';
  * and must not be blocked by critical maintenance. Availability comes live from the operation.
  */
 
-export const previewCatalogSchema = z.object({ catalog: catalogSchema });
+// FASE 04: the draft booking rules travel with the catalog so the preview shows the request form too.
+export const previewCatalogSchema = z.object({ catalog: catalogSchema, booking: bookingSchema.optional() });
 export const importPhotosSchema = z.object({ roomIds: z.array(z.string().uuid()).min(1).max(300) });
 
 type PmsTypes = Awaited<ReturnType<typeof catalogRepository.roomTypes>>;
@@ -30,7 +34,8 @@ interface Source {
 }
 
 export interface CatalogAttribute { id: string; name: string; icon: string | null }
-export interface CatalogRate { id: string; label: string; durationMinutes: number; price: number }
+/** `pernocta` = overnight rate (same rule as check-in and Reservas); the rest are by the hour. */
+export interface CatalogRate { id: string; label: string; durationMinutes: number; price: number; pernocta: boolean }
 export interface ResolvedCategory {
   id: string;
   name: string;
@@ -122,7 +127,7 @@ export function resolveCatalog(config: CatalogConfig, src: Source): ResolvedCata
     const chosen = new Set(c.rateIds);
     const rates: CatalogRate[] = t.rates
       .filter((r) => isActive(r.status) && chosen.has(r.id))
-      .map((r) => ({ id: r.id, label: r.label, durationMinutes: r.durationMinutes, price: Number(r.price) }));
+      .map((r) => ({ id: r.id, label: r.label, durationMinutes: r.durationMinutes, price: Number(r.price), pernocta: isPernoctaRate(r) }));
     const cheapest = rates.reduce<CatalogRate | null>((m, r) => (!m || r.price < m.price ? r : m), null);
 
     const own = src.rooms
@@ -210,10 +215,15 @@ export const catalogService = {
   },
 
   /** Resolves a DRAFT catalog for the preview (same rule as the public page). */
-  async preview(scope: RequestScope, catalog: CatalogConfig) {
+  async preview(scope: RequestScope, catalog: CatalogConfig, booking?: BookingConfig) {
     const branchId = requireActiveBranch(scope);
-    const resolved = resolveCatalog(catalog, await loadSource(branchId));
-    return { catalog: resolved, assets: await assetsMap(branchId, resolvedAssetIds(resolved)) };
+    const [src, politicas] = await Promise.all([loadSource(branchId), reservationsConfigService.getForBranch(branchId)]);
+    const resolved = resolveCatalog(catalog, src);
+    return {
+      catalog: resolved,
+      assets: await assetsMap(branchId, resolvedAssetIds(resolved)),
+      booking: booking ? resolveBooking(booking, resolved, politicas) : null,
+    };
   },
 
   /** Public page: resolution of the PUBLISHED catalog. */

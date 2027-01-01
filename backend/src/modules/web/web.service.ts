@@ -49,13 +49,15 @@ export const webService = {
     const branch = await webRepository.branch(branchId);
     if (!branch) throw new NotFoundError('Sucursal no encontrada');
 
-    const [types, rooms, settings, waInstances, promos, site] = await Promise.all([
+    const [types, rooms, settings, waInstances, promos, site, bookingPub, bookingStates] = await Promise.all([
       webRepository.roomTypes(branchId),
       webRepository.rooms(branchId),
       webRepository.settings(branchId, ['landing.welcome', 'landing.club']),
       webRepository.whatsappInstances(branchId),
       webRepository.activePromotionsChannels(branchId, new Date()),
       siteService.summaryInfo(branchId),
+      siteService.publishedBooking(branchId),
+      siteService.bookingStates(branchId),
     ]);
     const setting = (k: string): string | undefined => settings.find((s) => s.key === k)?.value;
 
@@ -148,12 +150,21 @@ export const webService = {
         detail: `${landingPromos} activa(s); se muestran solo si la sección Promociones está activa y publicada`,
         route: '/fidelizacion/promociones',
       },
-      {
-        key: 'booking', label: 'Reservas online',
-        state: 'NOT_CONFIGURED',
-        detail: 'Aún no disponible: la web solo muestra disponibilidad',
-        route: '/web/reservas-online',
-      },
+      // FASE 04 · what the PUBLISHED web really offers (REQUEST only if some category is bookable).
+      bookingPub?.booking.mode === 'REQUEST'
+        ? {
+            key: 'booking', label: 'Reservas online', state: 'OK' as const,
+            detail: `Solicitudes de reserva activas · ${bookingPub.booking.categories.length} categoría(s) reservable(s)`,
+            route: '/web/reservas-online',
+          }
+        : {
+            key: 'booking', label: 'Reservas online',
+            state: (bookingStates.draft?.enabled && bookingStates.draft.mode === 'REQUEST' ? 'PENDING' : 'NOT_CONFIGURED') as 'PENDING' | 'NOT_CONFIGURED',
+            detail: bookingStates.draft?.enabled && bookingStates.draft.mode === 'REQUEST'
+              ? 'Configuradas en el borrador, sin publicar'
+              : bookingPub ? 'Activas solo como consulta por WhatsApp' : 'Desactivadas: la web consulta por WhatsApp',
+            route: '/web/reservas-online',
+          },
     ];
 
     return {

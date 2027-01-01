@@ -61,9 +61,11 @@ export class WebPreviewComponent {
   private lastCatalogJson = '';
 
   constructor() {
-    // The catalog is resolved on the server against the live PMS (same rule as the public page).
+    // The catalog (and the booking rules, FASE 04) are resolved on the server against the live PMS
+    // (same rule as the public page).
     effect(() => {
-      const json = JSON.stringify(this.store.draft()?.catalog ?? null);
+      const d = this.store.draft();
+      const json = JSON.stringify([d?.catalog ?? null, d?.booking ?? null]);
       if (json === this.lastCatalogJson) return;
       this.lastCatalogJson = json;
       this.store.refreshPreviewCatalog();
@@ -81,6 +83,7 @@ export class WebPreviewComponent {
     return {
       type: 'rizzos-web-preview', site: d, assets: this.store.assetMap(), promotions: this.store.state()?.promotions ?? [],
       catalog: this.store.previewCatalog(),
+      booking: this.store.previewBooking(),
     };
   });
 

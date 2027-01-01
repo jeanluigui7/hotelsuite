@@ -173,6 +173,47 @@ export const catalogSchema = z.object({
 export type CatalogConfig = z.infer<typeof catalogSchema>;
 export const EMPTY_CATALOG: CatalogConfig = { initialized: false, types: [], rooms: [] };
 
+// ── FASE 04 · Reservas online ───────────────────────────────────────────────────────────────────
+// Rules for requesting a reservation from the web. A web request always enters the existing Reservas
+// module as a TENTATIVE reservation (origin WEB, no room assigned); reception confirms it. No online
+// payments. Commercial rules (advances, conditions, tolerance) are read from Políticas de reservas.
+const bookingTypeSchema = z.object({
+  roomTypeId: uuid,
+  rateIds: z.array(uuid).max(40).default([]), // rates bookable online (subset of the ones published in the catalog)
+});
+
+const fieldRule = z.enum(['HIDDEN', 'OPTIONAL', 'REQUIRED']);
+
+export const bookingSchema = z.object({
+  enabled: z.boolean().default(false),
+  // WHATSAPP = today's behavior (the web only sends a WhatsApp message); REQUEST = reservation request form.
+  mode: z.enum(['WHATSAPP', 'REQUEST']).default('WHATSAPP'),
+  types: z.array(bookingTypeSchema).max(200).default([]), // categories bookable online
+  allowNights: z.boolean().default(true),
+  allowHours: z.boolean().default(false),
+  minAdvanceHours: z.number().int().min(0).max(720).default(2),
+  maxAdvanceDays: z.number().int().min(1).max(730).default(90),
+  minNights: z.number().int().min(1).max(60).default(1),
+  maxNights: z.number().int().min(1).max(60).default(14),
+  maxRooms: z.number().int().min(1).max(5).default(2),
+  documentField: fieldRule.default('OPTIONAL'),
+  emailField: fieldRule.default('OPTIONAL'),
+  allowParking: z.boolean().default(false),
+  requireTerms: z.boolean().default(true),
+  successMessage: text(600),
+  responseTime: text(120),
+  perPhonePerDay: z.number().int().min(1).max(20).default(3),
+  perIpPerHour: z.number().int().min(1).max(50).default(5),
+}).superRefine((b, ctx) => {
+  if (b.minNights > b.maxNights) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Las noches mínimas no pueden superar a las máximas', path: ['minNights'] });
+  if (new Set(b.types.map((t) => t.roomTypeId)).size !== b.types.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Categoría repetida en reservas online' });
+  if (b.enabled && b.mode === 'REQUEST' && !b.allowNights && !b.allowHours) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Reservas online: permite al menos una modalidad (por noches o por horas)', path: ['allowNights'] });
+  }
+});
+export type BookingConfig = z.infer<typeof bookingSchema>;
+export const DEFAULT_BOOKING: BookingConfig = bookingSchema.parse({});
+
 export const siteConfigSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   identity: identitySchema,
@@ -187,6 +228,7 @@ export const siteConfigSchema = z.object({
   }),
   navigation: navigationSchema,
   catalog: catalogSchema.default(EMPTY_CATALOG),
+  booking: bookingSchema.default(DEFAULT_BOOKING),
 });
 export type SiteConfig = z.infer<typeof siteConfigSchema>;
 export type SectionConfig = SiteConfig['sections'][number];

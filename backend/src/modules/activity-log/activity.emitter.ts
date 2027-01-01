@@ -44,7 +44,8 @@ async function resolveShift(branchId: string | null, userId: string | null): Pro
 export async function recordActivity(scope: RequestScope, input: RecordActivityInput): Promise<void> {
   try {
     const branchId = input.branchId !== undefined ? input.branchId : scope.activeBranchId;
-    const userId = input.userId !== undefined ? input.userId : scope.userId;
+    // '' = action without a PMS user (e.g. a reservation request from the public web) → null.
+    const userId = (input.userId !== undefined ? input.userId : scope.userId) || null;
     const shift = input.shift ?? (await resolveShift(branchId, userId));
     await prisma.activityLog.create({
       data: {

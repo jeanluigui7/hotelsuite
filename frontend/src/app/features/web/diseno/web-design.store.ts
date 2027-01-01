@@ -4,7 +4,7 @@ import { MessageService } from 'primeng/api';
 import { Observable, firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/auth/auth.service';
 import type { ApiResponse } from '../../../core/models/api-response.model';
-import type { CatalogConfig, PublicAsset, ResolvedCatalog, SiteConfig } from '../site-model';
+import type { BookingConfig, CatalogConfig, PublicAsset, PublicBooking, ResolvedCatalog, SiteConfig } from '../site-model';
 import {
   WebSiteApiService, type CatalogSource, type ImportPhotosResult, type MediaFolder, type MediaItem, type MediaList, type SiteState,
 } from '../services/web-site-api.service';
@@ -126,6 +126,8 @@ export class WebDesignStore {
   readonly catalogSource = signal<CatalogSource | null>(null);
   /** Draft catalog resolved with the public rule, for the preview. */
   readonly previewCatalog = signal<ResolvedCatalog | null>(null);
+  /** FASE 04 · draft booking rules resolved with the public rule, for the preview. */
+  readonly previewBooking = signal<PublicBooking | null>(null);
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
   private previewSeq = 0;
 
@@ -164,11 +166,20 @@ export class WebDesignStore {
     if (this.previewTimer) clearTimeout(this.previewTimer);
     const seq = ++this.previewSeq;
     this.previewTimer = setTimeout(() => {
-      this.api.catalogPreview(d.catalog).subscribe({
-        next: (r) => { if (seq === this.previewSeq) this.previewCatalog.set(r.data.catalog); },
+      this.api.catalogPreview(d.catalog, d.booking).subscribe({
+        next: (r) => {
+          if (seq !== this.previewSeq) return;
+          this.previewCatalog.set(r.data.catalog);
+          this.previewBooking.set(r.data.booking);
+        },
         error: (e) => this.toastError(e, 'No se pudo preparar la vista previa del catálogo.'),
       });
     }, 350);
+  }
+
+  /** FASE 04 · edits the online booking rules of the draft. */
+  updateBooking(fn: (b: BookingConfig) => void): void {
+    this.update((cfg) => fn(cfg.booking));
   }
 
   /** Copies the PMS photo of each room into the library. Returns null on error. */

@@ -5,12 +5,14 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { siteRepository } from './site.repository';
 import { initialSiteConfig } from './site.defaults';
 import {
-  EMPTY_CATALOG, collectAssetRefs, collectSlots, mapAssetRefs, normalizeConfig, siteConfigSchema,
+  DEFAULT_BOOKING, EMPTY_CATALOG, collectAssetRefs, collectSlots, mapAssetRefs, normalizeConfig, siteConfigSchema,
   type CatalogLabels, type SiteConfig,
 } from './site.schema';
 import { toPublicAsset } from './asset.view';
 import { catalogRepository } from './catalog.repository';
 import { catalogService, resolvedAssetIds } from './catalog.service';
+import { resolveBooking } from './booking.view';
+import { reservationsConfigService } from '../reservations-config/reservations-config.service';
 
 export { toPublicAsset, parseVariants, type PublicAsset } from './asset.view';
 
@@ -234,22 +236,49 @@ export const siteService = {
   async publicSite(branchId: string) {
     const site = await siteRepository.findSite(branchId);
     const published = parseConfig(site?.publishedJson);
-    if (!published) return { site: null, version: 0, assets: {}, promotions: [], catalog: null };
-    const catalog = await catalogService.publicCatalog(branchId, published.catalog);
+    if (!published) return { site: null, version: 0, assets: {}, promotions: [], catalog: null, booking: null };
+    const [catalog, politicas] = await Promise.all([
+      catalogService.publicCatalog(branchId, published.catalog), reservationsConfigService.getForBranch(branchId),
+    ]);
     const pageRefs = [...collectAssetRefs({ ...published, catalog: EMPTY_CATALOG }).keys()];
     const refs = [...new Set([...pageRefs, ...resolvedAssetIds(catalog)])];
     const assets = await siteRepository.findAssetsByIds(branchId, refs);
     const promotionsOn = published.sections.some((s) => s.key === 'promotions' && s.enabled);
     const promos = promotionsOn ? await siteRepository.activeLandingPromotions(branchId, new Date()) : [];
     return {
-      site: { ...published, catalog: EMPTY_CATALOG },
+      // Raw web decisions (catalog, booking rules and limits) stay private: only their public result goes out.
+      site: { ...published, catalog: EMPTY_CATALOG, booking: DEFAULT_BOOKING },
       catalog,
+      booking: resolveBooking(published.booking, catalog, politicas),
       version: site?.publishedVersion ?? 0,
       assets: Object.fromEntries(assets.map((a) => [a.id, toPublicAsset(a)])),
       promotions: promos.filter((p) => landingChannel(p.channelsJson)).map((p) => ({
         id: p.id, name: p.name, description: p.description, endsAt: p.endsAt,
       })),
     };
+  },
+
+  /**
+   * FASE 04 · booking rules of the PUBLISHED web resolved against the live PMS (null when nothing is
+   * published or online booking is off). Used by the public quote/request endpoints.
+   */
+  async publishedBooking(branchId: string) {
+    const site = await siteRepository.findSite(branchId);
+    const published = parseConfig(site?.publishedJson);
+    if (!published) return null;
+    const [catalog, politicas] = await Promise.all([
+      catalogService.publicCatalog(branchId, published.catalog), reservationsConfigService.getForBranch(branchId),
+    ]);
+    const booking = resolveBooking(published.booking, catalog, politicas);
+    return booking ? { booking, rules: published.booking, politicas } : null;
+  },
+
+  /** FASE 04 · booking rules of the draft and of the published web (Reservas online screen, Resumen). */
+  async bookingStates(branchId: string) {
+    const site = await siteRepository.findSite(branchId);
+    const draft = parseConfig(site?.draftJson);
+    const published = parseConfig(site?.publishedJson);
+    return { draft: draft?.booking ?? null, published: published?.booking ?? null };
   },
 
   /** For the FASE 01 summary: welcome text and publication status. */

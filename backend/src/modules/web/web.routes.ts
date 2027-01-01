@@ -5,6 +5,7 @@ import { tenant } from '../../middlewares/tenant.middleware';
 import { requirePermission } from '../../middlewares/rbac.middleware';
 import { webController } from './web.controller';
 import { catalogController, mediaController, parseUpload, siteController } from './site.controller';
+import { bookingController } from './booking.controller';
 
 /**
  * WEB Y RESERVAS ONLINE. Same permission family as the previous Landing config (settings):
@@ -36,3 +37,6 @@ webRouter.delete('/web/media/:id', requirePermission('settings', 'delete'), asyn
 webRouter.get('/web/catalog/source', requirePermission('settings', 'view'), asyncHandler(catalogController.source));
 webRouter.post('/web/catalog/preview', requirePermission('settings', 'view'), asyncHandler(catalogController.preview));
 webRouter.post('/web/catalog/import-photos', requirePermission('settings', 'edit'), asyncHandler(catalogController.importPhotos));
+
+// FASE 04 — Reservas online (las reglas se guardan en el mismo borrador; esto solo da el contexto)
+webRouter.get('/web/booking/context', requirePermission('settings', 'view'), asyncHandler(bookingController.context));

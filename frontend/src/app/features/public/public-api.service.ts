@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import type { ApiResponse } from '../../core/models/api-response.model';
-import type { PublicAsset, PublicPromotion, ResolvedCatalog, SiteConfig } from '../web/site-model';
+import type { PublicAsset, PublicBooking, PublicPromotion, ResolvedCatalog, SiteConfig } from '../web/site-model';
 
 export interface PublicBranch {
   id: string;
@@ -33,6 +33,26 @@ export interface PublicWeb {
   promotions: PublicPromotion[];
   /** Published catalog resolved against the live PMS (null while nothing is published). */
   catalog: ResolvedCatalog | null;
+  /** FASE 04 · online booking rules (null = off → the page consults by WhatsApp as before). */
+  booking?: PublicBooking | null;
+}
+
+/** FASE 04 · what the client asks to quote / request (dates as YYYY-MM-DD, hour as HH:mm, Lima time). */
+export interface BookingQuoteQuery {
+  typeId: string; rateId: string; modalidad: 'PERNOCTE' | 'HORAS'; from: string; to?: string; time?: string; rooms: number;
+}
+export interface BookingQuote {
+  available: boolean; categoryName: string; rateLabel: string; kind: 'NIGHT' | 'HOURS';
+  entradaAt: string; salidaAt: string; nights: number | null; unitPrice: number; perRoom: number; rooms: number; total: number;
+}
+export interface BookingRequestBody extends BookingQuoteQuery {
+  adults: number; children: number;
+  contact: { firstName: string; lastName: string; phone: string; email: string; documentType: string | null; documentNumber: string };
+  parking: { required: boolean; vehicles: number };
+  note: string; acceptTerms: boolean; website: string; elapsedMs: number;
+}
+export interface BookingRequestResult extends BookingQuote {
+  code: string | null; hotel: string; message: string; responseTime: string; advancePct: number;
 }
 
 export interface PublicRoomType {
@@ -97,5 +117,14 @@ export class PublicApiService {
   }
   landing(id: string): Observable<ApiResponse<PublicLanding>> {
     return this.http.get<ApiResponse<PublicLanding>>(`${this.api}/public/branches/${id}/landing`);
+  }
+  bookingQuote(id: string, q: BookingQuoteQuery): Observable<ApiResponse<BookingQuote>> {
+    const params: Record<string, string> = { typeId: q.typeId, rateId: q.rateId, modalidad: q.modalidad, from: q.from, rooms: String(q.rooms) };
+    if (q.to) params['to'] = q.to;
+    if (q.time) params['time'] = q.time;
+    return this.http.get<ApiResponse<BookingQuote>>(`${this.api}/public/branches/${id}/booking/quote`, { params });
+  }
+  bookingRequest(id: string, body: BookingRequestBody): Observable<ApiResponse<BookingRequestResult>> {
+    return this.http.post<ApiResponse<BookingRequestResult>>(`${this.api}/public/branches/${id}/booking/requests`, body);
   }
 }

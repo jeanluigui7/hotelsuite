@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Output, inject, signal } from '@angular/core';
+import { Component, EventEmitter, Input, Output, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
@@ -64,6 +64,7 @@ export interface ReservaAction {
             <td>
               <span class="code">{{ r.codigo }}</span>
               @if (r.origin === 'DEMO') { <span class="demo-chip">DEMO</span> }
+              @if (r.origen === 'WEB') { <span class="web-chip" title="Solicitud enviada desde la página web"><i class="pi pi-globe"></i> Web</span> }
               <div>{{ r.contacto.nombre }}</div>
               @if (r.contacto.telefono) { <div class="muted small">{{ r.contacto.telefono }}</div> }
             </td>
@@ -98,6 +99,7 @@ export interface ReservaAction {
   styles: [
     `
       :host ::ng-deep .mini .p-tag { font-size: 0.68rem; padding: 0.05rem 0.3rem; }
+      .web-chip { display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap; vertical-align: middle; margin-left: 0.35rem; font-size: 0.66rem; font-weight: 700; padding: 0.05rem 0.4rem; border-radius: 999px; background: rgba(14, 165, 233, 0.16); color: #0ea5e9; }
     `,
   ],
   styleUrls: ['../reservas.styles.scss'],
@@ -106,6 +108,9 @@ export class ReservasListaComponent {
   private readonly store = inject(ReservasStore);
   private readonly canEdit = inject(AuthService).can('operations', 'edit');
   @Output() action = new EventEmitter<ReservaAction>();
+  /** WEB · FASE 04 · filtros iniciales (p. ej. solicitudes web tentativas). */
+  @Input() set origenInicial(v: string | null) { if (v) this.origenF = v; }
+  @Input() set estadoInicial(v: string | null) { if (v) this.estadoF = v as ReservaEstado; }
 
   search = '';
   estadoF: ReservaEstado | null = null;

@@ -1,7 +1,8 @@
 import { Routes } from '@angular/router';
 
 /**
- * WEB Y RESERVAS ONLINE (FASE 01). Resumen y Diseño y contenido funcionales; el resto preparado
+ * WEB Y RESERVAS ONLINE. Resumen (F01), Diseño y contenido (F02), Catálogo web (F03) y Reservas online
+ * (F04) funcionales; el resto preparado
  * (sin funcionalidad todavía) y enlazado a los módulos del PMS que ya gestionan esos datos.
  */
 const pending = () => import('./web-pendiente.component').then((m) => m.WebPendienteComponent);
@@ -25,21 +26,8 @@ export default [
   },
   {
     path: 'reservas-online',
-    loadComponent: pending,
-    data: {
-      title: 'Configuración de reservas online',
-      icon: 'pi-calendar-plus',
-      description: 'Reglas para que el cliente solicite o confirme una reserva desde la web.',
-      items: [
-        'Activar o desactivar la reserva desde la web.',
-        'Categorías y tarifas reservables en línea, anticipación mínima y máxima.',
-        'Las reservas web ingresarán al módulo Reservas existente (no se crea otro módulo).',
-      ],
-      links: [
-        { label: 'Reservas', route: '/operations/reservas', desc: 'Módulo único de reservas.' },
-        { label: 'Políticas de reservas', route: '/settings/reservas', desc: 'Adelantos, tolerancia y condiciones.' },
-      ],
-    },
+    loadComponent: () => import('./reservas-online/web-reservas-online.component').then((m) => m.WebReservasOnlineComponent),
+    canDeactivate: [(c: { canLeave?: () => boolean }) => c.canLeave?.() ?? true],
   },
   {
     path: 'promociones-servicios',

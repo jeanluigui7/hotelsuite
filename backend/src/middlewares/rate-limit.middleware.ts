@@ -30,3 +30,23 @@ export const authLimiter = rateLimit({
   legacyHeaders: false,
   handler: (_req, res) => res.status(429).json(tooMany),
 });
+
+/**
+ * WEB · FASE 04 — public reservation endpoints (no session). Hard caps per connection; the configurable
+ * limits (per phone / per connection) are applied by the booking service on top of these.
+ */
+export const bookingQuoteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 150,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json(tooMany),
+});
+
+export const bookingRequestLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json(tooMany),
+});

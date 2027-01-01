@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -87,6 +87,14 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos' | 'conciliacion'
         }
       </div>
 
+      @if (!store.isDemo() && webPendientes() > 0) {
+        <button type="button" class="rv-web" (click)="verSolicitudesWeb()">
+          <i class="pi pi-globe"></i>
+          <span><strong>{{ webPendientes() }} solicitud{{ webPendientes() === 1 ? '' : 'es' }} web por atender</strong> · tentativas enviadas desde la página web, sin habitación asignada. Confirma la disponibilidad y coordina el adelanto.</span>
+          <i class="pi pi-angle-right"></i>
+        </button>
+      }
+
       <nav class="rv-tabs">
         <button class="rv-tab" [class.active]="vista() === 'calendario'" (click)="setVista('calendario')"><i class="pi pi-calendar"></i> Calendario</button>
         <button class="rv-tab" [class.active]="vista() === 'lista'" (click)="setVista('lista')"><i class="pi pi-list"></i> Lista</button>
@@ -100,7 +108,7 @@ type Vista = 'calendario' | 'lista' | 'proformas' | 'anticipos' | 'conciliacion'
           <app-reservas-calendario [escalaInput]="escala()" (escalaChange)="onEscala($event)" (select)="openDetail($event)" />
         }
         @case ('lista') {
-          <app-reservas-lista (action)="onAction($event)" />
+          <app-reservas-lista [origenInicial]="origenFiltro()" [estadoInicial]="estadoFiltro()" (action)="onAction($event)" />
         }
         @case ('proformas') {
           <app-reservas-proformas />
@@ -210,6 +218,11 @@ export class ReservasShellComponent implements OnInit {
   private readonly ops = inject(OperationsApiService);
 
   readonly vista = signal<Vista>('calendario');
+  /** WEB · FASE 04 · filtro inicial de la lista (p. ej. ?origen=WEB desde Reservas online). */
+  readonly origenFiltro = signal<string | null>(null);
+  readonly estadoFiltro = signal<string | null>(null);
+  /** Solicitudes de la web aún tentativas (recepción debe atenderlas). */
+  readonly webPendientes = computed(() => this.store.reservas().filter((r) => r.origen === 'WEB' && r.estadoReserva === 'TENTATIVA' && r.origin !== 'DEMO').length);
   readonly escala = signal<'mes' | 'semana' | 'dia'>('mes');
   readonly selected = signal<Reserva | null>(null);
   detailVisible = false;
@@ -235,6 +248,12 @@ export class ReservasShellComponent implements OnInit {
       if (v && ['calendario', 'lista', 'proformas', 'anticipos', 'conciliacion'].includes(v)) this.vista.set(v);
       const e = q.get('escala') as 'mes' | 'semana' | 'dia' | null;
       if (e && ['mes', 'semana', 'dia'].includes(e)) this.escala.set(e);
+      const o = q.get('origen');
+      if (o) {
+        this.origenFiltro.set(o);
+        this.estadoFiltro.set(q.get('estado'));
+        this.vista.set('lista');
+      }
     });
     this.store.load();
     this.loadPendientes();
@@ -253,6 +272,10 @@ export class ReservasShellComponent implements OnInit {
   onConciliacionChanged(): void {
     this.loadPendientes();
     this.store.load();
+  }
+
+  verSolicitudesWeb(): void {
+    this.router.navigate([], { relativeTo: this.route, queryParams: { vista: 'lista', origen: 'WEB', estado: 'TENTATIVA' }, queryParamsHandling: 'merge' });
   }
 
   setVista(v: Vista): void {

@@ -1,10 +1,17 @@
 import { Router } from 'express';
 import { asyncHandler } from '../../shared/async-handler';
 import { publicController } from './public.controller';
+import { bookingController } from '../web/booking.controller';
+import { bookingQuoteLimiter, bookingRequestLimiter } from '../../middlewares/rate-limit.middleware';
 
-// PUBLIC endpoints — no authentication, read-only, for the landing pages.
+// PUBLIC endpoints — no authentication, for the landing pages. Read-only except the reservation
+// request (WEB · FASE 04), which creates a TENTATIVE reservation through the Reservas module.
 export const publicRouter = Router();
 
 publicRouter.get('/public/branches/:id', asyncHandler(publicController.branch));
 publicRouter.get('/public/branches/:id/rooms', asyncHandler(publicController.rooms));
 publicRouter.get('/public/branches/:id/landing', asyncHandler(publicController.landing));
+
+// WEB · FASE 04 — Reservas online (only when the published web has online booking turned on).
+publicRouter.get('/public/branches/:id/booking/quote', bookingQuoteLimiter, asyncHandler(bookingController.quote));
+publicRouter.post('/public/branches/:id/booking/requests', bookingRequestLimiter, asyncHandler(bookingController.request));

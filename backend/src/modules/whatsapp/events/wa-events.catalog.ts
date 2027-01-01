@@ -41,7 +41,8 @@ export type InternalEventKey =
   | 'ROOM_MAINTENANCE'
   | 'RENEWAL_NOTICE'
   | 'ROOM_CHANGE_NOTICE'
-  | 'CHANGE_PENDING_NOTICE';
+  | 'CHANGE_PENDING_NOTICE'
+  | 'WEB_BOOKING_REQUEST';
 
 /** Fidelización (Club RIZZOS): eventos preparados, SIN disparador conectado (comingSoon). */
 export type LoyaltyEventKey =
@@ -629,6 +630,28 @@ Saldo disponible: {loyalty_balance} puntos`),
 👤 Registró: {staff_name}
 📅 {date}`,
     sample: { hotel_name: 'RIZZOS HOSPEDAJE', guest_name: 'Juan Pérez García', guest_first_name: 'Juan', room_number: '204', change_amount: '10.00', staff_name: 'María López', date: '17/12/2026 11:40 p. m.' },
+  },
+  {
+    key: 'WEB_BOOKING_REQUEST',
+    audience: 'INTERNAL',
+    title: 'Solicitud de reserva web',
+    description: 'Cuando un cliente envía una solicitud de reserva desde la página web (queda tentativa en Reservas).',
+    variables: ['hotel_name', 'reservation_code', 'guest_name', 'guest_phone', 'room_type', 'rooms_count', 'checkin_date', 'checkout_date', 'guest_count', 'total_price', 'notes', 'date'],
+    template: `🏨 *{hotel_name}*
+🌐 *SOLICITUD DE RESERVA WEB*
+
+🔖 Código: {reservation_code}
+👤 Cliente: {guest_name}
+📱 Celular: {guest_phone}
+🛏️ Categoría: {room_type} × {rooms_count}
+📅 Llegada: {checkin_date}
+📅 Salida: {checkout_date}
+👥 Huéspedes: {guest_count}
+💰 Total estimado: S/ {total_price}
+{notes}
+
+Queda como *tentativa* en Reservas: confirma la disponibilidad y coordina el adelanto.`,
+    sample: { hotel_name: 'RIZZOS HOSPEDAJE', reservation_code: 'R-0012', guest_name: 'Ana Torres', guest_phone: '+51 987 654 321', room_type: 'Matrimonial', rooms_count: '1', checkin_date: '10/01/2027 02:00 p. m.', checkout_date: '12/01/2027 12:00 p. m.', guest_count: '2 adultos', total_price: '120.00', notes: '📝 Llegamos en la tarde', date: '31/12/2026 11:40 p. m.' },
   },
 ];
 

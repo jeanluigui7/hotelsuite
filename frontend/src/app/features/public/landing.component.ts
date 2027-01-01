@@ -5,9 +5,10 @@ import { FormsModule } from '@angular/forms';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { PublicApiService, type PublicLanding, type PublicRoom } from './public-api.service';
+import { BookingRequestComponent, type BookingPreset } from './booking-request.component';
 import {
   SERIF_FONTS, fontsHref, legacySiteConfig, mediaUrl,
-  type PreviewMessage, type PublicAsset, type PublicPromotion, type ResolvedCatalog, type ResolvedCategory, type SectionConfig, type SectionKey, type SiteConfig,
+  type PreviewMessage, type PublicAsset, type PublicBooking, type PublicPromotion, type ResolvedCatalog, type ResolvedCategory, type SectionConfig, type SectionKey, type SiteConfig,
 } from '../web/site-model';
 
 /** Anchor ids (kept from the previous page so old links still work). */
@@ -30,7 +31,7 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
 @Component({
   selector: 'app-landing',
   standalone: true,
-  imports: [DecimalPipe, DatePipe, FormsModule, NgTemplateOutlet, ToggleSwitchModule],
+  imports: [DecimalPipe, DatePipe, FormsModule, NgTemplateOutlet, ToggleSwitchModule, BookingRequestComponent],
   template: `
     @if (ready(); as d) {
       <div class="site" [class]="'site ap-' + cfg().identity.appearance.toLowerCase()" [style]="vars()">
@@ -75,7 +76,8 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
                 <option [value]="4">4+ Huéspedes</option>
               </select>
             </div>
-            <button class="btn-primary" (click)="consult()">Consultar</button>
+            @if (bookingOn()) { <button class="btn-primary" (click)="openBooking({ from: checkIn, to: checkOut, guests: +guests })">Ver disponibilidad</button> }
+            @else { <button class="btn-primary" (click)="consult()">Consultar</button> }
           </div>
         </ng-template>
 
@@ -120,7 +122,8 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
                       <div class="t-row"><span>{{ rate.label }}</span><strong>{{ cur(d) }} {{ rate.price | number: '1.2-2' }}</strong></div>
                     } @empty { <div class="t-row"><span>Consultar tarifas</span></div> }
                   </div>
-                  <button class="btn-primary full" (click)="reserveCategory(d, c.name)"><i class="pi pi-whatsapp"></i> Consultar disponibilidad</button>
+                  @if (bookable(c.id)) { <button class="btn-primary full" (click)="openBooking({ typeId: c.id })"><i class="pi pi-calendar-plus"></i> Solicitar reserva</button> }
+                  @else { <button class="btn-primary full" (click)="reserveCategory(d, c.name)"><i class="pi pi-whatsapp"></i> Consultar disponibilidad</button> }
                 </div>
               </div>
 
@@ -138,7 +141,8 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
                         <div class="room-no">N° {{ r.number }} · PISO {{ r.floor || '-' }}</div>
                         <h3>{{ r.name || 'Habitación ' + r.number }}</h3>
                         @if (r.description && r.description !== c.description && r.description !== c.summary) { <p class="room-desc">{{ r.description }}</p> }
-                        @if (r.available) { <button class="btn-primary full" (click)="reserve(d, r)">Reservar</button> }
+                        @if (bookable(r.typeId)) { <button class="btn-primary full" (click)="openBooking({ typeId: r.typeId })">Solicitar reserva</button> }
+                        @else if (r.available) { <button class="btn-primary full" (click)="reserve(d, r)">Reservar</button> }
                         @else { <button class="btn-disabled full" disabled>No disponible</button> }
                       </div>
                     </article>
@@ -244,7 +248,10 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
                               @if (c.priceFrom; as pf) {
                                 <div class="from"><small>Desde</small><strong>{{ cur(d) }} {{ pf.price | number: '1.2-2' }}</strong><small>{{ pf.label }}</small></div>
                               } @else { <div class="from"><small>Consultar tarifas</small></div> }
-                              <button class="btn-primary" (click)="openCategory(c.id)">Ver detalle</button>
+                              <div class="cat-btns">
+                                @if (bookable(c.id)) { <button class="btn-ghost" (click)="openCategory(c.id)">Ver detalle</button><button class="btn-primary" (click)="openBooking({ typeId: c.id })">Reservar</button> }
+                                @else { <button class="btn-primary" (click)="openCategory(c.id)">Ver detalle</button> }
+                              </div>
                             </div>
                           </div>
                         </article>
@@ -291,7 +298,8 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
                             </div>
                           }
                           @if (catalog()) { <button type="button" class="link-btn" (click)="openCategory(r.typeId)">Ver categoría</button> }
-                          @if (r.available) { <button class="btn-primary full" (click)="reserve(d, r)">Reservar</button> }
+                          @if (bookable(r.typeId)) { <button class="btn-primary full" (click)="openBooking({ typeId: r.typeId })">Solicitar reserva</button> }
+                          @else if (r.available) { <button class="btn-primary full" (click)="reserve(d, r)">Reservar</button> }
                           @else { <button class="btn-disabled full" disabled>No disponible</button> }
                         </div>
                       </article>
@@ -431,6 +439,12 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
           </button>
         }
 
+        <!-- RESERVAS ONLINE (FASE 04): formulario de solicitud -->
+        @if (bookingPreset(); as bp) {
+          @if (booking(); as bk) {
+            <app-booking-request [branchId]="branchId" [booking]="bk" [currency]="cur(d)" [preset]="bp" [preview]="preview" [waNumber]="waNumber()" [brand]="brand()" (closed)="bookingPreset.set(null)" />
+          }
+        }
         <!-- WHATSAPP FLOTANTE -->
         @if (showWaFloat()) {
           <button class="wa-float" [class.left]="cfg().navigation.whatsapp.position === 'LEFT'" (click)="openWa(waFloatMessage())" aria-label="Escríbenos por WhatsApp">
@@ -595,6 +609,9 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
       h2.serif.sub-h { font-size: 1.8rem; margin: 3rem 0 1.25rem; }
 
       /* MÚSICA */
+      .cat-btns { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
+      .btn-ghost { background: transparent; color: var(--tx); border: 1px solid var(--bd2); border-radius: var(--br); padding: 0.6rem 1rem; font: inherit; font-weight: 600; cursor: pointer; }
+      .btn-ghost:hover { border-color: var(--pr); color: var(--pr); }
       .music-float { position: fixed; bottom: 1.5rem; left: auto; right: 1.5rem; z-index: 60; display: inline-flex; align-items: center; gap: 0.5rem; height: 48px; padding: 0 1.1rem; border-radius: 999px; border: 1px solid var(--bd2); background: var(--sf); color: var(--tx); cursor: pointer; font: inherit; font-size: 0.9rem; box-shadow: 0 6px 18px rgba(0,0,0,0.3); }
       .music-float.left { right: auto; left: 1.5rem; }
       .music-float.stack { bottom: calc(1.5rem + 70px); }
@@ -742,6 +759,12 @@ export class LandingComponent implements OnInit, OnDestroy {
 
   // ── FASE 03 · Catálogo (resolved on the server: only what is sold on the web) ──
   readonly catalog = computed<ResolvedCatalog | null>(() => (this.preview ? this.previewMsg()?.catalog : this.data()?.web?.catalog) ?? null);
+  /** FASE 04 · online booking rules (published, or the draft in the preview). */
+  readonly booking = computed<PublicBooking | null>(() => (this.preview ? this.previewMsg()?.booking : this.data()?.web?.booking) ?? null);
+  readonly bookingOn = computed(() => this.booking()?.mode === 'REQUEST');
+  private readonly bookableIds = computed(() => new Set((this.booking()?.mode === 'REQUEST' ? this.booking()!.categories : []).map((c) => c.id)));
+  /** Open request form (null = closed). */
+  readonly bookingPreset = signal<BookingPreset | null>(null);
   /** Rooms shown by the room grid: the catalog when there is one, otherwise the usual list. */
   readonly roomsList = computed<PublicRoom[]>(() => {
     const c = this.catalog();
@@ -1103,6 +1126,12 @@ export class LandingComponent implements OnInit, OnDestroy {
   }
   mediaSrc(p: string | null | undefined): string | null {
     return mediaUrl(p ?? null);
+  }
+  bookable(typeId: string): boolean {
+    return this.bookableIds().has(typeId);
+  }
+  openBooking(preset: BookingPreset): void {
+    this.bookingPreset.set(preset);
   }
   reserveCategory(d: PublicLanding, name: string): void {
     this.openWa(`Hola, quisiera consultar disponibilidad para ${name} en ${this.brand() || d.hotel.name}.`);

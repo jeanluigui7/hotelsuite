@@ -387,7 +387,8 @@ async function buildInput(
     parkingPlates: dto.cochera?.placas?.length ? dto.cochera.placas.join(', ') : null,
     internalNote: dto.notaInterna ?? null,
     clientNote: dto.observacionCliente ?? null,
-    createdByUserId: scope.userId,
+    // Web requests (FASE 04) have no PMS user: stored as null.
+    createdByUserId: scope.userId || null,
   };
 
   const inputRooms = dto.habitaciones.map((h, i) => ({
@@ -602,7 +603,12 @@ export const reservationsService = {
     return full;
   },
 
-  async create(scope: RequestScope, dto: CreateReservationDto) {
+  /**
+   * `opts.linkPeople = false` (web requests, FASE 04): the client data typed on the public page is NOT
+   * turned into PMS clients until reception reviews the request (avoids registering unverified
+   * documents). Reception links them when it edits/confirms the reservation.
+   */
+  async create(scope: RequestScope, dto: CreateReservationDto, opts: { linkPeople?: boolean } = {}) {
     const branchId = requireActiveBranch(scope);
     await assertRefs(branchId, dto);
     const cfg = await reservationsConfigService.getForBranch(branchId);
@@ -618,7 +624,7 @@ export const reservationsService = {
     // R1-B2 · habitaciones asignadas libres + cupo para las unidades sin número (según cómo quedará).
     await availabilityService.assertReservationFits(scope, dto, holdKindOf(statusForState(finalState), finalState));
     assertContactPhone(cfg, finalState, dto.contacto.telefono);
-    await linkPeople(dto); // tras validar: un guardado rechazado no registra clientes
+    if (opts.linkPeople !== false) await linkPeople(dto); // tras validar: un guardado rechazado no registra clientes
 
     const code = dto.codigo && /R-\d+/i.test(dto.codigo) ? dto.codigo : `R-${String((await reservationsRepository.maxCodeNumber(branchId)) + 1).padStart(4, '0')}`;
     // Nace sin dinero (tentativa); cada pago entra por Caja y luego se recalcula el estado.

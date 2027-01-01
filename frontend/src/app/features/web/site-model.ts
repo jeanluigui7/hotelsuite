@@ -29,7 +29,8 @@ export const SECTION_META: Record<SectionKey, SectionMeta> = {
     link: { label: 'Catálogo web', route: '/web/catalogo' },
   },
   availability: {
-    label: 'Disponibilidad', icon: 'pi pi-calendar', source: 'Buscador de fechas que consulta por WhatsApp. El motor de reservas online llegará en una fase posterior.', fields: {},
+    label: 'Disponibilidad', icon: 'pi pi-calendar', source: 'Buscador de fechas. Con «Reservas online» en modo solicitud abre el formulario de reserva; si no, consulta por WhatsApp.', fields: {},
+    link: { label: 'Reservas online', route: '/web/reservas-online' },
   },
   experiences: { label: 'Experiencias', icon: 'pi pi-sparkles', source: 'Experiencias reales del hotel con su foto, escritas aquí.', fields: { description: true, items: 'experiences' } },
   services: {
@@ -99,7 +100,7 @@ export const EMPTY_CATALOG: CatalogConfig = { initialized: false, types: [], roo
 
 /** Catalog as the public page receives it: only what is sold on the web (resolved on the server). */
 export interface CatalogAttribute { id: string; name: string; icon: string | null }
-export interface CatalogRate { id: string; label: string; durationMinutes: number; price: number }
+export interface CatalogRate { id: string; label: string; durationMinutes: number; price: number; pernocta?: boolean }
 export interface ResolvedCategory {
   id: string; name: string; summary: string; description: string; capacity: number; featured: boolean;
   coverAssetId: string | null; galleryAssetIds: string[]; attributes: CatalogAttribute[]; rates: CatalogRate[];
@@ -110,6 +111,35 @@ export interface ResolvedRoom {
   capacity: number; featured: boolean; galleryAssetIds: string[]; attributes: CatalogAttribute[]; rates: CatalogRate[]; available: boolean;
 }
 export interface ResolvedCatalog { configured: boolean; categories: ResolvedCategory[]; rooms: ResolvedRoom[] }
+
+/** FASE 04 — reglas de las reservas online (se guardan en el mismo borrador; ver backend site.schema.ts). */
+export type FieldRule = 'HIDDEN' | 'OPTIONAL' | 'REQUIRED';
+export interface BookingType { roomTypeId: string; rateIds: string[] }
+export interface BookingConfig {
+  enabled: boolean; mode: 'WHATSAPP' | 'REQUEST'; types: BookingType[];
+  allowNights: boolean; allowHours: boolean;
+  minAdvanceHours: number; maxAdvanceDays: number; minNights: number; maxNights: number; maxRooms: number;
+  documentField: FieldRule; emailField: FieldRule; allowParking: boolean; requireTerms: boolean;
+  successMessage: string; responseTime: string; perPhonePerDay: number; perIpPerHour: number;
+}
+export const DEFAULT_BOOKING: BookingConfig = {
+  enabled: false, mode: 'WHATSAPP', types: [], allowNights: true, allowHours: false,
+  minAdvanceHours: 2, maxAdvanceDays: 90, minNights: 1, maxNights: 14, maxRooms: 2,
+  documentField: 'OPTIONAL', emailField: 'OPTIONAL', allowParking: false, requireTerms: true,
+  successMessage: '', responseTime: '', perPhonePerDay: 3, perIpPerHour: 5,
+};
+
+/** Reglas de reserva tal como las recibe la página pública (resueltas en el servidor). */
+export interface BookingRate { id: string; label: string; durationMinutes: number; price: number; kind: 'NIGHT' | 'HOURS' }
+export interface BookingCategory { id: string; name: string; capacity: number; rates: BookingRate[] }
+export interface PublicBooking {
+  mode: 'WHATSAPP' | 'REQUEST'; categories: BookingCategory[];
+  allowNights: boolean; allowHours: boolean; minAdvanceHours: number; maxAdvanceDays: number;
+  minNights: number; maxNights: number; maxRooms: number;
+  documentField: FieldRule; emailField: FieldRule; allowParking: boolean; requireTerms: boolean;
+  terms: { title: string; text: string }[]; advancePct: number;
+  successMessage: string; responseTime: string; checkinTime: string; checkoutTime: string;
+}
 
 export interface NavItem { id: string; label: string; visible: boolean; type: 'SECTION' | 'URL'; target: string; newTab: boolean }
 export interface SiteConfig {
@@ -132,6 +162,7 @@ export interface SiteConfig {
     music: MusicConfig;
   };
   catalog: CatalogConfig;
+  booking: BookingConfig;
 }
 
 /** Library file resolved to URLs (paths relative to the API root). */
@@ -229,6 +260,7 @@ export function legacySiteConfig(hotelName: string, welcome: string | null | und
       music: { enabled: false, assetId: null, label: '', position: 'LEFT', volume: 50, loop: true },
     },
     catalog: EMPTY_CATALOG,
+    booking: DEFAULT_BOOKING,
   };
 }
 
@@ -240,6 +272,8 @@ export interface PreviewMessage {
   promotions: PublicPromotion[];
   /** Draft catalog resolved by the server with the same rule as the public page (null while loading). */
   catalog: ResolvedCatalog | null;
+  /** FASE 04: draft booking rules resolved by the server (null = online booking off or loading). */
+  booking: PublicBooking | null;
 }
 
 export const newId = (prefix: string): string => `${prefix}-${Math.random().toString(36).slice(2, 9)}`;

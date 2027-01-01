@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
-import type { CatalogConfig, PublicAsset, PublicPromotion, ResolvedCatalog, SiteConfig } from '../site-model';
+import type { BookingConfig, CatalogConfig, PublicAsset, PublicBooking, PublicPromotion, ResolvedCatalog, SiteConfig } from '../site-model';
 
 export interface SiteHotelData {
   name: string; legalName: string | null; logoUrl: string | null; address: string | null; mapsUrl: string | null;
@@ -48,6 +48,17 @@ export interface CatalogSource { currency: string; types: PmsRoomType[]; rooms: 
 export interface ImportPhotosResult {
   imported: { roomId: string; asset: PublicAsset; reused: boolean }[];
   skipped: { roomId: string; number: string | null; reason: string }[];
+}
+
+export interface CatalogPreview { catalog: ResolvedCatalog; assets: Record<string, PublicAsset>; booking: PublicBooking | null }
+
+/** FASE 04 — datos que la pantalla Reservas online reutiliza de otros módulos (solo lectura). */
+export interface BookingContext {
+  politicas: { checkinTime: string; checkoutTime: string; advancePct: number; optimalPct: number; tentativesBlock: boolean; terms: { title: string; text: string }[] };
+  whatsapp: { enabled: boolean; recipients: number; autoSend: boolean; guestTentativeEnabled: boolean };
+  published: { enabled: boolean; mode: 'WHATSAPP' | 'REQUEST'; effectiveMode: 'WHATSAPP' | 'REQUEST' | null; categories: number };
+  pendingRequests: number;
+  latestRequests: { id: string; code: string | null; status: string; contactName: string | null; entradaAt: string; salidaAt: string | null; total: number | null; createdAt: string; roomTypes: string[] }[];
 }
 
 export interface MediaItem extends PublicAsset {
@@ -125,8 +136,11 @@ export class WebSiteApiService {
   catalogSource(): Observable<ApiResponse<CatalogSource>> {
     return this.http.get<ApiResponse<CatalogSource>>(`${this.base}/catalog/source`);
   }
-  catalogPreview(catalog: CatalogConfig): Observable<ApiResponse<{ catalog: ResolvedCatalog; assets: Record<string, PublicAsset> }>> {
-    return this.http.post<ApiResponse<{ catalog: ResolvedCatalog; assets: Record<string, PublicAsset> }>>(`${this.base}/catalog/preview`, { catalog });
+  catalogPreview(catalog: CatalogConfig, booking?: BookingConfig): Observable<ApiResponse<CatalogPreview>> {
+    return this.http.post<ApiResponse<CatalogPreview>>(`${this.base}/catalog/preview`, { catalog, booking });
+  }
+  bookingContext(): Observable<ApiResponse<BookingContext>> {
+    return this.http.get<ApiResponse<BookingContext>>(`${this.base}/booking/context`);
   }
   importRoomPhotos(roomIds: string[]): Observable<ApiResponse<ImportPhotosResult>> {
     return this.http.post<ApiResponse<ImportPhotosResult>>(`${this.base}/catalog/import-photos`, { roomIds });
