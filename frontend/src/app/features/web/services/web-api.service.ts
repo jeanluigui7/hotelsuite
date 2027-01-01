@@ -4,7 +4,7 @@ import { Observable } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
 
-export type WebAlertKind = 'PHOTO' | 'DESCRIPTION' | 'RATE' | 'CONFIG';
+export type WebAlertKind = 'PHOTO' | 'DESCRIPTION' | 'RATE' | 'CONFIG' | 'OFFERS_HIDDEN' | 'OFFERS_ENDING' | 'OFFERS_TEXT';
 export type WebAlertSeverity = 'warning' | 'critical' | 'info';
 export interface WebAlert {
   kind: WebAlertKind;

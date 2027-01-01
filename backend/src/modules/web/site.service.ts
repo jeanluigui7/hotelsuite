@@ -5,7 +5,7 @@ import { recordActivity } from '../activity-log/activity.emitter';
 import { siteRepository } from './site.repository';
 import { initialSiteConfig } from './site.defaults';
 import {
-  DEFAULT_BOOKING, EMPTY_CATALOG, collectAssetRefs, collectSlots, mapAssetRefs, normalizeConfig, siteConfigSchema,
+  DEFAULT_BOOKING, EMPTY_CATALOG, EMPTY_OFFERS, collectAssetRefs, collectSlots, mapAssetRefs, normalizeConfig, siteConfigSchema,
   type CatalogLabels, type SiteConfig,
 } from './site.schema';
 import { toPublicAsset } from './asset.view';
@@ -13,6 +13,8 @@ import { catalogRepository } from './catalog.repository';
 import { catalogService, resolvedAssetIds } from './catalog.service';
 import { resolveBooking } from './booking.view';
 import { reservationsConfigService } from '../reservations-config/reservations-config.service';
+import { offersService } from './offers.service';
+import { offersAssetIds } from './offers.view';
 
 export { toPublicAsset, parseVariants, type PublicAsset } from './asset.view';
 
@@ -82,8 +84,10 @@ async function validateRefs(branchId: string, cfg: SiteConfig): Promise<void> {
 
 /** PMS names for the catalog slots shown in the media library («Catálogo · Suite · galería»). */
 async function catalogLabels(branchId: string): Promise<CatalogLabels> {
-  const [types, rooms] = await Promise.all([catalogRepository.typeNames(branchId), catalogRepository.roomNumbers(branchId)]);
-  return { types: new Map(types.map((t) => [t.id, t.name])), rooms: new Map(rooms.map((r) => [r.id, r.number])) };
+  const [types, rooms, promotions] = await Promise.all([
+    catalogRepository.typeNames(branchId), catalogRepository.roomNumbers(branchId), offersService.promotionNames(branchId),
+  ]);
+  return { types: new Map(types.map((t) => [t.id, t.name])), rooms: new Map(rooms.map((r) => [r.id, r.number])), promotions };
 }
 
 async function stateFor(branchId: string) {
@@ -236,25 +240,25 @@ export const siteService = {
   async publicSite(branchId: string) {
     const site = await siteRepository.findSite(branchId);
     const published = parseConfig(site?.publishedJson);
-    if (!published) return { site: null, version: 0, assets: {}, promotions: [], catalog: null, booking: null };
-    const [catalog, politicas] = await Promise.all([
-      catalogService.publicCatalog(branchId, published.catalog), reservationsConfigService.getForBranch(branchId),
-    ]);
-    const pageRefs = [...collectAssetRefs({ ...published, catalog: EMPTY_CATALOG }).keys()];
-    const refs = [...new Set([...pageRefs, ...resolvedAssetIds(catalog)])];
-    const assets = await siteRepository.findAssetsByIds(branchId, refs);
+    if (!published) return { site: null, version: 0, assets: {}, promotions: [], services: null, catalog: null, booking: null };
     const promotionsOn = published.sections.some((s) => s.key === 'promotions' && s.enabled);
-    const promos = promotionsOn ? await siteRepository.activeLandingPromotions(branchId, new Date()) : [];
+    const [catalog, politicas, offers] = await Promise.all([
+      catalogService.publicCatalog(branchId, published.catalog), reservationsConfigService.getForBranch(branchId),
+      offersService.resolve(branchId, published.offers, { promotions: promotionsOn }),
+    ]);
+    // Only files actually shown: page slots + resolved catalog + visible promotions/services.
+    const pageRefs = [...collectAssetRefs({ ...published, catalog: EMPTY_CATALOG, offers: EMPTY_OFFERS }).keys()];
+    const refs = [...new Set([...pageRefs, ...resolvedAssetIds(catalog), ...offersAssetIds(offers.promotions, offers.services)])];
+    const assets = await siteRepository.findAssetsByIds(branchId, refs);
     return {
-      // Raw web decisions (catalog, booking rules and limits) stay private: only their public result goes out.
-      site: { ...published, catalog: EMPTY_CATALOG, booking: DEFAULT_BOOKING },
+      // Raw web decisions (catalog, booking rules and limits, offers) stay private: only their public result goes out.
+      site: { ...published, catalog: EMPTY_CATALOG, booking: DEFAULT_BOOKING, offers: EMPTY_OFFERS },
       catalog,
       booking: resolveBooking(published.booking, catalog, politicas),
       version: site?.publishedVersion ?? 0,
       assets: Object.fromEntries(assets.map((a) => [a.id, toPublicAsset(a)])),
-      promotions: promos.filter((p) => landingChannel(p.channelsJson)).map((p) => ({
-        id: p.id, name: p.name, description: p.description, endsAt: p.endsAt,
-      })),
+      promotions: offers.promotions,
+      services: offers.services,
     };
   },
 
@@ -271,6 +275,24 @@ export const siteService = {
     ]);
     const booking = resolveBooking(published.booking, catalog, politicas);
     return booking ? { booking, rules: published.booking, politicas } : null;
+  },
+
+  /**
+   * FASE 05 · a promotion the PUBLISHED web currently shows (null if it is not visible). Used to tag a
+   * web reservation request sent from a promotion (the discount is confirmed by reception).
+   */
+  async publishedPromotion(branchId: string, promotionId: string) {
+    const site = await siteRepository.findSite(branchId);
+    const published = parseConfig(site?.publishedJson);
+    if (!published || !published.sections.some((s) => s.key === 'promotions' && s.enabled)) return null;
+    const { promotions } = await offersService.resolve(branchId, published.offers);
+    return promotions.find((p) => p.id === promotionId) ?? null;
+  },
+
+  /** FASE 05 · offers of the draft and of the published web (Resumen alerts). */
+  async offersStates(branchId: string) {
+    const site = await siteRepository.findSite(branchId);
+    return { draft: parseConfig(site?.draftJson)?.offers ?? null, published: parseConfig(site?.publishedJson)?.offers ?? null };
   },
 
   /** FASE 04 · booking rules of the draft and of the published web (Reservas online screen, Resumen). */

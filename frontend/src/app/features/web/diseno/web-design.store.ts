@@ -4,9 +4,11 @@ import { MessageService } from 'primeng/api';
 import { Observable, firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/auth/auth.service';
 import type { ApiResponse } from '../../../core/models/api-response.model';
-import type { BookingConfig, CatalogConfig, PublicAsset, PublicBooking, ResolvedCatalog, SiteConfig } from '../site-model';
+import type {
+  BookingConfig, CatalogConfig, OffersConfig, PublicAsset, PublicBooking, PublicPromotion, PublicServices, ResolvedCatalog, SiteConfig,
+} from '../site-model';
 import {
-  WebSiteApiService, type CatalogSource, type ImportPhotosResult, type MediaFolder, type MediaItem, type MediaList, type SiteState,
+  WebSiteApiService, type CatalogSource, type ImportPhotosResult, type OffersSource, type MediaFolder, type MediaItem, type MediaList, type SiteState,
 } from '../services/web-site-api.service';
 
 export interface UploadJob { id: string; name: string; progress: number; error: string | null }
@@ -128,6 +130,11 @@ export class WebDesignStore {
   readonly previewCatalog = signal<ResolvedCatalog | null>(null);
   /** FASE 04 · draft booking rules resolved with the public rule, for the preview. */
   readonly previewBooking = signal<PublicBooking | null>(null);
+  /** FASE 05 · draft promotions/services resolved with the public rule, for the preview. */
+  readonly previewPromotions = signal<PublicPromotion[] | null>(null);
+  readonly previewServices = signal<PublicServices | null>(null);
+  /** FASE 05 · PMS data for «Promociones y servicios» (loaded on demand). */
+  readonly offersSource = signal<OffersSource | null>(null);
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
   private previewSeq = 0;
 
@@ -166,15 +173,52 @@ export class WebDesignStore {
     if (this.previewTimer) clearTimeout(this.previewTimer);
     const seq = ++this.previewSeq;
     this.previewTimer = setTimeout(() => {
-      this.api.catalogPreview(d.catalog, d.booking).subscribe({
+      this.api.catalogPreview(d.catalog, d.booking, d.offers).subscribe({
         next: (r) => {
           if (seq !== this.previewSeq) return;
           this.previewCatalog.set(r.data.catalog);
           this.previewBooking.set(r.data.booking);
+          this.previewPromotions.set(r.data.promotions);
+          this.previewServices.set(r.data.services);
+          // Files of promotions/services chosen in the draft are already in the library map.
         },
         error: (e) => this.toastError(e, 'No se pudo preparar la vista previa del catálogo.'),
       });
     }, 350);
+  }
+
+  /** FASE 05 · promotions/services being edited: saved decisions, or the starting proposal (today's page). */
+  readonly offers = computed<OffersConfig | null>(() => {
+    const d = this.draft();
+    const src = this.offersSource();
+    if (!d) return null;
+    const seed = src?.seed;
+    const promotions = d.offers.promotions.initialized ? d.offers.promotions : seed?.promotions;
+    const services = d.offers.services.initialized ? d.offers.services : seed?.services;
+    return promotions && services ? { promotions, services } : null;
+  });
+
+  loadOffersSource(): void {
+    this.api.offersSource().subscribe({
+      next: (r) => this.offersSource.set(r.data),
+      error: (e) => this.toastError(e, 'No se pudieron cargar las promociones y servicios del PMS.'),
+    });
+  }
+
+  /** Edits promotions or services; the first edit of each part turns its starting proposal into saved decisions. */
+  updateOffers(part: 'promotions' | 'services', fn: (o: OffersConfig) => void): void {
+    const seed = this.offersSource()?.seed;
+    this.update((cfg) => {
+      if (!cfg.offers.promotions.initialized && part === 'promotions') {
+        if (!seed) return;
+        cfg.offers.promotions = structuredClone(seed.promotions);
+      }
+      if (!cfg.offers.services.initialized && part === 'services') {
+        if (!seed) return;
+        cfg.offers.services = structuredClone(seed.services);
+      }
+      fn(cfg.offers);
+    });
   }
 
   /** FASE 04 · edits the online booking rules of the draft. */
@@ -371,6 +415,7 @@ export class WebDesignStore {
           for (const s of swapped.sections) s.mediaAssetIds = s.mediaAssetIds.filter(Boolean);
           for (const t of swapped.catalog.types) t.galleryAssetIds = t.galleryAssetIds.filter(Boolean);
           for (const r of swapped.catalog.rooms) r.galleryAssetIds = r.galleryAssetIds.filter(Boolean);
+          // Single-file slots (promotion/service images) simply become null, which is valid.
         }
         this.draft.set(swapped);
       } else {

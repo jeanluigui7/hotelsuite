@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import type { ApiResponse } from '../../core/models/api-response.model';
-import type { PublicAsset, PublicBooking, PublicPromotion, ResolvedCatalog, SiteConfig } from '../web/site-model';
+import type { PublicAsset, PublicBooking, PublicPromotion, PublicServices, ResolvedCatalog, SiteConfig } from '../web/site-model';
 
 export interface PublicBranch {
   id: string;
@@ -31,6 +31,8 @@ export interface PublicWeb {
   version: number;
   assets: Record<string, PublicAsset>;
   promotions: PublicPromotion[];
+  /** FASE 05: services chosen for the web (null = the page keeps today's list). */
+  services?: PublicServices | null;
   /** Published catalog resolved against the live PMS (null while nothing is published). */
   catalog: ResolvedCatalog | null;
   /** FASE 04 · online booking rules (null = off → the page consults by WhatsApp as before). */
@@ -50,9 +52,12 @@ export interface BookingRequestBody extends BookingQuoteQuery {
   contact: { firstName: string; lastName: string; phone: string; email: string; documentType: string | null; documentNumber: string };
   parking: { required: boolean; vehicles: number };
   note: string; acceptTerms: boolean; website: string; elapsedMs: number;
+  /** FASE 05: promotion the client came from (reception validates it). */
+  promotionId?: string | null;
 }
 export interface BookingRequestResult extends BookingQuote {
   code: string | null; hotel: string; message: string; responseTime: string; advancePct: number;
+  promotion?: string | null;
 }
 
 export interface PublicRoomType {

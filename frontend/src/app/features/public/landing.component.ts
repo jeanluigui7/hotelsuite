@@ -8,7 +8,7 @@ import { PublicApiService, type PublicLanding, type PublicRoom } from './public-
 import { BookingRequestComponent, type BookingPreset } from './booking-request.component';
 import {
   SERIF_FONTS, fontsHref, legacySiteConfig, mediaUrl,
-  type PreviewMessage, type PublicAsset, type PublicBooking, type PublicPromotion, type ResolvedCatalog, type ResolvedCategory, type SectionConfig, type SectionKey, type SiteConfig,
+  type PreviewMessage, type PublicAsset, type PublicBooking, type PublicPromotion, type PublicServices, type ResolvedCatalog, type ResolvedCategory, type SectionConfig, type SectionKey, type SiteConfig,
 } from '../web/site-model';
 
 /** Anchor ids (kept from the previous page so old links still work). */
@@ -212,11 +212,29 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
               <section [id]="anchor(s.key)" class="section" [class.alt]="s.alt">
                 <div class="wrap center">
                   <ng-container [ngTemplateOutlet]="head" [ngTemplateOutletContext]="{ $implicit: s }" />
-                  <div class="services">
-                    @for (sv of d.services; track sv.name) {
-                      <div class="service-card"><i [class]="sv.icon || 'pi pi-check-circle'"></i><span>{{ sv.name }}</span></div>
+                  @if (webServices(); as ws) {
+                    <!-- FASE 05: services chosen for the web, grouped -->
+                    @for (g of ws.groups; track g.name) {
+                      @if (ws.groups.length > 1) { <h3 class="svc-group serif">{{ g.name }}</h3> }
+                      <div class="services rich">
+                        @for (sv of g.items; track sv.id) {
+                          <div class="service-card" [class.featured]="sv.featured">
+                            @if (sv.imageAssetId && img(sv.imageAssetId, 'md'); as src) { <img class="svc-img" [src]="src" [attr.srcset]="srcset(sv.imageAssetId)" sizes="(max-width: 760px) 100vw, 25vw" alt="" loading="lazy" /> }
+                            @else { <i [class]="sv.icon || 'pi pi-check-circle'"></i> }
+                            <span>{{ sv.name }}</span>
+                            @if (sv.description) { <p class="svc-desc">{{ sv.description }}</p> }
+                            @if (sv.price !== null) { <small class="svc-price">{{ cur(d) }} {{ sv.price | number: '1.2-2' }}{{ sv.unit ? ' por ' + sv.unit : '' }}</small> }
+                          </div>
+                        }
+                      </div>
                     } @empty { <p class="muted">Pronto publicaremos nuestros servicios.</p> }
-                  </div>
+                  } @else {
+                    <div class="services">
+                      @for (sv of d.services; track sv.name) {
+                        <div class="service-card"><i [class]="sv.icon || 'pi pi-check-circle'"></i><span>{{ sv.name }}</span></div>
+                      } @empty { <p class="muted">Pronto publicaremos nuestros servicios.</p> }
+                    </div>
+                  }
                 </div>
               </section>
             }
@@ -332,11 +350,25 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
                 }
                 <div class="wrap promos">
                   @for (p of promotions(); track p.id) {
-                    <article class="promo">
-                      <i class="pi pi-tag"></i>
-                      <h3 class="serif">{{ p.name }}</h3>
-                      @if (p.description) { <p>{{ p.description }}</p> }
-                      @if (p.endsAt) { <small>Vigente hasta el {{ p.endsAt | date: 'dd/MM/yyyy' }}</small> }
+                    <article class="promo" [class.featured]="p.featured" [class.has-img]="!!p.imageAssetId">
+                      @if (p.imageAssetId && img(p.imageAssetId, 'md'); as src) { <img class="promo-img" [src]="src" [attr.srcset]="srcset(p.imageAssetId)" sizes="(max-width: 760px) 100vw, 33vw" alt="" loading="lazy" /> }
+                      <div class="promo-body">
+                        @if (!p.imageAssetId) { <i class="pi pi-tag"></i> }
+                        @if (p.benefits?.length) { <div class="promo-benefits">@for (b of p.benefits; track b) { <span>{{ b }}</span> }</div> }
+                        <h3 class="serif">{{ p.name }}</h3>
+                        @if (p.description) { <p>{{ p.description }}</p> }
+                        @if (p.conditions?.length || p.schedule) {
+                          <ul class="promo-cond">@for (c of p.conditions; track c) { <li>{{ c }}</li> } @if (p.schedule) { <li>{{ p.schedule }}</li> }</ul>
+                        }
+                        @if (p.code) { <small class="promo-code">Código: <b>{{ p.code }}</b></small> }
+                        @if (p.endsAt) { <small>Vigente hasta el {{ p.endsAt | date: 'dd/MM/yyyy' }}</small> }
+                        @if (p.benefits?.length) { <small class="promo-legal">Sujeto a condiciones; se confirma con recepción.</small> }
+                        @if (p.cta === 'BOOKING' || p.cta === 'WHATSAPP') {
+                          <button type="button" class="btn-primary promo-cta" (click)="promoAction(d, p)">
+                            @if (p.cta === 'BOOKING' && bookingOn()) { <i class="pi pi-calendar-plus"></i> Solicitar reserva } @else { <i class="pi pi-whatsapp"></i> Consultar por WhatsApp }
+                          </button>
+                        }
+                      </div>
                     </article>
                   }
                 </div>
@@ -534,6 +566,14 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
       .service-card { background: var(--sf); border: 1px solid var(--bd); border-radius: var(--r); padding: 2.2rem 1rem; display: flex; flex-direction: column; align-items: center; gap: 1rem; }
       .service-card i { font-size: 1.8rem; color: var(--pr); }
       .service-card span { font-size: 1.05rem; }
+      .svc-group { margin: 2.2rem 0 0; font-size: 1.35rem; }
+      .services.rich { margin-top: 1.2rem; display: flex; flex-wrap: wrap; justify-content: center; }
+      .services.rich .service-card { flex: 1 1 230px; max-width: 300px; }
+      .services.rich .service-card { padding: 1.6rem 1.1rem; text-align: center; }
+      .service-card.featured { border-color: var(--pr); }
+      .svc-img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: calc(var(--r) * 0.7); }
+      .svc-desc { margin: 0; color: var(--soft); font-size: 0.92rem; line-height: 1.5; }
+      .svc-price { color: var(--pr); font-weight: 600; font-variant-numeric: tabular-nums; }
 
       /* ROOMS */
       .rooms-head { display: flex; align-items: center; justify-content: space-between; margin: 2rem auto 1rem; flex-wrap: wrap; gap: 1rem; }
@@ -634,7 +674,20 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
       .promo i { color: var(--pr); font-size: 1.3rem; }
       .promo h3 { margin: 0.6rem 0 0.4rem; font-size: 1.3rem; }
       .promo p { margin: 0 0 0.6rem; color: var(--soft); }
-      .promo small { color: var(--muted); }
+      .promo small { color: var(--muted); display: block; }
+      .promo.has-img { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+      .promo.has-img .promo-body { padding: 1.3rem 1.5rem 1.5rem; }
+      .promo.featured { border-color: var(--pr); box-shadow: 0 10px 30px rgba(0,0,0,0.18); }
+      .promo-img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
+      .promo-body { display: flex; flex-direction: column; gap: 0.35rem; height: 100%; }
+      .promo-benefits { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.3rem; }
+      .promo-benefits span { background: var(--pr); color: var(--btn-tx, #fff); font-weight: 700; font-size: 0.85rem; padding: 0.2rem 0.6rem; border-radius: 999px; }
+      .promo-cond { margin: 0 0 0.4rem; padding-left: 1.1rem; color: var(--soft); font-size: 0.88rem; display: flex; flex-direction: column; gap: 0.15rem; }
+      .promo-code b { letter-spacing: 0.04em; }
+      .promo-legal { font-style: italic; }
+      .promo-cta { margin-top: auto; align-self: flex-start; }
+      .promo .promo-cta i { color: inherit; font-size: 1rem; margin: 0; }
+      .promo-cta:not(:first-child) { margin-top: 0.8rem; }
 
       /* TESTIMONIOS */
       .testimonials { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.25rem; margin-top: 2.5rem; text-align: left; }
@@ -756,6 +809,8 @@ export class LandingComponent implements OnInit, OnDestroy {
   });
   readonly assets = computed<Record<string, PublicAsset>>(() => (this.preview ? this.previewMsg()?.assets : this.data()?.web?.assets) ?? {});
   readonly promotions = computed<PublicPromotion[]>(() => (this.preview ? this.previewMsg()?.promotions : this.data()?.web?.promotions) ?? []);
+  /** FASE 05 · services chosen for the web (null = the usual list from the PMS). */
+  readonly webServices = computed<PublicServices | null>(() => (this.preview ? this.previewMsg()?.services : this.data()?.web?.services) ?? null);
 
   // ── FASE 03 · Catálogo (resolved on the server: only what is sold on the web) ──
   readonly catalog = computed<ResolvedCatalog | null>(() => (this.preview ? this.previewMsg()?.catalog : this.data()?.web?.catalog) ?? null);
@@ -1036,7 +1091,7 @@ export class LandingComponent implements OnInit, OnDestroy {
       case 'promotions': return !this.promotions().length;
       case 'social': return !this.socials().length;
       case 'club': return true;
-      case 'services': return false;
+      case 'services': { const ws = this.webServices(); return !!ws && !ws.groups.length; }
       case 'rooms': { const c = this.catalog(); return !!c && !c.categories.length; }
       default: return !d;
     }
@@ -1132,6 +1187,15 @@ export class LandingComponent implements OnInit, OnDestroy {
   }
   openBooking(preset: BookingPreset): void {
     this.bookingPreset.set(preset);
+  }
+  /** FASE 05 · promotion button: booking form (tagged with the promotion) or WhatsApp. */
+  promoAction(d: PublicLanding, p: PublicPromotion): void {
+    if (p.cta === 'BOOKING' && this.bookingOn()) {
+      const typeId = p.roomTypeId && this.bookable(p.roomTypeId) ? p.roomTypeId : null;
+      this.openBooking({ typeId, promotionId: p.id, promotionName: p.name });
+      return;
+    }
+    this.openWa(`Hola, quisiera información sobre la promoción «${p.name}» en ${this.brand() || d.hotel.name}.`);
   }
   reserveCategory(d: PublicLanding, name: string): void {
     this.openWa(`Hola, quisiera consultar disponibilidad para ${name} en ${this.brand() || d.hotel.name}.`);

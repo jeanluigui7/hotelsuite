@@ -141,6 +141,30 @@ export interface PublicBooking {
   successMessage: string; responseTime: string; checkinTime: string; checkoutTime: string;
 }
 
+/** FASE 05 · Promociones y servicios: solo decisiones web (el motor y el PMS mandan). */
+export type OfferCta = 'NONE' | 'BOOKING' | 'WHATSAPP';
+export interface OfferPromotion {
+  promotionId: string; published: boolean; featured: boolean; title: string; text: string;
+  imageAssetId: string | null; cta: OfferCta; roomTypeId: string | null;
+}
+export type OfferServiceSource = 'CONCEPT' | 'ATTRIBUTE' | 'CUSTOM';
+export interface OfferService {
+  id: string; source: OfferServiceSource; refId: string | null; visible: boolean; featured: boolean;
+  name: string; description: string; icon: string; imageAssetId: string | null; showPrice: boolean; group: string;
+}
+export interface OffersConfig {
+  promotions: { initialized: boolean; items: OfferPromotion[] };
+  services: { initialized: boolean; items: OfferService[] };
+}
+export const EMPTY_OFFERS: OffersConfig = { promotions: { initialized: false, items: [] }, services: { initialized: false, items: [] } };
+
+/** Servicios tal como los recibe la página pública (resueltos en el servidor; null = lista de siempre). */
+export interface PublicServiceItem {
+  id: string; name: string; description: string; icon: string; imageAssetId: string | null;
+  price: number | null; unit: string | null; featured: boolean;
+}
+export interface PublicServices { groups: { name: string; items: PublicServiceItem[] }[] }
+
 export interface NavItem { id: string; label: string; visible: boolean; type: 'SECTION' | 'URL'; target: string; newTab: boolean }
 export interface SiteConfig {
   schemaVersion: 1;
@@ -163,6 +187,7 @@ export interface SiteConfig {
   };
   catalog: CatalogConfig;
   booking: BookingConfig;
+  offers: OffersConfig;
 }
 
 /** Library file resolved to URLs (paths relative to the API root). */
@@ -172,7 +197,12 @@ export interface PublicAsset {
   lg: string | null; md: string | null; sm: string | null; video: string | null; audio: string | null;
   poster: { lg: string; md: string; sm: string } | null;
 }
-export interface PublicPromotion { id: string; name: string; description: string | null; endsAt?: string | null }
+export interface PublicPromotion {
+  id: string; name: string; description: string | null; endsAt?: string | null; startsAt?: string | null;
+  /** FASE 05 (vacíos mientras la web no configura sus promociones). */
+  imageAssetId?: string | null; featured?: boolean; benefits?: string[]; conditions?: string[]; schedule?: string | null;
+  code?: string | null; cta?: OfferCta; roomTypeId?: string | null;
+}
 
 /** Absolute URL of a stored media path ("media/…"). */
 export function mediaUrl(path: string | null | undefined): string | null {
@@ -261,6 +291,7 @@ export function legacySiteConfig(hotelName: string, welcome: string | null | und
     },
     catalog: EMPTY_CATALOG,
     booking: DEFAULT_BOOKING,
+    offers: EMPTY_OFFERS,
   };
 }
 
@@ -274,6 +305,8 @@ export interface PreviewMessage {
   catalog: ResolvedCatalog | null;
   /** FASE 04: draft booking rules resolved by the server (null = online booking off or loading). */
   booking: PublicBooking | null;
+  /** FASE 05: draft services resolved by the server (null = the page keeps today's list). */
+  services: PublicServices | null;
 }
 
 export const newId = (prefix: string): string => `${prefix}-${Math.random().toString(36).slice(2, 9)}`;

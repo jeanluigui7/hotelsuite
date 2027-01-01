@@ -231,7 +231,7 @@ export class WebResumenComponent implements OnInit {
   }
 
   icon(a: WebAlert): string {
-    return { PHOTO: 'pi-image', DESCRIPTION: 'pi-align-left', RATE: 'pi-dollar', CONFIG: 'pi-cog' }[a.kind];
+    return { PHOTO: 'pi-image', DESCRIPTION: 'pi-align-left', RATE: 'pi-dollar', CONFIG: 'pi-cog', OFFERS_HIDDEN: 'pi-eye-slash', OFFERS_ENDING: 'pi-clock', OFFERS_TEXT: 'pi-align-left' }[a.kind];
   }
 
   shown(a: WebAlert): string[] {

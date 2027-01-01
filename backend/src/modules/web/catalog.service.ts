@@ -6,7 +6,9 @@ import { AppError } from '../../shared/errors';
 import { recordActivity } from '../activity-log/activity.emitter';
 import { catalogRepository } from './catalog.repository';
 import { siteRepository } from './site.repository';
-import { bookingSchema, catalogSchema, type BookingConfig, type CatalogConfig } from './site.schema';
+import { bookingSchema, catalogSchema, offersSchema, type BookingConfig, type CatalogConfig, type OffersConfig } from './site.schema';
+import { offersService } from './offers.service';
+import { offersAssetIds } from './offers.view';
 import { BRANCH_QUOTA_BYTES, IMAGE_MAX_BYTES, removeAssetDir, storeImage } from './media.storage';
 import { toPublicAsset, type PublicAsset } from './asset.view';
 import { isPernoctaRate } from '../reservations/reservation-pricing';
@@ -23,7 +25,8 @@ import { resolveBooking } from './booking.view';
  */
 
 // FASE 04: the draft booking rules travel with the catalog so the preview shows the request form too.
-export const previewCatalogSchema = z.object({ catalog: catalogSchema, booking: bookingSchema.optional() });
+// FASE 05: and the draft promotions/services.
+export const previewCatalogSchema = z.object({ catalog: catalogSchema, booking: bookingSchema.optional(), offers: offersSchema.optional() });
 export const importPhotosSchema = z.object({ roomIds: z.array(z.string().trim().min(1).max(64)).min(1).max(300) });
 
 type PmsTypes = Awaited<ReturnType<typeof catalogRepository.roomTypes>>;
@@ -215,14 +218,20 @@ export const catalogService = {
   },
 
   /** Resolves a DRAFT catalog for the preview (same rule as the public page). */
-  async preview(scope: RequestScope, catalog: CatalogConfig, booking?: BookingConfig) {
+  async preview(scope: RequestScope, catalog: CatalogConfig, booking?: BookingConfig, offers?: OffersConfig) {
     const branchId = requireActiveBranch(scope);
-    const [src, politicas] = await Promise.all([loadSource(branchId), reservationsConfigService.getForBranch(branchId)]);
+    const [src, politicas, resolvedOffers] = await Promise.all([
+      loadSource(branchId), reservationsConfigService.getForBranch(branchId),
+      offers ? offersService.resolve(branchId, offers) : Promise.resolve(null),
+    ]);
     const resolved = resolveCatalog(catalog, src);
+    const offerIds = resolvedOffers ? offersAssetIds(resolvedOffers.promotions, resolvedOffers.services) : [];
     return {
       catalog: resolved,
-      assets: await assetsMap(branchId, resolvedAssetIds(resolved)),
+      assets: await assetsMap(branchId, [...new Set([...resolvedAssetIds(resolved), ...offerIds])]),
       booking: booking ? resolveBooking(booking, resolved, politicas) : null,
+      promotions: resolvedOffers?.promotions ?? null,
+      services: resolvedOffers?.services ?? null,
     };
   },
 

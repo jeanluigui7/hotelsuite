@@ -5,7 +5,11 @@ import { HttpErrorResponse } from '@angular/common/http';
 import type { BookingRate, PublicBooking } from '../web/site-model';
 import { PublicApiService, type BookingQuote, type BookingRequestResult } from './public-api.service';
 
-export interface BookingPreset { typeId?: string | null; from?: string; to?: string; guests?: number }
+export interface BookingPreset {
+  typeId?: string | null; from?: string; to?: string; guests?: number;
+  /** FASE 05 · promotion the guest chose on the web (validated by reception). */
+  promotionId?: string | null; promotionName?: string;
+}
 
 const LIMA = 'America/Lima';
 /** YYYY-MM-DD of a moment, in Lima time. */
@@ -47,6 +51,7 @@ const errMsg = (e: unknown, fallback: string): string =>
             <div><span>Llegada</span><strong>{{ when(r.entradaAt) }}</strong></div>
             <div><span>Salida</span><strong>{{ when(r.salidaAt) }}</strong></div>
             <div><span>Total estimado</span><strong>{{ currency }} {{ r.total | number: '1.2-2' }}</strong></div>
+            @if (r.promotion) { <div><span>Promoción</span><strong>{{ r.promotion }} (por validar)</strong></div> }
           </div>
           <p class="warn-box"><i class="pi pi-info-circle"></i><span>Tu reserva <b>aún no está confirmada</b>. El hotel te contactará para confirmar la disponibilidad@if (r.advancePct) { y coordinar el adelanto del {{ r.advancePct }}% del total}.</span></p>
           <div class="bk-actions">
@@ -57,6 +62,9 @@ const errMsg = (e: unknown, fallback: string): string =>
       } @else {
         <form class="bk-body" (ngSubmit)="submit()" autocomplete="on" novalidate>
           @if (preview) { <p class="warn-box"><i class="pi pi-eye"></i><span>Vista previa: aquí no se consulta la disponibilidad real ni se envía la solicitud.</span></p> }
+          @if (preset.promotionId && preset.promotionName) {
+            <p class="promo-box"><i class="pi pi-tag"></i><span>Promoción: <b>{{ preset.promotionName }}</b>. La recepción la valida al confirmar tu reserva; el total mostrado es sin descuento.</span></p>
+          }
 
           @if (booking.allowNights && booking.allowHours) {
             <div class="seg" role="radiogroup" aria-label="Modalidad">
@@ -182,6 +190,8 @@ const errMsg = (e: unknown, fallback: string): string =>
     .bk-head h2 { margin: 0; font-size: 1.35rem; font-family: var(--fh, inherit); }
     .bk-x { background: none; border: 0; color: var(--muted, #9aa0ad); font-size: 1.1rem; cursor: pointer; width: 40px; height: 40px; border-radius: 50%; }
     .bk-x:hover { background: var(--chip-bg, rgba(255,255,255,0.06)); color: var(--tx, #fff); }
+    .promo-box { margin: 0; display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.65rem 0.8rem; border-radius: 10px; font-size: 0.88rem; line-height: 1.45; border: 1px solid var(--pr, #0f766e); background: color-mix(in srgb, var(--pr, #0f766e) 10%, transparent); }
+    .promo-box i { color: var(--pr, #0f766e); margin-top: 0.15rem; }
     .bk-body { padding: 1.1rem 1.25rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; }
     .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
     .row.three { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
@@ -435,6 +445,7 @@ export class BookingRequestComponent implements OnInit, AfterViewInit, OnDestroy
         documentType: this.booking.documentField === 'HIDDEN' || !this.docNumber.trim() ? null : this.docType, documentNumber: this.docNumber.trim(),
       },
       parking: { required: this.parking, vehicles: this.parking ? 1 : 0 },
+      promotionId: this.preset.promotionId || null,
       note: this.note.trim(), acceptTerms: this.accept, website: this.website, elapsedMs: Date.now() - this.openedAt,
     }).subscribe({
       next: (r) => { this.sending.set(false); this.result.set(r.data); this.box?.nativeElement.scrollTo({ top: 0 }); },

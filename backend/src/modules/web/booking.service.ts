@@ -56,6 +56,8 @@ export const requestSchema = quoteSchema.extend({
   acceptTerms: z.boolean().default(false),
   website: z.string().max(200).default(''), // honeypot: hidden field that people never fill
   elapsedMs: z.coerce.number().int().min(0).default(0),
+  // FASE 05: promotion the client came from (only a note for reception; the web never applies discounts).
+  promotionId: z.string().trim().max(64).nullable().optional(),
 });
 export type RequestDto = z.infer<typeof requestSchema>;
 
@@ -187,6 +189,7 @@ export const bookingService = {
     if (dto.website.trim() || dto.elapsedMs < MIN_FILL_MS) throw new ValidationError('No se pudo enviar la solicitud. Revisa los datos e inténtalo nuevamente.');
     const { branch, booking, rules } = await loadBooking(branchId);
     const p = await plan(branchId, booking, dto);
+    const promo = dto.promotionId ? await siteService.publishedPromotion(branchId, dto.promotionId) : null;
 
     const c = dto.contact;
     const phone = storedPhone(c.phone);
@@ -249,7 +252,8 @@ export const bookingService = {
       cochera: parking ? { requiere: true, vehiculos: Math.max(1, dto.parking.vehicles), estado: 'SOLICITADA' } : undefined,
       condiciones: { aceptacion: booking.requireTerms && dto.acceptTerms ? 'REGISTRADA' : 'PENDIENTE' },
       observacionCliente: dto.note || null,
-      notaInterna: `Solicitud recibida desde la página web el ${fmt(new Date(now))}. Confirmar disponibilidad con el cliente y coordinar el adelanto según las Políticas de reservas.`,
+      notaInterna: `Solicitud recibida desde la página web el ${fmt(new Date(now))}. Confirmar disponibilidad con el cliente y coordinar el adelanto según las Políticas de reservas.`
+        + (promo ? ` Promoción elegida en la web: «${promo.name}» (por validar; el descuento no se aplicó al precio).` : ''),
     });
 
     const created = await reservationsService.create(webScope(branchId), input, { linkPeople: false });
@@ -269,7 +273,7 @@ export const bookingService = {
         checkout_date: fmt(p.salida),
         guest_count: `${dto.adults} adulto(s)${dto.children ? ` y ${dto.children} niño(s)` : ''}`,
         total_price: p.total.toFixed(2),
-        notes: dto.note ? `📝 ${dto.note}` : '',
+        notes: [promo ? `🏷️ Promoción: ${promo.name} (por validar)` : '', dto.note ? `📝 ${dto.note}` : ''].filter(Boolean).join('\n'),
       },
     });
     logger.info({ branchId, reservationId: created.id }, 'web booking request created');
@@ -281,6 +285,7 @@ export const bookingService = {
       message: booking.successMessage,
       responseTime: booking.responseTime,
       advancePct: booking.advancePct,
+      promotion: promo?.name ?? null,
     };
   },
 

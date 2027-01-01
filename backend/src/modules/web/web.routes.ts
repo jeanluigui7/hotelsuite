@@ -6,6 +6,7 @@ import { requirePermission } from '../../middlewares/rbac.middleware';
 import { webController } from './web.controller';
 import { catalogController, mediaController, parseUpload, siteController } from './site.controller';
 import { bookingController } from './booking.controller';
+import { offersController } from './offers.controller';
 
 /**
  * WEB Y RESERVAS ONLINE. Same permission family as the previous Landing config (settings):
@@ -40,3 +41,6 @@ webRouter.post('/web/catalog/import-photos', requirePermission('settings', 'edit
 
 // FASE 04 — Reservas online (las reglas se guardan en el mismo borrador; esto solo da el contexto)
 webRouter.get('/web/booking/context', requirePermission('settings', 'view'), asyncHandler(bookingController.context));
+
+// FASE 05 · Promociones y servicios (the draft/publish endpoints are the site ones).
+webRouter.get('/web/offers/source', requirePermission('settings', 'view'), asyncHandler(offersController.source));

@@ -3,6 +3,7 @@ import { requireActiveBranch } from '../../shared/scope';
 import { NotFoundError } from '../../shared/errors';
 import { webRepository } from './web.repository';
 import { siteService } from './site.service';
+import { offersService } from './offers.service';
 
 /**
  * WEB Y RESERVAS ONLINE · FASE 01 — Resumen (read-only, real PMS data only).
@@ -13,7 +14,7 @@ import { siteService } from './site.service';
  */
 const MIN_DESCRIPTION = 20;
 
-export type AlertKind = 'PHOTO' | 'DESCRIPTION' | 'RATE' | 'CONFIG';
+export type AlertKind = 'PHOTO' | 'DESCRIPTION' | 'RATE' | 'CONFIG' | 'OFFERS_HIDDEN' | 'OFFERS_ENDING' | 'OFFERS_TEXT';
 export type AlertSeverity = 'warning' | 'critical' | 'info';
 export interface WebAlert {
   kind: AlertKind;
@@ -49,7 +50,7 @@ export const webService = {
     const branch = await webRepository.branch(branchId);
     if (!branch) throw new NotFoundError('Sucursal no encontrada');
 
-    const [types, rooms, settings, waInstances, promos, site, bookingPub, bookingStates] = await Promise.all([
+    const [types, rooms, settings, waInstances, promos, site, bookingPub, bookingStates, offersStates] = await Promise.all([
       webRepository.roomTypes(branchId),
       webRepository.rooms(branchId),
       webRepository.settings(branchId, ['landing.welcome', 'landing.club']),
@@ -58,7 +59,9 @@ export const webService = {
       siteService.summaryInfo(branchId),
       siteService.publishedBooking(branchId),
       siteService.bookingStates(branchId),
+      siteService.offersStates(branchId),
     ]);
+    const offerAlerts = await offersService.summaryAlerts(branchId, offersStates.published);
     const setting = (k: string): string | undefined => settings.find((s) => s.key === k)?.value;
 
     const activeTypes = types.filter((t) => t.status === 'active');
@@ -126,6 +129,34 @@ export const webService = {
       });
     }
 
+    // FASE 05 · Promociones y servicios (only what the PUBLISHED web decides).
+    if (offerAlerts.notVisible.length) {
+      alerts.push({
+        kind: 'OFFERS_HIDDEN', severity: 'warning',
+        title: `${offerAlerts.notVisible.length} promoción(es) publicada(s) que no se muestran`,
+        detail: 'Están marcadas para la web, pero el motor de promociones no las tiene vigentes o con canal Landing Page.',
+        route: '/web/promociones-servicios',
+        items: offerAlerts.notVisible,
+      });
+    }
+    if (offerAlerts.endingSoon.length) {
+      alerts.push({
+        kind: 'OFFERS_ENDING', severity: 'info',
+        title: `${offerAlerts.endingSoon.length} promoción(es) de la web vencen en 7 días o menos`,
+        detail: 'Al vencer se ocultan solas de la web.',
+        route: '/fidelizacion/promociones',
+        items: offerAlerts.endingSoon,
+      });
+    }
+    if (offerAlerts.servicesWithoutText) {
+      alerts.push({
+        kind: 'OFFERS_TEXT', severity: 'info',
+        title: `${offerAlerts.servicesWithoutText} servicio(s) de la web sin descripción`,
+        detail: 'Una descripción corta ayuda al cliente a entender qué incluye cada servicio.',
+        route: '/web/promociones-servicios',
+      });
+    }
+
     // ---- Existing integrations ----
     const waConnected = waInstances.some((i) => i.status === 'CONNECTED');
     const club = parseJson<Record<string, boolean>>(setting('landing.club')) ?? {};
@@ -144,12 +175,19 @@ export const webService = {
         detail: clubOn ? `${clubOn} sección(es) preparada(s), sin publicar` : 'Secciones apagadas, sin publicar',
         route: '/web/diseno',
       },
-      {
-        key: 'promotions', label: 'Promociones con canal Landing Page',
-        state: 'PENDING',
-        detail: `${landingPromos} activa(s); se muestran solo si la sección Promociones está activa y publicada`,
-        route: '/fidelizacion/promociones',
-      },
+      offersStates.published?.promotions.initialized
+        ? {
+            key: 'promotions', label: 'Promociones en la web', state: 'OK' as const,
+            detail: `${offersStates.published.promotions.items.filter((x) => x.published).length} marcada(s) para la web`
+              + (offerAlerts.notVisible.length ? ` · ${offerAlerts.notVisible.length} no vigente(s)` : '') + '; se ven si la sección Promociones está activa',
+            route: '/web/promociones-servicios',
+          }
+        : {
+            key: 'promotions', label: 'Promociones con canal Landing Page',
+            state: 'PENDING' as const,
+            detail: `${landingPromos} activa(s); se muestran todas (sin elegir) si la sección Promociones está activa y publicada`,
+            route: '/web/promociones-servicios',
+          },
       // FASE 04 · what the PUBLISHED web really offers (REQUEST only if some category is bookable).
       bookingPub?.booking.mode === 'REQUEST'
         ? {

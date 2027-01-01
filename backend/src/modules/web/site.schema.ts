@@ -215,6 +215,69 @@ export const bookingSchema = z.object({
 export type BookingConfig = z.infer<typeof bookingSchema>;
 export const DEFAULT_BOOKING: BookingConfig = bookingSchema.parse({});
 
+// ── FASE 05 · Promociones y servicios ───────────────────────────────────────────────────────────
+// Only web decisions. Promotions are defined (and edited) in the single promotions engine
+// (Fidelización › Promociones); services come from Servicios/Penalidades (tipo SERVICIO) and the room
+// attributes, plus informative services that do not exist in the PMS. Live PMS state always wins:
+// a promotion is shown only if it is ACTIVE, has the Landing Page channel and is within its dates.
+const offerPromotionSchema = z.object({
+  promotionId: pmsId,
+  published: z.boolean().default(false),
+  featured: z.boolean().default(false),
+  title: text(120), // '' = nombre de la promoción en el motor
+  text: text(600), // '' = descripción de la promoción en el motor
+  imageAssetId: optAsset,
+  cta: z.enum(['NONE', 'BOOKING', 'WHATSAPP']).default('NONE'),
+  roomTypeId: pmsId.nullable().default(null), // categoría preseleccionada al solicitar reserva
+});
+
+const iconClass = z.string().trim().max(40).refine((v) => v === '' || /^pi pi-[a-z0-9-]+$/.test(v), 'Ícono inválido').default('');
+
+const offerServiceSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  source: z.enum(['CONCEPT', 'ATTRIBUTE', 'CUSTOM']), // servicio del PMS · comodidad (atributo) · informativo
+  refId: pmsId.nullable().default(null),
+  visible: z.boolean().default(true),
+  featured: z.boolean().default(false),
+  name: text(80), // '' = nombre en el PMS (obligatorio en los informativos)
+  description: text(400),
+  icon: iconClass,
+  imageAssetId: optAsset,
+  showPrice: z.boolean().default(false), // precio de referencia del PMS (solo servicios del catálogo)
+  group: text(60), // '' = categoría del PMS / «Comodidades» / «Servicios»
+});
+
+export const offersSchema = z.object({
+  // initialized=false → la web muestra lo de siempre (todas las promociones Landing vigentes / todos los servicios).
+  promotions: z.object({
+    initialized: z.boolean().default(false),
+    items: z.array(offerPromotionSchema).max(100).default([]),
+  }).default({}),
+  services: z.object({
+    initialized: z.boolean().default(false),
+    items: z.array(offerServiceSchema).max(300).default([]),
+  }).default({}),
+}).superRefine((o, ctx) => {
+  if (new Set(o.promotions.items.map((p) => p.promotionId)).size !== o.promotions.items.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Promoción repetida en la web' });
+  }
+  if (new Set(o.services.items.map((s) => s.id)).size !== o.services.items.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Servicio repetido en la web' });
+  }
+  const refs = o.services.items.filter((s) => s.source !== 'CUSTOM').map((s) => `${s.source}:${s.refId}`);
+  if (new Set(refs).size !== refs.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Servicio del PMS repetido en la web' });
+  o.services.items.forEach((s, i) => {
+    if (s.source === 'CUSTOM' && !s.name) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Cada servicio informativo necesita un nombre', path: ['services', 'items', i, 'name'] });
+    if (s.source !== 'CUSTOM' && !s.refId) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Servicio del PMS sin referencia', path: ['services', 'items', i, 'refId'] });
+    if (s.source === 'CUSTOM' && s.showPrice) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Los servicios informativos no muestran precio', path: ['services', 'items', i, 'showPrice'] });
+  });
+  o.promotions.items.forEach((p, i) => {
+    if (p.roomTypeId && p.cta !== 'BOOKING') ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'La categoría preseleccionada solo aplica al botón «Solicitar reserva»', path: ['promotions', 'items', i, 'roomTypeId'] });
+  });
+});
+export type OffersConfig = z.infer<typeof offersSchema>;
+export const EMPTY_OFFERS: OffersConfig = offersSchema.parse({});
+
 export const siteConfigSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   identity: identitySchema,
@@ -230,6 +293,7 @@ export const siteConfigSchema = z.object({
   navigation: navigationSchema,
   catalog: catalogSchema.default(EMPTY_CATALOG),
   booking: bookingSchema.default(DEFAULT_BOOKING),
+  offers: offersSchema.default(EMPTY_OFFERS),
 });
 export type SiteConfig = z.infer<typeof siteConfigSchema>;
 export type SectionConfig = SiteConfig['sections'][number];
@@ -261,6 +325,7 @@ type RefFn = (id: string, where: string, accept: SlotKind) => string | null;
 export interface CatalogLabels {
   types?: Map<string, string>;
   rooms?: Map<string, string>;
+  promotions?: Map<string, string>;
 }
 
 /** Visits every asset slot. `fn` returns the id to keep (same or new) or null to remove it. */
@@ -307,6 +372,22 @@ export function mapAssetRefs(cfg: SiteConfig, fn: RefFn, labels: CatalogLabels =
         ...r,
         galleryAssetIds: many(r.galleryAssetIds, `Catálogo · ${roomLabel(r)} · galería`, 'MEDIA'),
       })),
+    },
+    offers: {
+      promotions: {
+        ...cfg.offers.promotions,
+        items: cfg.offers.promotions.items.map((p) => ({
+          ...p,
+          imageAssetId: one(p.imageAssetId, `Promociones · ${p.title || labels.promotions?.get(p.promotionId) || 'promoción'}`),
+        })),
+      },
+      services: {
+        ...cfg.offers.services,
+        items: cfg.offers.services.items.map((s) => ({
+          ...s,
+          imageAssetId: one(s.imageAssetId, `Servicios · ${s.name || 'servicio'}`),
+        })),
+      },
     },
   };
 }

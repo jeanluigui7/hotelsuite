@@ -31,20 +31,8 @@ export default [
   },
   {
     path: 'promociones-servicios',
-    loadComponent: pending,
-    data: {
-      title: 'Promociones y servicios',
-      icon: 'pi-megaphone',
-      description: 'Promociones y servicios que se mostrarán en la web.',
-      items: [
-        'Elegir qué promociones vigentes con canal Landing Page se publican.',
-        'Elegir qué servicios del hotel se destacan en la web.',
-      ],
-      links: [
-        { label: 'Promociones y campañas', route: '/fidelizacion/promociones', desc: 'Motor único de promociones.' },
-        { label: 'Servicios/Penalidades', route: '/settings/items', desc: 'Catálogo de servicios del hotel.' },
-      ],
-    },
+    loadComponent: () => import('./promociones/web-promociones.component').then((m) => m.WebPromocionesComponent),
+    canDeactivate: [(c: { canLeave?: () => boolean }) => c.canLeave?.() ?? true],
   },
   {
     path: 'estadisticas',

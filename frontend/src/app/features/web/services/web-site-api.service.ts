@@ -3,7 +3,9 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import type { ApiResponse } from '../../../core/models/api-response.model';
-import type { BookingConfig, CatalogConfig, PublicAsset, PublicBooking, PublicPromotion, ResolvedCatalog, SiteConfig } from '../site-model';
+import type {
+  BookingConfig, CatalogConfig, OffersConfig, PublicAsset, PublicBooking, PublicPromotion, PublicServices, ResolvedCatalog, SiteConfig,
+} from '../site-model';
 
 export interface SiteHotelData {
   name: string; legalName: string | null; logoUrl: string | null; address: string | null; mapsUrl: string | null;
@@ -50,7 +52,26 @@ export interface ImportPhotosResult {
   skipped: { roomId: string; number: string | null; reason: string }[];
 }
 
-export interface CatalogPreview { catalog: ResolvedCatalog; assets: Record<string, PublicAsset>; booking: PublicBooking | null }
+export interface CatalogPreview {
+  catalog: ResolvedCatalog; assets: Record<string, PublicAsset>; booking: PublicBooking | null;
+  /** FASE 05 (null when the offers were not sent). */
+  promotions: PublicPromotion[] | null; services: PublicServices | null;
+}
+
+/** FASE 05 · datos del PMS para «Promociones y servicios». */
+export interface OffersSourcePromotion {
+  id: string; name: string; description: string; code: string | null; global: boolean; status: string; phase: string; landing: boolean;
+  startsAt: string | null; endsAt: string | null; benefits: string[]; conditions: string[]; schedule: string | null;
+  pointsOnly: boolean; clubOnly: boolean; hiddenReason: string;
+}
+export interface OffersSource {
+  currency: string;
+  promotions: OffersSourcePromotion[];
+  concepts: { id: string; name: string; description: string; price: number; priceLabel: string; category: string; group: string; active: boolean }[];
+  attributes: { id: string; name: string; icon: string | null; active: boolean; roomTypes: number }[];
+  roomTypes: { id: string; name: string }[];
+  seed: OffersConfig;
+}
 
 /** FASE 04 — datos que la pantalla Reservas online reutiliza de otros módulos (solo lectura). */
 export interface BookingContext {
@@ -136,8 +157,11 @@ export class WebSiteApiService {
   catalogSource(): Observable<ApiResponse<CatalogSource>> {
     return this.http.get<ApiResponse<CatalogSource>>(`${this.base}/catalog/source`);
   }
-  catalogPreview(catalog: CatalogConfig, booking?: BookingConfig): Observable<ApiResponse<CatalogPreview>> {
-    return this.http.post<ApiResponse<CatalogPreview>>(`${this.base}/catalog/preview`, { catalog, booking });
+  catalogPreview(catalog: CatalogConfig, booking?: BookingConfig, offers?: OffersConfig): Observable<ApiResponse<CatalogPreview>> {
+    return this.http.post<ApiResponse<CatalogPreview>>(`${this.base}/catalog/preview`, { catalog, booking, offers });
+  }
+  offersSource(): Observable<ApiResponse<OffersSource>> {
+    return this.http.get<ApiResponse<OffersSource>>(`${this.base}/offers/source`);
   }
   bookingContext(): Observable<ApiResponse<BookingContext>> {
     return this.http.get<ApiResponse<BookingContext>>(`${this.base}/booking/context`);

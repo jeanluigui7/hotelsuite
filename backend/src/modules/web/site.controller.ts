@@ -101,7 +101,7 @@ export const catalogController = {
   },
   async preview(req: Request, res: Response): Promise<void> {
     const dto = previewCatalogSchema.parse(req.body);
-    res.status(200).json(ok(await catalogService.preview(scopeOf(req), dto.catalog, dto.booking)));
+    res.status(200).json(ok(await catalogService.preview(scopeOf(req), dto.catalog, dto.booking, dto.offers)));
   },
   async importPhotos(req: Request, res: Response): Promise<void> {
     const dto = importPhotosSchema.parse(req.body);

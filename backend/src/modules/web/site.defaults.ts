@@ -1,4 +1,4 @@
-import { DEFAULT_BOOKING, EMPTY_CATALOG, type SectionConfig, type SectionKey, type SiteConfig } from './site.schema';
+import { DEFAULT_BOOKING, EMPTY_CATALOG, EMPTY_OFFERS, type SectionConfig, type SectionKey, type SiteConfig } from './site.schema';
 
 /**
  * Initial draft for a branch that has never edited its web. It proposes an original RIZZOS identity
@@ -62,5 +62,6 @@ export function initialSiteConfig(input: { branchName: string; hasLogo: boolean;
     // Catálogo sin configurar: la web muestra lo de siempre hasta que se publique un catálogo.
     catalog: EMPTY_CATALOG,
     booking: DEFAULT_BOOKING,
+    offers: EMPTY_OFFERS,
   };
 }

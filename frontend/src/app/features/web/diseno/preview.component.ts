@@ -65,7 +65,7 @@ export class WebPreviewComponent {
     // (same rule as the public page).
     effect(() => {
       const d = this.store.draft();
-      const json = JSON.stringify([d?.catalog ?? null, d?.booking ?? null]);
+      const json = JSON.stringify([d?.catalog ?? null, d?.booking ?? null, d?.offers ?? null]);
       if (json === this.lastCatalogJson) return;
       this.lastCatalogJson = json;
       this.store.refreshPreviewCatalog();
@@ -81,9 +81,12 @@ export class WebPreviewComponent {
     const d = this.store.draft();
     if (!d) return null;
     return {
-      type: 'rizzos-web-preview', site: d, assets: this.store.assetMap(), promotions: this.store.state()?.promotions ?? [],
+      type: 'rizzos-web-preview', site: d, assets: this.store.assetMap(),
+      // FASE 05: draft promotions resolved by the server (fallback: today's Landing promotions).
+      promotions: this.store.previewPromotions() ?? this.store.state()?.promotions ?? [],
       catalog: this.store.previewCatalog(),
       booking: this.store.previewBooking(),
+      services: this.store.previewServices(),
     };
   });
 
