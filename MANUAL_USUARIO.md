@@ -20,7 +20,7 @@ opere el sistema de principio a fin.
 10. Módulo WhatsApp
 11. Módulo Reportes
 12. Módulo Tablero
-13. Página pública (Landing)
+13. Web y Reservas Online (página pública)
 14. Procesos transversales (ciclos completos)
 15. Integridad de la información
 16. Consejos de registro y buenas prácticas
@@ -72,7 +72,7 @@ Una sucursal recién creada está **vacía**. Configura los catálogos **en este
 12. **Checklist de Inspección** → Configuraciones › Inspección de Limpieza
 13. **Máquinas de Lavandería**, **Horarios**, **Pool WiFi** → Configuraciones
 14. **Usuarios y Roles** → RRHH › Usuarios / Configuraciones › Roles
-15. **Landing Page** (texto de bienvenida) → Configuraciones › Landing Page
+15. **Página web** → Web y Reservas Online (sigue la pestaña **Resumen › Puesta en marcha**)
 
 > Atajo: para RIZZOS ya se sembró todo esto. Para otra sucursal nueva, sigue la lista.
 
@@ -150,9 +150,10 @@ Una sucursal recién creada está **vacía**. Configura los catálogos **en este
 **Para qué:** avisos automáticos (ligados a una plantilla de WhatsApp).
 **Campos:** **Nombre**, **Plantilla**, **Disparador** (texto, ej. `1h antes del checkout`), **Activo**.
 
-### 4.14 Landing Page
-**Para qué:** personalizar el texto de bienvenida de la página pública.
-**Campos:** **Mensaje de bienvenida**.
+### 4.14 Landing Page (reemplazada)
+La antigua pantalla «Landing Page» ya no existe: el texto de bienvenida y todo el contenido de la página
+pública se administran en el menú **Web y Reservas Online** (ver sección 13). Los enlaces viejos
+`/settings/landing` y `/settings/landing-habitaciones` llevan a **Web y Reservas Online › Diseño y contenido**.
 
 ### 4.15 Autenticación por Roles
 **Para qué:** crear roles y asignar permisos (matriz módulo × acción).
@@ -322,12 +323,77 @@ Resúmenes de la sucursal activa: **Recepción** (ocupación, check-ins/outs, pe
 
 ---
 
-## 13. Página pública (Landing)
-Cada sucursal tiene una web pública (sin login):
-```
-http://<servidor>/landing/<id-de-sucursal>
-```
-Muestra hero, **servicios**, **habitaciones** con filtro por tipo, "solo disponibles", **tarifas**, disponibilidad y botón **Reservar** (abre WhatsApp al número del hotel), testimonios, ubicación con mapa y contacto. El número de WhatsApp se toma del **teléfono de la sucursal** (Configuraciones › Sucursales).
+## 13. Web y Reservas Online (página pública)
+Cada sucursal tiene su propia página web pública (sin login). Se administra desde el menú
+**Web y Reservas Online** (permiso de Configuraciones: ver para mirar, editar para cambiar y publicar).
+Todo se configura **por sucursal**: revisa arriba a la izquierda que estés en la sucursal correcta
+(la que opera es **RIZZOS HOSPEDAJE**).
+
+### 13.1 Borrador y publicación
+- **Diseño y contenido**, **Catálogo web**, **Reservas online**, **Promociones y servicios** y
+  **Configuración › Buscadores y redes** se guardan en un **borrador**. El público NO ve nada hasta que
+  pulsas **Publicar** (con vista previa en computadora y celular). Puedes descartar el borrador o
+  restaurar una publicación anterior.
+- **Configuración › Estado, Enlaces y Privacidad** se aplican **al instante** (sin publicar).
+- Mientras nunca se haya publicado, el público ve la página anterior.
+
+### 13.2 Poner la web en marcha (orden recomendado)
+La pestaña **Resumen › Puesta en marcha** muestra estos pasos y se marca sola con los datos reales:
+1. **Datos del hotel** (Configuraciones › Hotel): teléfono/WhatsApp, dirección, logo; correo recomendable.
+2. **Diseño y portada**: identidad (nombre, colores, logo), portada con imagen, video o carrusel,
+   secciones y navegación. Sube las fotos a la **Biblioteca multimedia** (se optimizan solas).
+3. **Catálogo web**: elige qué categorías (y habitaciones) se muestran, con nombre comercial,
+   descripción, **fotos** y qué tarifas se publican. Lo desactivado en el PMS nunca se vende.
+4. **Reservas online** (opcional): activa «Solicitar reserva», elige categorías, tarifas, anticipación,
+   noches, datos que se piden y límites contra abusos. Sin esto, la web ofrece consultar por WhatsApp.
+5. **Aviso por WhatsApp** (recomendado): en Reservas online › Avisos y seguridad, activa el aviso al equipo para
+   cada solicitud web.
+6. **Política de privacidad** (Configuración › Contacto y privacidad): pulsa «Usar texto base»,
+   **revísalo** (es un modelo según la Ley 29733) y guárdalo.
+7. **Enlace corto** (Configuración › Enlaces y dominio): por ejemplo `/w/rizzos`, con código QR
+   para imprimir. Al compartirlo por WhatsApp o redes muestra foto, título y descripción.
+8. **Buscadores y redes**: título, descripción e imagen para Google y para compartir (hay que publicar).
+9. **Estado En línea** (Configuración › Estado de la web).
+
+Antes de anunciarla: ábrela en un celular, envía una solicitud de prueba y luego cancélala desde Reservas.
+
+### 13.3 Estado de la web
+- **En línea**: todo visible.
+- **En mantenimiento**: solo un aviso con tu mensaje y el botón de WhatsApp (sin precios ni catálogo).
+- **Desactivada**: la página dice «no disponible».
+- **Pausar solicitudes de reserva**: oculta el formulario y deja WhatsApp; el catálogo sigue visible.
+- **La dirección principal muestra la web**: el dominio (`rizzoshospedaje.com`) abre la web en vez del
+  login. **Avisa al personal antes de activarlo**: el inicio de sesión queda en `/login`
+  (quien ya tiene la sesión abierta no nota el cambio). Solo una sucursal puede tenerlo.
+
+### 13.4 Cómo atiende recepción una solicitud web
+1. El cliente elige categoría, fechas y tarifa en la web, ve el precio y envía sus datos. Recibe un
+   código **R-XXXX**. **No paga en línea.**
+2. En el PMS se crea una **reserva TENTATIVA** con origen **Web** (chip «Web»), sin habitación asignada
+   y con el precio de la tarifa publicada. En **Reservas** aparece el aviso «solicitudes web por atender»;
+   si está activo, llega también el aviso por WhatsApp al equipo.
+3. Recepción **llama o escribe al cliente**, confirma disponibilidad y coordina el **adelanto** según las
+   Políticas de reservas. Si el cliente vino de una promoción, la nota dice «Promoción: X (por validar)»:
+   el descuento NO se aplicó, lo decide recepción.
+4. En el detalle de la reserva: registra el pago (entra a la caja abierta), asigna la habitación y
+   confírmala. Si el cliente no responde o desiste, **cancela** la reserva (o deja que la tentativa venza).
+5. El día de llegada se atiende como cualquier reserva (Confirmar llegada).
+
+Límites contra abusos: por celular (en la base de datos) y por conexión (en memoria; se reinicia con
+cada actualización del sistema). Los formularios enviados por robots se descartan.
+
+### 13.5 Estadísticas
+**Estadísticas** muestra visitas, visitantes, solicitudes, conversión, embudo por categoría, origen
+(Google, Facebook, WhatsApp, QR con `utm`…) y promociones. La medición es anónima: sin cookies, sin IP
+y sin datos personales; se guarda 13 meses. El «valor reservado» es el total de reservas web
+confirmadas, **no** dinero cobrado (eso está en Caja).
+
+### 13.6 Enlaces
+- Página: `https://rizzoshospedaje.com/landing/<id-de-sucursal>`
+- Enlace corto: `https://rizzoshospedaje.com/w/<nombre>`
+- Privacidad: `https://rizzoshospedaje.com/landing/<id-de-sucursal>/privacidad`
+
+El **Resumen › Enlaces públicos** tiene botones para copiarlos y abrirlos.
 
 ---
 

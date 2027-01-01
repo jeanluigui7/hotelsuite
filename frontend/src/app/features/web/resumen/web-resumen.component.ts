@@ -4,10 +4,15 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ButtonModule } from 'primeng/button';
 import { TooltipModule } from 'primeng/tooltip';
 import { MessageService } from 'primeng/api';
-import { WebApiService, type WebAlert, type WebIntegrationState, type WebSummary } from '../services/web-api.service';
+import { WebApiService, type LaunchStep, type WebAlert, type WebIntegrationState, type WebSummary } from '../services/web-api.service';
 
-type Tab = 'estado' | 'enlaces' | 'alertas';
-const TABS: Tab[] = ['estado', 'enlaces', 'alertas'];
+type Tab = 'estado' | 'marcha' | 'enlaces' | 'alertas';
+const TABS: Tab[] = ['estado', 'marcha', 'enlaces', 'alertas'];
+
+const STEP_ICON: Record<LaunchStep['key'], string> = {
+  HOTEL: 'pi-building', DESIGN: 'pi-palette', CATALOG: 'pi-images', BOOKING: 'pi-calendar-plus', WHATSAPP: 'pi-whatsapp',
+  PRIVACY: 'pi-shield', LINK: 'pi-share-alt', SEO: 'pi-search', ONLINE: 'pi-globe',
+};
 
 const STATE_LABEL: Record<WebIntegrationState, string> = {
   OK: 'Activo',
@@ -36,6 +41,10 @@ const STATE_LABEL: Record<WebIntegrationState, string> = {
 
       <div class="tabs" role="tablist">
         <button role="tab" [class.on]="tab() === 'estado'" [attr.aria-selected]="tab() === 'estado'" (click)="setTab('estado')"><i class="pi pi-chart-bar"></i> Estado general</button>
+        <button role="tab" [class.on]="tab() === 'marcha'" [attr.aria-selected]="tab() === 'marcha'" (click)="setTab('marcha')">
+          <i class="pi pi-flag"></i> Puesta en marcha
+          @if (data(); as d0) { <span class="count" [class.done]="!launchPending()">{{ launchDone() }}/{{ d0.launch.length }}</span> }
+        </button>
         <button role="tab" [class.on]="tab() === 'enlaces'" [attr.aria-selected]="tab() === 'enlaces'" (click)="setTab('enlaces')"><i class="pi pi-link"></i> Enlaces públicos</button>
         <button role="tab" [class.on]="tab() === 'alertas'" [attr.aria-selected]="tab() === 'alertas'" (click)="setTab('alertas')">
           <i class="pi pi-exclamation-triangle"></i> Alertas
@@ -80,6 +89,33 @@ const STATE_LABEL: Record<WebIntegrationState, string> = {
                 </a>
               }
             </div>
+          }
+          @case ('marcha') {
+            <div class="lhead" [class.ok]="!requiredPending()">
+              <i class="pi" [class.pi-check-circle]="!requiredPending()" [class.pi-flag]="requiredPending()"></i>
+              <div>
+                <strong>{{ requiredPending() ? 'Faltan ' + requiredPending() + ' paso(s) obligatorio(s) para lanzar la web' : 'La web está lista para anunciarse' }}</strong>
+                <small>{{ launchDone() }} de {{ d.launch.length }} pasos completos. Cada paso se marca solo con los datos reales de {{ d.branch.name }}.</small>
+              </div>
+            </div>
+            <div class="bar" role="progressbar" [attr.aria-valuenow]="launchDone()" aria-valuemin="0" [attr.aria-valuemax]="d.launch.length">
+              <span [style.width.%]="d.launch.length ? (launchDone() * 100) / d.launch.length : 0"></span>
+            </div>
+            <ol class="steps">
+              @for (s of d.launch; track s.key) {
+                <li class="step" [class.done]="s.done">
+                  <span class="mark" [attr.aria-label]="s.done ? 'Completo' : 'Pendiente'"><i [class]="s.done ? 'pi pi-check' : 'pi ' + stepIcon(s)"></i></span>
+                  <div class="sb">
+                    <div class="st1"><strong>{{ s.label }}</strong>
+                      <span class="tag" [class.req]="s.required && !s.done" [class.ok]="s.done">{{ s.done ? 'Listo' : s.required ? 'Obligatorio' : 'Recomendado' }}</span>
+                    </div>
+                    <small>{{ s.detail }}</small>
+                  </div>
+                  <a class="fix" [routerLink]="s.route" [queryParams]="s.tab ? { tab: s.tab } : null">{{ s.done ? 'Ver' : 'Completar' }} <i class="pi pi-arrow-right"></i></a>
+                </li>
+              }
+            </ol>
+            <p class="note"><i class="pi pi-info-circle"></i><span>Antes de anunciar la web, ábrela en un celular y envía una solicitud de prueba; luego cancélala desde Reservas. Si vas a activar «La dirección principal muestra la web», avisa antes al personal: el inicio de sesión quedará en <b>/login</b>.</span></p>
           }
           @case ('enlaces') {
             @if (!d.web.published) {
@@ -157,6 +193,31 @@ const STATE_LABEL: Record<WebIntegrationState, string> = {
       .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--p-text-muted-color, #94a3b8); padding: 0.6rem 0.9rem; font: inherit; font-weight: 600; cursor: pointer; display: flex; gap: 0.4rem; align-items: center; white-space: nowrap; }
       .tabs button.on { color: var(--p-primary-color, #10b981); border-bottom-color: var(--p-primary-color, #10b981); }
       .tabs button:focus-visible { outline: 2px solid var(--p-primary-color, #10b981); outline-offset: 2px; }
+      .count.done { background: #10b981; color: #022c1e; }
+      .lhead { display: flex; gap: 0.8rem; align-items: center; padding: 0.85rem 1rem; border-radius: 12px; border: 1px solid rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.1); }
+      .lhead.ok { border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.08); }
+      .lhead > i { font-size: 1.5rem; color: #f59e0b; }
+      .lhead.ok > i { color: #10b981; }
+      .lhead strong { display: block; }
+      .lhead small { color: var(--p-text-muted-color, #94a3b8); font-size: 0.8rem; }
+      .bar { height: 6px; border-radius: 999px; background: rgba(148, 163, 184, 0.18); margin: 0.75rem 0 1rem; overflow: hidden; }
+      .bar span { display: block; height: 100%; background: #10b981; border-radius: 999px; transition: width 0.3s; }
+      .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--p-content-border-color, #334155); border-radius: 12px; overflow: hidden; }
+      .step { display: flex; gap: 0.8rem; align-items: center; padding: 0.75rem 1rem; background: var(--p-content-background, #1e293b); }
+      .step + .step { border-top: 1px solid var(--p-content-border-color, #334155); }
+      .mark { flex: none; width: 2rem; height: 2rem; border-radius: 999px; display: grid; place-items: center; background: rgba(148, 163, 184, 0.15); color: var(--p-text-muted-color, #94a3b8); }
+      .step.done .mark { background: rgba(16, 185, 129, 0.18); color: #10b981; }
+      .sb { flex: 1; min-width: 0; }
+      .st1 { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+      .sb small { display: block; color: var(--p-text-muted-color, #94a3b8); font-size: 0.8rem; margin-top: 0.1rem; }
+      .tag { font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; background: rgba(148, 163, 184, 0.18); color: var(--p-text-muted-color, #94a3b8); }
+      .tag.req { background: rgba(245, 158, 11, 0.16); color: #f59e0b; }
+      .tag.ok { background: rgba(16, 185, 129, 0.15); color: #10b981; }
+      @media (max-width: 560px) {
+        .step { flex-wrap: wrap; align-items: flex-start; }
+        .sb { flex: 1 1 calc(100% - 3rem); }
+        .step .fix { margin-left: 2.8rem; }
+      }
       .count { font-size: 0.7rem; min-width: 1.2rem; padding: 0.05rem 0.4rem; border-radius: 999px; background: #f59e0b; color: #1f1300; text-align: center; }
       .err { color: #ef4444; display: flex; gap: 0.4rem; align-items: center; }
       .pub { display: flex; gap: 0.8rem; align-items: center; padding: 0.85rem 1rem; border-radius: 12px; border: 1px solid rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.08); margin-bottom: 1rem; }
@@ -226,6 +287,9 @@ export class WebResumenComponent implements OnInit {
   readonly error = signal<string | null>(null);
   readonly expanded = signal<Set<string>>(new Set());
   readonly alertCount = computed(() => this.data()?.alerts.length ?? 0);
+  readonly launchDone = computed(() => this.data()?.launch.filter((s) => s.done).length ?? 0);
+  readonly launchPending = computed(() => this.data()?.launch.filter((s) => !s.done).length ?? 0);
+  readonly requiredPending = computed(() => this.data()?.launch.filter((s) => s.required && !s.done).length ?? 0);
 
   ngOnInit(): void {
     const t = this.route.snapshot.queryParamMap.get('tab') as Tab | null;
@@ -251,6 +315,10 @@ export class WebResumenComponent implements OnInit {
     if (d.web.status === 'MAINTENANCE') return 'La web muestra un aviso de mantenimiento con el botón de WhatsApp.';
     if (d.web.status === 'OFF') return 'La web está desactivada: la página muestra «no disponible».';
     return `La página pública de ${d.branch.name} está accesible.${d.web.bookingPaused ? ' Las solicitudes de reserva están pausadas.' : ''}`;
+  }
+
+  stepIcon(s: LaunchStep): string {
+    return STEP_ICON[s.key];
   }
 
   stateLabel(s: WebIntegrationState): string {

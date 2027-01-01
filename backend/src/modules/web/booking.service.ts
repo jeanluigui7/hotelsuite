@@ -75,9 +75,23 @@ const limaDate = (day: string, time: string): Date => new Date(`${day}T${time}:0
 const limaDay = (d: Date): string => new Date(d.getTime() - 5 * 3_600_000).toISOString().slice(0, 10);
 const fmt = (d: Date): string => d.toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short' });
 
-/** Successful requests per connection in the last hour (in memory; the API runs as one process). */
+/**
+ * Successful requests per connection in the last hour. In memory on purpose (the API runs as one
+ * process): storing it in the database would mean keeping visitors' IP addresses, which the privacy
+ * policy says we don't. A restart only resets the counters; the per-phone limit lives in the database.
+ */
 const ipHits = new Map<string, number[]>();
+let lastSweepAt = 0;
+/** Drops connections with no request in the last hour so the map doesn't grow with one-time visitors. */
+function sweepIpHits(now: number): void {
+  if (now - lastSweepAt < 600_000) return;
+  lastSweepAt = now;
+  for (const [key, hits] of ipHits) {
+    if (!hits.some((t) => now - t < 3_600_000)) ipHits.delete(key);
+  }
+}
 function ipCount(key: string, now: number): number {
+  sweepIpHits(now);
   const recent = (ipHits.get(key) ?? []).filter((t) => now - t < 3_600_000);
   if (recent.length) ipHits.set(key, recent);
   else ipHits.delete(key);

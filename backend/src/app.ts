@@ -106,10 +106,13 @@ import { receptionPermsRouter } from './modules/reception-permissions/reception-
 export function createApp(): Application {
   const app = express();
 
-  // Detrás de nginx (un único proxy): confía en el primer hop para leer la IP real
-  // desde X-Forwarded-For. Sin esto, express-rate-limit lanza ValidationError y
-  // agruparía a todos los clientes bajo la IP del proxy.
-  app.set('trust proxy', 1);
+  // In production the request goes through two internal proxies (Caddy → nginx → API), both on the
+  // private Docker network. Trusting only ONE hop made req.ip = Caddy's address for every visitor, so
+  // all per-connection limits (global limiter, public booking/events) were shared by everybody.
+  // Trust loopback + private/link-local addresses: req.ip becomes the first public address from the
+  // right of X-Forwarded-For. Caddy overwrites any X-Forwarded-For sent by the visitor (verified), so
+  // it cannot be spoofed. Also works unchanged with a single proxy or none (local dev).
+  app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
 
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));

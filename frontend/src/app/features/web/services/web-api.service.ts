@@ -67,8 +67,20 @@ export interface WebIntegration {
   detail: string;
   route: string;
 }
+/** FASE 08 · one step of «Puesta en marcha» (computed by the server from real data). */
+export interface LaunchStep {
+  key: 'HOTEL' | 'DESIGN' | 'CATALOG' | 'BOOKING' | 'WHATSAPP' | 'PRIVACY' | 'LINK' | 'SEO' | 'ONLINE';
+  label: string;
+  done: boolean;
+  required: boolean;
+  detail: string;
+  route: string;
+  tab?: string;
+}
+
 export interface WebSummary {
   branch: { id: string; name: string; status: string };
+  launch: LaunchStep[];
   web: {
     published: boolean; publicPath: string; roomsPath: string;
     /** FASE 07 */

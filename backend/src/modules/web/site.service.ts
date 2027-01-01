@@ -332,6 +332,12 @@ export const siteService = {
     return { draft: draft?.booking ?? null, published: published?.booking ?? null };
   },
 
+  /** FASE 08 · the PUBLISHED configuration as stored (launch checklist of Resumen). null = never published. */
+  async publishedConfig(branchId: string): Promise<SiteConfig | null> {
+    const site = await siteRepository.findSite(branchId);
+    return parseConfig(site?.publishedJson);
+  },
+
   /** For the FASE 01 summary: welcome text and publication status. */
   async summaryInfo(branchId: string) {
     const site = await siteRepository.findSite(branchId);
