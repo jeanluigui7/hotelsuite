@@ -24,7 +24,7 @@ import { resolveBooking } from './booking.view';
 
 // FASE 04: the draft booking rules travel with the catalog so the preview shows the request form too.
 export const previewCatalogSchema = z.object({ catalog: catalogSchema, booking: bookingSchema.optional() });
-export const importPhotosSchema = z.object({ roomIds: z.array(z.string().uuid()).min(1).max(300) });
+export const importPhotosSchema = z.object({ roomIds: z.array(z.string().trim().min(1).max(64)).min(1).max(300) });
 
 type PmsTypes = Awaited<ReturnType<typeof catalogRepository.roomTypes>>;
 type PmsRooms = Awaited<ReturnType<typeof catalogRepository.rooms>>;

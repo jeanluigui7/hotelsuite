@@ -4,7 +4,8 @@ import { ok } from '../../shared/response';
 import { UnauthorizedError } from '../../shared/errors';
 import { bookingService, quoteSchema, requestSchema } from './booking.service';
 
-const branchParam = z.object({ id: z.string().uuid('Hotel no encontrado') });
+// Branch ids are plain strings (some were seeded with readable ids such as rz-branch-…).
+const branchParam = z.object({ id: z.string().trim().min(1, 'Hotel no encontrado').max(64) });
 
 /** WEB · FASE 04 — Reservas online: public quote/request (no session) and the admin context. */
 export const bookingController = {

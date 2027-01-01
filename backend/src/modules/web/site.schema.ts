@@ -137,10 +137,11 @@ const navigationSchema = z.object({
 // ── FASE 03 · Catálogo web ──────────────────────────────────────────────────────────────────────
 // Only web decisions are stored here. Names, capacity, attributes, rates and prices are read LIVE from
 // the PMS (Tipos de habitación, Tarifas, Atributos, Panel Operativo) and never copied.
-const uuid = z.string().uuid();
+// PMS ids are plain strings: most are UUIDs, but some branches were seeded with readable ids (rz-rt-doble).
+const pmsId = z.string().trim().min(1).max(64);
 
 const catalogTypeSchema = z.object({
-  roomTypeId: uuid,
+  roomTypeId: pmsId,
   published: z.boolean().default(false),
   featured: z.boolean().default(false),
   name: text(80), // '' = nombre de la categoría en el PMS
@@ -148,12 +149,12 @@ const catalogTypeSchema = z.object({
   description: text(3000), // '' = descripción del PMS
   coverAssetId: optAsset,
   galleryAssetIds: z.array(assetId).max(24).default([]), // fotos y videos
-  hiddenAttributeIds: z.array(uuid).max(200).default([]),
-  rateIds: z.array(uuid).max(40).default([]), // tarifas del PMS elegidas para la web
+  hiddenAttributeIds: z.array(pmsId).max(200).default([]),
+  rateIds: z.array(pmsId).max(40).default([]), // tarifas del PMS elegidas para la web
 });
 
 const catalogRoomSchema = z.object({
-  roomId: uuid,
+  roomId: pmsId,
   published: z.boolean().default(true), // hereda la publicación de su categoría; false = oculta
   featured: z.boolean().default(false),
   name: text(80),
@@ -178,8 +179,8 @@ export const EMPTY_CATALOG: CatalogConfig = { initialized: false, types: [], roo
 // module as a TENTATIVE reservation (origin WEB, no room assigned); reception confirms it. No online
 // payments. Commercial rules (advances, conditions, tolerance) are read from Políticas de reservas.
 const bookingTypeSchema = z.object({
-  roomTypeId: uuid,
-  rateIds: z.array(uuid).max(40).default([]), // rates bookable online (subset of the ones published in the catalog)
+  roomTypeId: pmsId,
+  rateIds: z.array(pmsId).max(40).default([]), // rates bookable online (subset of the ones published in the catalog)
 });
 
 const fieldRule = z.enum(['HIDDEN', 'OPTIONAL', 'REQUIRED']);
