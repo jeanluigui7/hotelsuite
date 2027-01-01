@@ -15,6 +15,7 @@ import { bookingRepository } from './booking.repository';
 import { bookingTerms, type BookingCategory, type BookingRate, type PublicBooking } from './booking.view';
 import { siteService } from './site.service';
 import { attributionSchema, eventsService } from './events.service';
+import { webConfigService } from './webconfig.service';
 
 /**
  * WEB · FASE 04 — Reservas online. The public page can quote and send a reservation REQUEST. Every
@@ -108,6 +109,11 @@ interface Plan {
 async function loadBooking(branchId: string) {
   const branch = await bookingRepository.findBranch(branchId);
   if (!branch || branch.status !== 'active') throw new NotFoundError('Hotel no encontrado');
+  // FASE 07: web in maintenance/off or requests paused from Configuración → no online requests.
+  const state = await webConfigService.publicState(branchId);
+  if (state.status !== 'ONLINE' || state.bookingPaused) {
+    throw new AppError('BOOKING_OFF', state.bookingPausedMessage || 'Por ahora no recibimos solicitudes en línea. Escríbenos por WhatsApp y te ayudamos.', 409);
+  }
   const pub = await siteService.publishedBooking(branchId);
   if (!pub || pub.booking.mode !== 'REQUEST') {
     throw new AppError('BOOKING_OFF', 'Las reservas en línea no están disponibles en este momento. Escríbenos por WhatsApp.', 409);

@@ -263,6 +263,35 @@ export const siteService = {
   },
 
   /**
+   * FASE 07 · what the shared link shows (WhatsApp/Facebook preview) and whether search engines may
+   * index the page. Built only from the PUBLISHED web; without it, from the hotel data.
+   */
+  async shareInfo(branchId: string, hotelName: string) {
+    const site = await siteRepository.findSite(branchId);
+    const published = parseConfig(site?.publishedJson);
+    if (!published) return { title: hotelName, description: '', imagePath: null as string | null, allowIndexing: true, published: false };
+    const { seo, hero, identity } = published;
+    const imageIds = [seo.imageAssetId, hero.imageAssetId, hero.carouselAssetIds[0] ?? null, hero.fallbackAssetId, identity.logoAssetId]
+      .filter((x): x is string => !!x);
+    const assets = await siteRepository.findAssetsByIds(branchId, imageIds);
+    const byId = new Map(assets.map((x) => [x.id, toPublicAsset(x)]));
+    let imagePath: string | null = null;
+    for (const id of imageIds) {
+      const a = byId.get(id);
+      const p = a ? (a.kind === 'VIDEO' ? a.poster?.lg ?? null : a.kind === 'IMAGE' ? a.lg : null) : null;
+      if (p) { imagePath = p; break; }
+    }
+    const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t);
+    return {
+      title: seo.title || identity.displayName || hotelName,
+      description: clip(seo.description || hero.subtitle || hero.welcome || '', 170),
+      imagePath,
+      allowIndexing: seo.allowIndexing,
+      published: true,
+    };
+  },
+
+  /**
    * FASE 04 · booking rules of the PUBLISHED web resolved against the live PMS (null when nothing is
    * published or online booking is off). Used by the public quote/request endpoints.
    */

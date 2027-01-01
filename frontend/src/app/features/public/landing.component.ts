@@ -29,12 +29,39 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
  * is published it renders the equivalent of the previous page. In «vista previa» mode it renders the
  * editor draft received by postMessage from the PMS (same origin only) and never the published one.
  */
+/** FASE 07 · sets (or removes, with '') a <meta name> tag for search engines. */
+function setMeta(name: string, content: string): void {
+  let el = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+  if (!content) { el?.remove(); return; }
+  if (!el) { el = document.createElement('meta'); el.name = name; document.head.appendChild(el); }
+  el.content = content;
+}
+
 @Component({
   selector: 'app-landing',
   standalone: true,
   imports: [DecimalPipe, DatePipe, FormsModule, NgTemplateOutlet, ToggleSwitchModule, BookingRequestComponent],
   template: `
     @if (ready(); as d) {
+      @if (statusScreen(); as st) {
+        <!-- FASE 07 · web en mantenimiento o desactivada (Configuración) -->
+        <main class="status-screen">
+          <div class="st-card">
+            @if (st.logo) { <img class="st-logo" [src]="st.logo" [alt]="st.name" /> }
+            <p class="st-name">{{ st.name }}</p>
+            @if (st.status === 'MAINTENANCE') {
+              <h1><i class="pi pi-wrench"></i> Estamos actualizando nuestra web</h1>
+              <p>{{ st.message || 'Volvemos muy pronto. Mientras tanto, escríbenos y te ayudamos con tu reserva.' }}</p>
+              @if (st.wa) {
+                <a class="st-btn" [href]="'https://wa.me/' + st.wa" target="_blank" rel="noopener" (click)="track('WHATSAPP_CLICK')"><i class="pi pi-whatsapp"></i> Escríbenos por WhatsApp</a>
+              }
+            } @else {
+              <h1>Esta página no está disponible por ahora</h1>
+              <p>Vuelve a intentarlo más tarde.</p>
+            }
+          </div>
+        </main>
+      } @else {
       <div class="site" [class]="'site ap-' + cfg().identity.appearance.toLowerCase()" [style]="vars()">
         <!-- NAVBAR -->
         <header class="nav">
@@ -57,6 +84,9 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
             }
           </div>
         </header>
+        @if (pausedNotice(); as pm) {
+          <div class="paused-bar" role="status"><i class="pi pi-calendar-times"></i> <span>{{ pm }}</span></div>
+        }
 
         <ng-template #head let-s>
           @if (s.eyebrow && cfg().identity.appearance !== 'MINIMAL') { <div class="eyebrow">{{ s.eyebrow }}</div> }
@@ -454,6 +484,7 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
                     <div class="soc-inline foot">@for (n of socials(); track n.label) { <a [href]="n.url" target="_blank" rel="noopener" [attr.aria-label]="n.label"><i [class]="n.icon"></i></a> }</div>
                   }
                   <div>© {{ year }} {{ d.hotel.legalName || d.hotel.name }}. Todos los derechos reservados.</div>
+                  @if (d.webState?.hasPrivacy && !preview) { <a class="foot-link" [href]="'/landing/' + branchId + '/privacidad'">Política de privacidad</a> }
                 </div>
               </footer>
             }
@@ -475,7 +506,7 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
         <!-- RESERVAS ONLINE (FASE 04): formulario de solicitud -->
         @if (bookingPreset(); as bp) {
           @if (booking(); as bk) {
-            <app-booking-request [branchId]="branchId" [booking]="bk" [currency]="cur(d)" [preset]="bp" [preview]="preview" [waNumber]="waNumber()" [brand]="brand()" (closed)="bookingPreset.set(null)" />
+            <app-booking-request [branchId]="branchId" [booking]="bk" [currency]="cur(d)" [preset]="bp" [preview]="preview" [waNumber]="waNumber()" [brand]="brand()" [privacyUrl]="d.webState?.hasPrivacy ? '/landing/' + branchId + '/privacidad' : null" (closed)="bookingPreset.set(null)" />
           }
         }
         <!-- WHATSAPP FLOTANTE -->
@@ -485,6 +516,7 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
           </button>
         }
       </div>
+      }
     } @else if (notFound()) {
       <div class="loading">No encontramos esta página.</div>
     } @else {
@@ -712,6 +744,16 @@ interface RenderSection extends SectionConfig { alt: boolean; empty: boolean }
       .soc-inline a { color: var(--soft); font-size: 1.05rem; }
       .soc-inline a:hover { color: var(--pr); }
 
+      .foot-link { display: inline-block; margin-top: 0.5rem; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+      .paused-bar { display: flex; gap: 0.5rem; align-items: center; justify-content: center; padding: 0.55rem 1rem; font-size: 0.9rem; background: var(--btn, #c8a15a); color: var(--btn-tx, #14110b); text-align: center; }
+      .status-screen { min-height: 100vh; display: grid; place-items: center; padding: 1.5rem; background: #0f1419; color: #ede8e0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      .st-card { max-width: 30rem; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 0.6rem; }
+      .st-logo { max-height: 72px; max-width: 200px; object-fit: contain; }
+      .st-name { margin: 0; font-size: 0.85rem; letter-spacing: 0.12em; text-transform: uppercase; color: #c8a15a; font-weight: 700; }
+      .st-card h1 { margin: 0.2rem 0; font-size: 1.6rem; line-height: 1.25; text-wrap: balance; display: flex; gap: 0.5rem; align-items: center; justify-content: center; flex-wrap: wrap; }
+      .st-card p { margin: 0; line-height: 1.55; color: #c9c3b8; }
+      .st-btn { margin-top: 0.8rem; display: inline-flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1.3rem; border-radius: 999px; background: #25d366; color: #06230f; font-weight: 700; text-decoration: none; }
+      .st-btn:focus-visible { outline: 3px solid #ede8e0; outline-offset: 3px; }
       .footer { border-top: 1px solid var(--bd); padding: 1.5rem 0; color: var(--foot); text-align: center; font-size: 0.85rem; }
       .foot-text { margin: 0 auto 0.8rem; max-width: 70ch; color: var(--muted); white-space: pre-line; }
       .soc-inline.foot { justify-content: center; margin-bottom: 0.8rem; }
@@ -970,6 +1012,22 @@ export class LandingComponent implements OnInit, OnDestroy {
     if (digits.length === 9) digits = '51' + digits; // móvil Perú sin código de país
     return digits.length >= 9 ? digits : null;
   });
+  /** FASE 07 · maintenance / off screen (never in the editor preview). */
+  readonly statusScreen = computed(() => {
+    const d = this.data();
+    const st = d?.webState;
+    if (this.preview || !d || !st || st.status === 'ONLINE') return null;
+    let wa = (d.hotel.whatsapp ?? '').replace(/\D/g, '');
+    if (wa.length === 9) wa = '51' + wa;
+    const logo = d.hotel.logoUrl && /^(https?:|\/|data:image\/)/.test(d.hotel.logoUrl) ? d.hotel.logoUrl : null;
+    return { status: st.status, message: st.message, name: d.hotel.name, logo, wa: wa.length >= 9 ? wa : null };
+  });
+  /** FASE 07 · online requests paused from Configuración: the page consults by WhatsApp. */
+  readonly pausedNotice = computed(() => {
+    const st = this.data()?.webState;
+    if (this.preview || !st?.bookingPaused) return null;
+    return st.bookingPausedMessage || 'Por ahora atendemos las reservas por WhatsApp. ¡Escríbenos!';
+  });
   readonly showWaFloat = computed(() => !!this.waNumber() && this.cfg().navigation.whatsapp.enabled);
   readonly waFloatMessage = computed(() => this.cfg().navigation.whatsapp.message || 'Hola, quisiera información sobre disponibilidad.');
 
@@ -1023,7 +1081,12 @@ export class LandingComponent implements OnInit, OnDestroy {
         const href = fontsHref(needed);
         if (link.href !== href) link.href = href;
       }
-      document.title = this.brand();
+      const seo = this.cfg().seo;
+      document.title = (!this.preview && seo?.title) || this.brand();
+      if (!this.preview) {
+        setMeta('description', seo?.description || this.cfg().hero.subtitle || '');
+        setMeta('robots', seo && !seo.allowIndexing ? 'noindex, nofollow' : '');
+      }
       const fav = id.faviconAssetId ? this.img(id.faviconAssetId, 'sm') : null;
       const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
       if (icon && fav) icon.href = fav;
@@ -1061,6 +1124,8 @@ export class LandingComponent implements OnInit, OnDestroy {
     if (this.originalTitle) document.title = this.originalTitle;
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (icon && this.originalFavicon) icon.setAttribute('href', this.originalFavicon);
+    setMeta('description', '');
+    setMeta('robots', '');
   }
 
   /** Draft sent by the editor (preview mode only, same origin only). */

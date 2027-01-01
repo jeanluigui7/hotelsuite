@@ -278,6 +278,16 @@ export const offersSchema = z.object({
 export type OffersConfig = z.infer<typeof offersSchema>;
 export const EMPTY_OFFERS: OffersConfig = offersSchema.parse({});
 
+/** FASE 07 · how the web appears in search engines and when its link is shared (WhatsApp, Facebook). */
+const seoSchema = z.object({
+  title: text(70), // '' = nombre comercial
+  description: text(170), // '' = subtítulo de la portada
+  imageAssetId: optAsset, // null = imagen de la portada o logotipo
+  allowIndexing: z.boolean().default(true),
+});
+export type SeoConfig = z.infer<typeof seoSchema>;
+export const DEFAULT_SEO: SeoConfig = { title: '', description: '', imageAssetId: null, allowIndexing: true };
+
 export const siteConfigSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   identity: identitySchema,
@@ -294,6 +304,7 @@ export const siteConfigSchema = z.object({
   catalog: catalogSchema.default(EMPTY_CATALOG),
   booking: bookingSchema.default(DEFAULT_BOOKING),
   offers: offersSchema.default(EMPTY_OFFERS),
+  seo: seoSchema.default(DEFAULT_SEO),
 });
 export type SiteConfig = z.infer<typeof siteConfigSchema>;
 export type SectionConfig = SiteConfig['sections'][number];
@@ -373,6 +384,7 @@ export function mapAssetRefs(cfg: SiteConfig, fn: RefFn, labels: CatalogLabels =
         galleryAssetIds: many(r.galleryAssetIds, `Catálogo · ${roomLabel(r)} · galería`, 'MEDIA'),
       })),
     },
+    seo: { ...cfg.seo, imageAssetId: one(cfg.seo.imageAssetId, 'Buscadores y redes · Imagen para compartir') },
     offers: {
       promotions: {
         ...cfg.offers.promotions,

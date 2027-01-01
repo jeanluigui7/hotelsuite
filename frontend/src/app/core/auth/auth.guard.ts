@@ -1,13 +1,28 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
+import { catchError, map, of } from 'rxjs';
 import { AuthService } from './auth.service';
+import { PublicApiService } from '../../features/public/public-api.service';
 
-/** Blocks access to protected routes unless a session is active. */
-export const authGuard: CanActivateFn = () => {
+/**
+ * Blocks access to protected routes unless a session is active. WEB · FASE 07: a visitor without a
+ * session who opens the main address (/) sees the web chosen in Configuración, if any; otherwise the
+ * login, as always. Staff with an open session keep going to the PMS.
+ */
+export const authGuard: CanActivateFn = (_route, state) => {
   const auth = inject(AuthService);
   const router = inject(Router);
   if (auth.isAuthenticated()) return true;
-  return router.createUrlTree(['/login']);
+  const login = router.createUrlTree(['/login']);
+  // The shell redirects '' → 'dashboard' before guards run, so look at the URL the navigation started
+  // from (path only; query params such as utm_* are kept for the web).
+  const initial = router.getCurrentNavigation()?.initialUrl;
+  const atRoot = initial ? !initial.root.hasChildren() : state.url === '/' || state.url === '';
+  if (!atRoot) return login;
+  return inject(PublicApiService).home().pipe(
+    map((r) => (r.data ? router.createUrlTree(['/landing', r.data.branchId], { queryParams: initial?.queryParams }) : login)),
+    catchError(() => of(login)),
+  );
 };
 
 /**

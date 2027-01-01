@@ -61,6 +61,9 @@ export class WebTrackerService {
         const host = document.referrer ? new URL(document.referrer).hostname : '';
         referrer = host && host !== location.hostname ? host : null;
       } catch { referrer = null; }
+      // FASE 07: the short link (/w/<slug>) passes the external referrer as _r (its redirect hides it).
+      const passed = (q.get('_r') ?? '').trim().toLowerCase();
+      if (!referrer && /^[a-z0-9.-]{3,200}$/.test(passed) && passed !== location.hostname) referrer = passed;
       const utm = (k: string) => (q.get(k) ?? '').trim().slice(0, 80) || null;
       origin = { referrer, utmSource: utm('utm_source'), utmMedium: utm('utm_medium'), utmCampaign: utm('utm_campaign') };
       storageSet(globalThis.sessionStorage, ORIGIN_KEY, JSON.stringify(origin));

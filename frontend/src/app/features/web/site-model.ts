@@ -188,7 +188,11 @@ export interface SiteConfig {
   catalog: CatalogConfig;
   booking: BookingConfig;
   offers: OffersConfig;
+  /** FASE 07 · search engines and link previews (optional in older drafts until the server fills it). */
+  seo?: SeoConfig;
 }
+export interface SeoConfig { title: string; description: string; imageAssetId: string | null; allowIndexing: boolean }
+export const DEFAULT_SEO: SeoConfig = { title: '', description: '', imageAssetId: null, allowIndexing: true };
 
 /** Library file resolved to URLs (paths relative to the API root). */
 export interface PublicAsset {

@@ -4,13 +4,14 @@ import { NotFoundError } from '../../shared/errors';
 import { webRepository } from './web.repository';
 import { siteService } from './site.service';
 import { offersService } from './offers.service';
+import { STATUS_LABEL, webConfigService } from './webconfig.service';
 
 /**
  * WEB Y RESERVAS ONLINE · FASE 01 — Resumen (read-only, real PMS data only).
  *
- * "Visible en la web" = what the public landing shows TODAY: every ACTIVE room type and all the rooms
- * of active room types (see public.service). There is no independent publish flag yet; a later phase
- * will let categories/rooms be published independently of their active status in the PMS.
+ * "Visible en la web" = with a published catalog (FASE 03), the categories/rooms it sells (published AND
+ * active in the PMS, rooms not blocked); without it, every ACTIVE room type and its rooms, as the
+ * previous page. Publication also depends on the web status of Configuración (FASE 07).
  */
 const MIN_DESCRIPTION = 20;
 
@@ -61,12 +62,14 @@ export const webService = {
       siteService.bookingStates(branchId),
       siteService.offersStates(branchId),
     ]);
+    const [webCfg, publicSite] = await Promise.all([webConfigService.forBranch(branchId), siteService.publicSite(branchId)]);
+    const soldCatalog = publicSite.catalog;
     const offerAlerts = await offersService.summaryAlerts(branchId, offersStates.published);
     const setting = (k: string): string | undefined => settings.find((s) => s.key === k)?.value;
 
     const activeTypes = types.filter((t) => t.status === 'active');
     const visibleRooms = rooms.filter((r) => r.roomType.status === 'active');
-    const published = branch.status === 'active';
+    const published = branch.status === 'active' && webCfg.status === 'ONLINE';
 
     // ---- Alerts (only about what is visible on the web) ----
     const alerts: WebAlert[] = [];
@@ -208,12 +211,17 @@ export const webService = {
     return {
       branch: { id: branch.id, name: branch.name, status: branch.status },
       site: { publishedVersion: site.publishedVersion, publishedAt: site.publishedAt, hasUnpublishedChanges: site.hasUnpublishedChanges },
-      web: { published, publicPath: `/landing/${branch.id}`, roomsPath: `/landing/${branch.id}/habitaciones` },
+      web: {
+        published, publicPath: `/landing/${branch.id}`, roomsPath: `/landing/${branch.id}/habitaciones`,
+        branchActive: branch.status === 'active', status: webCfg.status, statusLabel: STATUS_LABEL[webCfg.status],
+        bookingPaused: webCfg.bookingPaused, shortPath: webCfg.slug ? `/w/${webCfg.slug}` : null,
+        catalogPublished: !!soldCatalog,
+      },
       totals: {
         categories: types.length,
-        categoriesVisible: activeTypes.length,
+        categoriesVisible: soldCatalog ? soldCatalog.categories.length : activeTypes.length,
         rooms: rooms.length,
-        roomsVisible: visibleRooms.length,
+        roomsVisible: soldCatalog ? soldCatalog.rooms.length : visibleRooms.length,
       },
       integrations,
       alerts,

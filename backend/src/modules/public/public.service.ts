@@ -1,6 +1,7 @@
 import { prisma } from '../../config/prisma';
 import { NotFoundError } from '../../shared/errors';
 import { siteService } from '../web/site.service';
+import { webConfigService } from '../web/webconfig.service';
 
 async function getSetting(branchId: string, key: string): Promise<string | null> {
   const s = await prisma.setting.findUnique({ where: { branchId_key: { branchId, key } } });
@@ -30,6 +31,25 @@ export const publicService = {
   async landing(id: string) {
     const branch = await prisma.branch.findUnique({ where: { id } });
     if (!branch || branch.status !== 'active') throw new NotFoundError('Hotel no encontrado');
+
+    // WEB · FASE 07: web in maintenance or turned off → only what the notice needs (no catalog, no prices).
+    const webState = await webConfigService.publicState(id);
+    if (webState.status !== 'ONLINE') {
+      return {
+        hotel: {
+          id: branch.id, name: branch.name, legalName: null, address: null, phone: null, email: null, logoUrl: branch.logoUrl,
+          currency: branch.currency, welcome: null, landline: null, mobile: null,
+          whatsapp: webState.status === 'MAINTENANCE' ? (branch.whatsappSameAsMobile ? branch.mobile : branch.whatsapp) : null,
+          mapsUrl: null, website: null, facebook: null, instagram: null, tiktok: null,
+        },
+        webState,
+        web: { site: null, version: 0, assets: {}, promotions: [], services: null, catalog: null, booking: null },
+        services: [],
+        roomTypes: [],
+        rooms: [],
+        counts: { total: 0, available: 0 },
+      };
+    }
 
     const roomTypes = await prisma.roomType.findMany({
       where: { branchId: id, status: 'active' },
@@ -86,6 +106,8 @@ export const publicService = {
     // WEB · FASE 03: with a published web, the room list comes from the published catalog (only what is
     // sold on the web: published + active in the PMS + not blocked). Without it, the list is the usual one.
     const web = await siteService.publicSite(id);
+    // FASE 07: requests paused from Configuración → the page consults by WhatsApp (as with booking off).
+    if (webState.bookingPaused) web.booking = null;
     const sold = web.catalog;
     const listed = sold
       ? sold.rooms.map((r) => ({
@@ -117,6 +139,7 @@ export const publicService = {
         instagram: branch.instagram,
         tiktok: branch.tiktok,
       },
+      webState,
       // WEB · FASE 02: SOLO la configuración publicada (null = nunca se publicó → la página se ve como siempre).
       web,
       services: [...serviceMap.values()],
@@ -130,7 +153,10 @@ export const publicService = {
   async rooms(id: string) {
     const branch = await prisma.branch.findUnique({ where: { id } });
     if (!branch || branch.status !== 'active') throw new NotFoundError('Hotel no encontrado');
-    const roomTypes = await prisma.roomType.findMany({
+    // FASE 07: in maintenance / off the main page shows the notice → this page sends people there too
+    // and no catalog or prices are returned.
+    const webStatus = (await webConfigService.publicState(id)).status;
+    const roomTypes = webStatus !== 'ONLINE' ? [] : await prisma.roomType.findMany({
       where: { branchId: id, status: 'active' },
       include: {
         attributes: { include: { attribute: true } },
@@ -143,6 +169,7 @@ export const publicService = {
     return {
       hotel: { id: branch.id, name: branch.name, currency: branch.currency },
       published,
+      webStatus,
       roomTypes: roomTypes.map((rt) => ({
         id: rt.id,
         name: rt.name,

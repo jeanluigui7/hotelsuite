@@ -81,7 +81,7 @@ export class LandingRoomsComponent implements OnInit {
     this.api.rooms(this.branchId).subscribe({
       next: (res) => {
         // With a published web (FASE 03) the catalog lives in the main page.
-        if (res.data.published) {
+        if (res.data.published || (res.data.webStatus && res.data.webStatus !== 'ONLINE')) {
           void this.router.navigate(['/landing', this.branchId], { fragment: 'habitaciones', replaceUrl: true });
           return;
         }

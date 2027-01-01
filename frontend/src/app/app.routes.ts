@@ -24,6 +24,15 @@ export const routes: Routes = [
     loadComponent: () => import('./features/public/landing.component').then((m) => m.LandingComponent),
     data: { preview: true },
   },
+  // WEB · FASE 07: política de privacidad pública y enlace corto (/w/<slug>; en producción lo responde nginx).
+  {
+    path: 'landing/:branchId/privacidad',
+    loadComponent: () => import('./features/public/privacy-page.component').then((m) => m.PrivacyPageComponent),
+  },
+  {
+    path: 'w/:slug',
+    loadComponent: () => import('./features/public/short-link.component').then((m) => m.ShortLinkComponent),
+  },
   {
     path: 'landing/:branchId/habitaciones',
     loadComponent: () => import('./features/public/landing-rooms.component').then((m) => m.LandingRoomsComponent),

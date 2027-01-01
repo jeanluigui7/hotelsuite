@@ -77,6 +77,8 @@ export interface PublicRooms {
   hotel: { id: string; name: string; currency: string };
   /** A web is published: the catalog lives in the main page (#habitaciones). */
   published?: boolean;
+  /** FASE 07: anything but ONLINE → the main page shows the notice. */
+  webStatus?: 'ONLINE' | 'MAINTENANCE' | 'OFF';
   roomTypes: PublicRoomType[];
 }
 
@@ -110,7 +112,18 @@ export interface PublicLanding {
   rooms: PublicRoom[];
   counts: { total: number; available: number };
   web?: PublicWeb;
+  /** FASE 07 · status of the web set in Configuración (applies immediately). */
+  webState?: PublicWebState;
 }
+export interface PublicWebState {
+  status: 'ONLINE' | 'MAINTENANCE' | 'OFF';
+  message: string;
+  bookingPaused: boolean;
+  bookingPausedMessage: string;
+  slug: string | null;
+  hasPrivacy: boolean;
+}
+export interface PublicPrivacy { hotel: string; text: string; updatedAt: string | null }
 
 @Injectable({ providedIn: 'root' })
 export class PublicApiService {
@@ -122,6 +135,16 @@ export class PublicApiService {
   }
   rooms(id: string): Observable<ApiResponse<PublicRooms>> {
     return this.http.get<ApiResponse<PublicRooms>>(`${this.api}/public/branches/${id}/rooms`);
+  }
+  /** FASE 07 · short link (/w/<slug>) → branch, web of the main address, privacy policy. */
+  resolveSlug(slug: string): Observable<ApiResponse<{ branchId: string }>> {
+    return this.http.get<ApiResponse<{ branchId: string }>>(`${this.api}/public/web/${encodeURIComponent(slug)}`);
+  }
+  home(): Observable<ApiResponse<{ branchId: string; slug: string | null } | null>> {
+    return this.http.get<ApiResponse<{ branchId: string; slug: string | null } | null>>(`${this.api}/public/home`);
+  }
+  privacy(id: string): Observable<ApiResponse<PublicPrivacy>> {
+    return this.http.get<ApiResponse<PublicPrivacy>>(`${this.api}/public/branches/${id}/privacy`);
   }
   landing(id: string): Observable<ApiResponse<PublicLanding>> {
     return this.http.get<ApiResponse<PublicLanding>>(`${this.api}/public/branches/${id}/landing`);

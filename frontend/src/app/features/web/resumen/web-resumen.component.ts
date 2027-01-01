@@ -51,21 +51,25 @@ const STATE_LABEL: Record<WebIntegrationState, string> = {
         @let d = data()!;
         @switch (tab()) {
           @case ('estado') {
-            <div class="pub" [class.ok]="d.web.published">
-              <i class="pi" [class.pi-globe]="d.web.published" [class.pi-eye-slash]="!d.web.published"></i>
+            <div class="pub" [class.ok]="d.web.published" [class.warn]="d.web.branchActive && d.web.status === 'MAINTENANCE'">
+              <i class="pi" [class.pi-globe]="d.web.published" [class.pi-wrench]="d.web.branchActive && d.web.status === 'MAINTENANCE'" [class.pi-eye-slash]="!d.web.published && d.web.status !== 'MAINTENANCE'"></i>
               <div>
-                <strong>{{ d.web.published ? 'Web publicada' : 'Web no publicada' }}</strong>
-                <small>{{ d.web.published ? 'La página pública de ' + d.branch.name + ' está accesible.' : 'La sucursal está inactiva: la página pública no se muestra.' }}</small>
+                <strong>{{ !d.web.branchActive ? 'Web no publicada' : 'Web ' + d.web.statusLabel.toLowerCase() }}</strong>
+                <small>{{ pubDetail(d) }}</small>
               </div>
+              <a class="fix" routerLink="/web/configuracion">Configuración <i class="pi pi-arrow-right"></i></a>
             </div>
 
             <div class="cards">
               <div class="card"><span>Categorías registradas</span><strong>{{ d.totals.categories }}</strong><small>Tipos de habitación de la sucursal</small></div>
-              <div class="card"><span>Categorías visibles en la web</span><strong class="gr">{{ d.totals.categoriesVisible }}</strong><small>Categorías activas</small></div>
+              <div class="card"><span>Categorías visibles en la web</span><strong class="gr">{{ d.totals.categoriesVisible }}</strong><small>{{ d.web.catalogPublished ? 'Publicadas y activas' : 'Categorías activas' }}</small></div>
               <div class="card"><span>Habitaciones registradas</span><strong>{{ d.totals.rooms }}</strong><small>Todas las habitaciones</small></div>
-              <div class="card"><span>Habitaciones visibles en la web</span><strong class="gr">{{ d.totals.roomsVisible }}</strong><small>De categorías activas</small></div>
+              <div class="card"><span>Habitaciones visibles en la web</span><strong class="gr">{{ d.totals.roomsVisible }}</strong><small>{{ d.web.catalogPublished ? 'Según el catálogo publicado' : 'De categorías activas' }}</small></div>
             </div>
-            <p class="note"><i class="pi pi-info-circle"></i><span>Hoy la web muestra automáticamente todas las categorías <b>activas</b> y sus habitaciones. Publicar u ocultar en la web de forma independiente al estado en el PMS llegará en una fase posterior.</span></p>
+            <p class="note"><i class="pi pi-info-circle"></i><span>
+              @if (d.web.catalogPublished) { La web muestra lo publicado en <a routerLink="/web/catalogo">Catálogo web</a>: categorías y habitaciones publicadas que además estén activas en el PMS. Lo desactivado en el PMS nunca se vende. }
+              @else { Todavía no hay un catálogo publicado: la web muestra todas las categorías <b>activas</b> y sus habitaciones. Elige qué mostrar en <a routerLink="/web/catalogo">Catálogo web</a>. }
+            </span></p>
 
             <h3>Integraciones</h3>
             <div class="integ">
@@ -79,9 +83,21 @@ const STATE_LABEL: Record<WebIntegrationState, string> = {
           }
           @case ('enlaces') {
             @if (!d.web.published) {
-              <p class="note warn"><i class="pi pi-exclamation-triangle"></i><span>La sucursal está inactiva: estos enlaces no muestran la página hasta que se active.</span></p>
+              <p class="note warn"><i class="pi pi-exclamation-triangle"></i><span>{{ pubDetail(d) }}</span></p>
             }
             <div class="links">
+              @if (d.web.shortPath) {
+                <div class="link">
+                  <div class="lt"><i class="pi pi-share-alt"></i><div><strong>Enlace corto para compartir</strong><small>Muestra foto, título y descripción al compartirlo por WhatsApp o redes.</small></div></div>
+                  <code>{{ origin + d.web.shortPath }}</code>
+                  <div class="la">
+                    <p-button label="Copiar" icon="pi pi-copy" [outlined]="true" size="small" (onClick)="copy(origin + d.web.shortPath)" />
+                    <a class="open" [href]="origin + d.web.shortPath" target="_blank" rel="noopener"><i class="pi pi-external-link"></i> Abrir</a>
+                  </div>
+                </div>
+              } @else {
+                <p class="note"><i class="pi pi-share-alt"></i><span>Crea un enlace corto para compartir (por ejemplo <b>/w/rizzos</b>) en <a routerLink="/web/configuracion" [queryParams]="{ tab: 'enlaces' }">Configuración › Enlaces y dominio</a>.</span></p>
+              }
               <div class="link">
                 <div class="lt"><i class="pi pi-home"></i><div><strong>Página principal</strong><small>Presentación del hotel, servicios y habitaciones con disponibilidad.</small></div></div>
                 <code>{{ origin + d.web.publicPath }}</code>
@@ -145,6 +161,10 @@ const STATE_LABEL: Record<WebIntegrationState, string> = {
       .err { color: #ef4444; display: flex; gap: 0.4rem; align-items: center; }
       .pub { display: flex; gap: 0.8rem; align-items: center; padding: 0.85rem 1rem; border-radius: 12px; border: 1px solid rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.08); margin-bottom: 1rem; }
       .pub.ok { border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.08); }
+      .pub.warn { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.1); }
+      .pub.warn > i { color: #f59e0b; }
+      .pub > div { flex: 1; }
+      .note a { color: var(--p-primary-color, #10b981); font-weight: 600; }
       .pub > i { font-size: 1.5rem; color: #ef4444; }
       .pub.ok > i { color: #10b981; }
       .pub strong, .integ strong, .link strong, .ah strong { display: block; }
@@ -224,6 +244,13 @@ export class WebResumenComponent implements OnInit {
   setTab(t: Tab): void {
     this.tab.set(t);
     void this.router.navigate([], { relativeTo: this.route, queryParams: { tab: t }, replaceUrl: true });
+  }
+
+  pubDetail(d: WebSummary): string {
+    if (!d.web.branchActive) return 'La sucursal está inactiva: la página pública no se muestra.';
+    if (d.web.status === 'MAINTENANCE') return 'La web muestra un aviso de mantenimiento con el botón de WhatsApp.';
+    if (d.web.status === 'OFF') return 'La web está desactivada: la página muestra «no disponible».';
+    return `La página pública de ${d.branch.name} está accesible.${d.web.bookingPaused ? ' Las solicitudes de reserva están pausadas.' : ''}`;
   }
 
   stateLabel(s: WebIntegrationState): string {

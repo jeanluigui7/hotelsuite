@@ -2,10 +2,8 @@ import { Routes } from '@angular/router';
 
 /**
  * WEB Y RESERVAS ONLINE. Resumen (F01), Diseño y contenido (F02), Catálogo web (F03) y Reservas online
- * (F04), Promociones y servicios (F05) y Estadísticas (F06) funcionales; el resto preparado
- * (sin funcionalidad todavía) y enlazado a los módulos del PMS que ya gestionan esos datos.
+ * (F04), Promociones y servicios (F05), Estadísticas (F06) y Configuración (F07).
  */
-const pending = () => import('./web-pendiente.component').then((m) => m.WebPendienteComponent);
 
 export default [
   { path: '', redirectTo: 'resumen', pathMatch: 'full' },
@@ -40,13 +38,7 @@ export default [
   },
   {
     path: 'configuracion',
-    loadComponent: pending,
-    data: {
-      title: 'Configuración',
-      icon: 'pi-cog',
-      description: 'Ajustes generales de la web de la sucursal.',
-      items: ['Datos de contacto y redes que muestra la web.', 'Dominio y enlaces públicos.', 'Publicación general de la web.'],
-      links: [{ label: 'Hotel', route: '/settings/hotel', desc: 'Nombre, logo, dirección y teléfonos.' }],
-    },
+    loadComponent: () => import('./configuracion/web-configuracion.component').then((m) => m.WebConfiguracionComponent),
+    canDeactivate: [(c: { canLeave?: () => boolean }) => c.canLeave?.() ?? true],
   },
 ] satisfies Routes;

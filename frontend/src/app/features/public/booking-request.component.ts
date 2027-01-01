@@ -167,8 +167,11 @@ const errMsg = (e: unknown, fallback: string): string =>
             </details>
           }
           <p class="muted small">Tu solicitud <b>no garantiza la habitación</b> hasta que el hotel la confirme@if (booking.advancePct) {; para confirmarla se pide un adelanto del {{ booking.advancePct }}% del total}. No se realizan pagos en esta página.</p>
+          @if (privacyUrl) {
+            <p class="muted small">Usaremos tus datos solo para atender esta solicitud. <a class="lnk-priv" [href]="privacyUrl" target="_blank" rel="noopener">Política de privacidad</a></p>
+          }
           @if (booking.requireTerms) {
-            <label class="chk"><input type="checkbox" name="accept" [(ngModel)]="accept" /> Acepto las condiciones de la reserva</label>
+            <label class="chk"><input type="checkbox" name="accept" [(ngModel)]="accept" /> Acepto las condiciones de la reserva@if (privacyUrl) { y la política de privacidad}</label>
           }
 
           @if (sendError()) { <p class="err-box" role="alert"><i class="pi pi-exclamation-circle"></i> {{ sendError() }}</p> }
@@ -246,6 +249,7 @@ const errMsg = (e: unknown, fallback: string): string =>
       .bk-actions { flex-direction: column-reverse; }
       .bk-actions button { width: 100%; justify-content: center; }
     }
+    .lnk-priv { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   `],
 })
@@ -260,6 +264,8 @@ export class BookingRequestComponent implements OnInit, AfterViewInit, OnDestroy
   @Input() preview = false;
   @Input() waNumber: string | null = null;
   @Input() brand = '';
+  /** FASE 07 · privacy policy page of the hotel (null = not published). */
+  @Input() privacyUrl: string | null = null;
   @Output() readonly closed = new EventEmitter<void>();
   @ViewChild('box') box?: ElementRef<HTMLElement>;
 

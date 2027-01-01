@@ -14,6 +14,23 @@ export interface WebAlert {
   route: string;
   items?: string[];
 }
+// ── FASE 07 · Configuración ──
+export type WebStatus = 'ONLINE' | 'MAINTENANCE' | 'OFF';
+export interface WebConfigData {
+  config: {
+    status: WebStatus; maintenanceMessage: string; bookingPaused: boolean; bookingPausedMessage: string;
+    slug: string | null; rootHome: boolean; privacyText: string; privacyUpdatedAt: string | null;
+  };
+  updatedAt: string | null;
+  branch: { id: string; name: string; active: boolean };
+  links: { landing: string; short: string | null };
+  rootHomeOwner: { branchId: string; name: string } | null;
+  contact: Array<{ key: string; label: string; recommended: boolean; value: string | null }>;
+  contactMissing: string[];
+  privacyTemplate: string;
+  history: Array<{ id: string; activity: string; detail: string | null; user: string; at: string }>;
+}
+
 // ── FASE 06 · Estadísticas ──
 export interface WebStatsKpis {
   visits: number; visitors: number; requests: number; confirmed: number; arrived: number; pending: number;
@@ -52,7 +69,11 @@ export interface WebIntegration {
 }
 export interface WebSummary {
   branch: { id: string; name: string; status: string };
-  web: { published: boolean; publicPath: string; roomsPath: string };
+  web: {
+    published: boolean; publicPath: string; roomsPath: string;
+    /** FASE 07 */
+    branchActive: boolean; status: WebStatus; statusLabel: string; bookingPaused: boolean; shortPath: string | null; catalogPublished: boolean;
+  };
   totals: { categories: number; categoriesVisible: number; rooms: number; roomsVisible: number };
   integrations: WebIntegration[];
   alerts: WebAlert[];
@@ -67,6 +88,20 @@ export class WebApiService {
 
   summary(): Observable<ApiResponse<WebSummary>> {
     return this.http.get<ApiResponse<WebSummary>>(`${this.api}/web/summary`);
+  }
+
+  /** FASE 07 · Configuración (applies immediately). */
+  config(): Observable<ApiResponse<WebConfigData>> {
+    return this.http.get<ApiResponse<WebConfigData>>(`${this.api}/web/config`);
+  }
+  saveStatus(body: { status: WebStatus; maintenanceMessage: string; bookingPaused: boolean; bookingPausedMessage: string }): Observable<ApiResponse<WebConfigData>> {
+    return this.http.put<ApiResponse<WebConfigData>>(`${this.api}/web/config/status`, body);
+  }
+  saveLinks(body: { slug: string | null; rootHome: boolean }): Observable<ApiResponse<WebConfigData>> {
+    return this.http.put<ApiResponse<WebConfigData>>(`${this.api}/web/config/links`, body);
+  }
+  savePrivacy(text: string): Observable<ApiResponse<WebConfigData>> {
+    return this.http.put<ApiResponse<WebConfigData>>(`${this.api}/web/config/privacy`, { text });
   }
 
   /** FASE 06 · Estadísticas of a period (inclusive days, Lima time). */

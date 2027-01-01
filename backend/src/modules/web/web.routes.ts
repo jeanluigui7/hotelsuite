@@ -8,6 +8,7 @@ import { catalogController, mediaController, parseUpload, siteController } from 
 import { bookingController } from './booking.controller';
 import { offersController } from './offers.controller';
 import { statsController } from './stats.controller';
+import { webConfigController } from './webconfig.controller';
 
 /**
  * WEB Y RESERVAS ONLINE. Same permission family as the previous Landing config (settings):
@@ -48,3 +49,9 @@ webRouter.get('/web/offers/source', requirePermission('settings', 'view'), async
 
 // FASE 06 · Estadísticas (solo lectura: eventos anónimos de la web + reservas con origen Web).
 webRouter.get('/web/stats', requirePermission('settings', 'view'), asyncHandler(statsController.stats));
+
+// FASE 07 · Configuración (se aplica al instante: estado, enlaces, privacidad).
+webRouter.get('/web/config', requirePermission('settings', 'view'), asyncHandler(webConfigController.get));
+webRouter.put('/web/config/status', requirePermission('settings', 'edit'), asyncHandler(webConfigController.setStatus));
+webRouter.put('/web/config/links', requirePermission('settings', 'edit'), asyncHandler(webConfigController.setLinks));
+webRouter.put('/web/config/privacy', requirePermission('settings', 'edit'), asyncHandler(webConfigController.setPrivacy));
